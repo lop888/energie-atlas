@@ -1,6 +1,6 @@
 # Energie-Atlas
 
-Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin frei kombinierbare Module – von Kacheln, Gauges, Graph und Tabelle bis zu rund 65 fertigen Themen-Modulen für Energie, Solar, Heizung, Wetter und mehr. Standardmäßig im Glas-Design, über Farbe, Deckkraft und Milchglas aber an jedes Dashboard anpassbar. Alles lässt sich im visuellen Editor einstellen, YAML ist optional.
+Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin frei kombinierbare Module – von Kacheln, Gauges, Graph und Tabelle bis zu rund 75 fertigen Themen-Modulen für Energie, Solar, Heizung, Wetter und mehr. Standardmäßig im Glas-Design, über Farbe, Deckkraft und Milchglas aber an jedes Dashboard anpassbar. Alles lässt sich im visuellen Editor einstellen, YAML ist optional.
 
 *A modular glass-style dashboard card for Home Assistant (UI in German).*
 
@@ -14,7 +14,8 @@ Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin frei kombinierbar
 - **Tabelle** – Zeilen × Spalten, Spalten wahlweise als Verbrauch je Zeitraum (heute / 7 Tage / Monat …), Ampelpunkte
 - **Batterien** – alle Akkus (`device_class: battery`) automatisch, gefiltert nach Bereich, sortiert nach Ladestand
 - **Aussehen** – Deckkraft von Karte, Kacheln und Rahmen, Unschärfe, Milchglas-Effekt, Hintergrund- und Kachelfarbe, Textfarbe für dunkle Designs
-- **Ehrliche Daten** – Lücken bleiben sichtbar und werden nicht weginterpoliert
+- **Ehrliche Daten** – Lücken bleiben sichtbar und werden nicht weginterpoliert; ist ein Sensor nicht erreichbar, zeigt die Card „–“ oder einen Hinweis statt 0, „aus“ oder „alles in Ordnung“
+- **Optionale Felder** – Pflichtfelder sind im Editor mit * markiert; leere optionale Felder blenden das zugehörige Element aus
 
 | Farbe & Milchglas | Dunkel |
 |---|---|
@@ -85,20 +86,25 @@ milch: 0
 
 ## Themen-Module
 
-Neben den Basis-Modulen bringt die Datei rund 65 fertige Themen-Module mit. Im Editor stehen sie in Gruppen unter „Modul hinzufügen“; alle Entitäten sind leer vorbelegt und werden dort ausgewählt.
+Neben den Basis-Modulen bringt die Datei rund 75 fertige Themen-Module mit. Im Editor stehen sie in Gruppen unter „Modul hinzufügen“; alle Entitäten sind leer vorbelegt und werden dort ausgewählt.
 
 | Gruppe | Beispiele |
 |---|---|
 | Strom & Energie | Energiefluss, Tages-/Wochen-/Monats-kWh, Jahresübersicht, Vertrag & Abschlag |
 | Solar & Speicher | PV-Übersicht, Wechselrichter-Vergleich, Strings, Speicher (u. a. Sigenergy, Marstek Venus/B2500) |
 | Wasser & Gas | Zählerstände, Hochrechnung, Quartale, Ablesung eintragen |
-| Heizung & Klima | Heizkurve, Haus-Querschnitt mit allen Räumen, Lüftungsempfehlung |
+| Heizung & Klima | Anlagen-Schema (Therme, Speicher, Heizkreis, Trinkwasser), Heizkurve mit Wärmepumpen-Check, Haus-Querschnitt mit allen Räumen, Lüftungsempfehlung |
 | Wetter | Aktuell, Wind, Luftdruck-Tendenz, Regen, Helligkeit, Gezeiten |
 | Server & Netzwerk | Internet, Netzwerk-Topologie, Switch-Ports, Router/Mesh, Backup-Laufwerke |
 | Aquarium, Finanzen | Temperatur/Heizung/Pumpe; Rechnungen & Fälligkeiten (Speicher: eine To-do-Liste) |
 | Allrounder | Sankey-Fluss, Fluss-Raster, Fläche gestapelt, Baum/Verteilung, Heiz-/Kühlkreis, Kacheln mit Gauges |
+| Langzeitspeicher | Regeln einer eigenen Speicher-Integration anzeigen und bearbeiten (Vorlage, braucht einen passenden Regel-Sensor) |
 
-Manche Themen-Module sind auf bestimmte Integrationen zugeschnitten (z. B. Sigenergy, Marstek, FRITZ!, Ecowitt, BSH-Gezeiten) und zeigen ohne passende Entitäten nur „–“.
+Manche Themen-Module sind auf bestimmte Integrationen zugeschnitten (z. B. Sigenergy, Marstek, FRITZ!, Ecowitt, BSH-Gezeiten, Vitodens-Therme) und zeigen ohne passende Entitäten nur „–“. Heizungs-Schema, Netzwerk-Topologie, Finanzen und Langzeitspeicher sind als Vorlage gedacht.
+
+## Änderungen
+
+Siehe [CHANGELOG.md](CHANGELOG.md).
 
 ## Hinweise
 

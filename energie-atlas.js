@@ -1,7 +1,8 @@
-/* Energie-Atlas v1.0.0 – Baukasten-Card für Home Assistant (Glas-Design)
- * Gesamtpaket: Basis-Card + Themen-Module (Energie, Solar, Speicher, Zähler, Heizung, Klima, Wetter,
- * Aquarium, Netzwerk, Backups, Finanzen, Allrounder) + dot-gauge-card.
+/* Energie-Atlas v1.1.0 – Baukasten-Card für Home Assistant (Glas-Design)
+ * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
+ * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
+ * Änderungen: siehe CHANGELOG.md
  * Erstellt mit Claude (Anthropic). Lizenz: MIT, siehe LICENSE.
  */
 /* ===== dot-gauge-card ===== */
@@ -15,7 +16,7 @@ const DEF = {
   speed: 0.2, live_speed: 0.6,
 };
 const CX = 100, CY = 100, R_RING = 84, R_LIVE = 53, R_AVG = 42, W_LINE = 3;
-const C_LIVE = "#000080", C_AVG = "#7f88c8", C_OFF = "#8a8a8a";
+const C_LIVE = "var(--ea-akzent,#000080)", C_AVG = "#7f88c8", C_OFF = "#8a8a8a";
 const fmt = (v, d = 1) => (v == null || isNaN(v) ? "–" : v.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
 const pt = (r, f) => { const a = Math.PI * (1 - f); return [CX + r * Math.cos(a), CY - r * Math.sin(a)]; };
 const arc = (r, f0, f1) => {
@@ -29,6 +30,10 @@ class DotGaugeCard extends HTMLElement {
   setConfig(c) {
     if (!c || !c.entity) throw new Error("dot-gauge-card: entity fehlt");
     this._c = { ...DEF, ...c };
+    for (const k of Object.keys(DEF)) if (this._c[k] === "" || this._c[k] == null) this._c[k] = DEF[k];   /* leer = Standard */
+    { const a = String(this._c.segmente || "").split(/[,;\n]+/).map((p) => /^\s*(-?[\d.,]+)\s*[=:]\s*(#?[0-9a-f]{3,8})\s*$/i.exec(p)).filter(Boolean)
+        .map((m) => ({ from: Number(m[1].replace(",", ".")), color: m[2][0] === "#" ? m[2] : "#" + m[2] })).filter((x) => !isNaN(x.from));
+      if (a.length) this._c.segments = a; }
     if (!Array.isArray(this._c.segments) || !this._c.segments.length) this._c.segments = DEF.segments;
     this._unit = null; this._ref = null; this._m60 = null; this._refAt = 0; this._key = null;
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
@@ -38,6 +43,8 @@ class DotGaugeCard extends HTMLElement {
   set hass(h) {
     this._hass = h;
     const s = h.states[this._c.entity];
+    if (s === this._s && this._key != null) { if (!this._loading && (!this._refAt || Date.now() - this._refAt > 5 * 60e3)) this._fetch(); return; }
+    this._s = s;
     const v = s ? parseFloat(s.state) : NaN;
     this._val = isNaN(v) ? null : v;
     if (s && this._unit == null) this._unit = s.attributes.unit_of_measurement || "";
@@ -45,20 +52,22 @@ class DotGaugeCard extends HTMLElement {
     if (!this._loading && (!this._refAt || Date.now() - this._refAt > 5 * 60e3)) this._fetch();
   }
   connectedCallback() {
-    this._run = true; this._t = performance.now();
-    const loop = (t) => { if (!this._run) return; this._tick(t); this._raf = requestAnimationFrame(loop); };
+    this._run = true; this._t = performance.now(); this._vis = true;
+    if (window.IntersectionObserver && !this._io) this._io = new IntersectionObserver((e) => { this._vis = e[e.length - 1].isIntersecting; if (this._vis) this._t = performance.now(); });
+    if (this._io) this._io.observe(this);
+    const loop = (t) => { if (!this._run) return; if (this._vis && t - (this._lf || 0) >= 33) { this._lf = t; this._tick(t); } this._raf = requestAnimationFrame(loop); };
     this._raf = requestAnimationFrame(loop);
   }
-  disconnectedCallback() { this._run = false; cancelAnimationFrame(this._raf); }
+  disconnectedCallback() { this._run = false; cancelAnimationFrame(this._raf); if (this._io) this._io.disconnect(); }
   getCardSize() { return 3; }
 
   _build() {
     this.shadowRoot.innerHTML = `<style>
       :host { display:block; }
-      .w { padding:6px 4px 2px; color:#000; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
+      .w { padding:6px 4px 2px; color:var(--ea-text,#000); font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
       .t { font-size:14px; font-weight:600; text-align:center; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:2px; }
       svg { display:block; width:100%; height:auto; overflow:visible; }
-      .v { font-size:22px; font-weight:700; fill:#000; font-variant-numeric: tabular-nums; }
+      .v { font-size:22px; font-weight:700; fill:var(--ea-text,#000); font-variant-numeric: tabular-nums; }
       .u { font-size:12px; font-weight:400; opacity:.7; }
     </style>
     <div class="w"><div class="t" id="t"></div>
@@ -67,7 +76,7 @@ class DotGaugeCard extends HTMLElement {
         <g id="ring"></g>
         <circle id="a1" r="3.5"/><circle id="a2" r="3.5"/>
         <circle id="l1" r="4.5"/><circle id="l2" r="4.5"/>
-        <line id="nd" stroke="#000" stroke-width="${W_LINE}" stroke-linecap="round" opacity="0.8"/>
+        <line id="nd" style="stroke:var(--ea-text,#000)" stroke-width="${W_LINE}" stroke-linecap="round" opacity="0.8"/>
         <text id="val" x="100" y="97" text-anchor="middle" class="v"></text>
       </svg>
     </div>`;
@@ -201,7 +210,7 @@ class DotGaugeCard extends HTMLElement {
       const a = Math.PI + p * 2 * Math.PI;
       const x = CX + R * Math.cos(a), y = CY + R * Math.sin(a);
       e.setAttribute("cx", x.toFixed(2)); e.setAttribute("cy", y.toFixed(2));
-      e.setAttribute("fill", col);
+      e.style.fill = col;
       e.style.opacity = (Math.max(0, Math.min(1, (CY + 1 - y) / 5)) * op).toFixed(3);
     };
     place(el.l1, this._pl, R_LIVE, liveOn ? C_LIVE : C_OFF, liveOn ? 1 : 0.35);
@@ -229,6 +238,7 @@ const SCHEMA = [
   { name: "ref_days", label: "Referenz-Tage", selector: { number: { min: 3, max: 60, step: 1, mode: "box" } } },
   { name: "ref_window_h", label: "Referenz-Fenster ± Stunden", selector: { number: { min: 0.5, max: 6, step: 0.5, mode: "box" } } },
   { name: "outlier", label: "Ausreißer-Tag ab % über Ø", selector: { number: { min: 10, max: 1000, step: 10, mode: "box" } } },
+  { name: "segmente", label: "Eigene Farbsegmente, z. B. 0=#43a047, 60=#ffa600, 85=#db4437 (leer = Standard)", selector: { text: {} } },
 ];
 let _formLoaded;
 const loadForm = () => {
@@ -254,13 +264,15 @@ class DotGaugeCardEditor extends HTMLElement {
       this._f.computeLabel = (s) => s.label || s.name;
       this._f.addEventListener("value-changed", (ev) => {
         ev.stopPropagation();
-        this._c = { ...this._c, ...ev.detail.value };
+        const v = ev.detail.value, o = { ...this._c };
+        for (const s of SCHEMA) { const x = v[s.name]; if (x === "" || x == null || (x === DEF[s.name] && this._c[s.name] === undefined)) delete o[s.name]; else o[s.name] = x; }
+        this._c = o;
         this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: this._c }, bubbles: true, composed: true }));
       });
       this.appendChild(this._f);
       const hint = document.createElement("div");
       hint.style.cssText = "font-size:12px;opacity:.7;margin-top:8px";
-      hint.textContent = "Farbsegmente (segments) im YAML-Modus bearbeiten.";
+      hint.textContent = "Farbsegmente: Feld „Eigene Farbsegmente“ oben (oder segments im YAML).";
       this.appendChild(hint);
     }
     const { type, segments, ...rest } = { ...DEF, ...this._c };
@@ -278,30 +290,10 @@ if (!customElements.get("dot-gauge-card")) {
 }
 })();
 
-/* ===== core_public ===== */
-/* Energie-Atlas v1.0.0 – Baukasten-Card für Home Assistant (Glas-Design)
- * Ein Rahmen, frei kombinierbare Module: Kacheln, Gauges, Verlaufsgraph, Tabelle, Batterien.
- * Erstellt mit Claude (Anthropic). Lizenz: MIT, siehe LICENSE.
- *
- * type: custom:energie-atlas
- * title: Titel
- * Aussehen (alle optional, leer = Standard-Glas):
- *   glas_deckkraft, rand_deckkraft, kachel_deckkraft, kachel_rand_deckkraft (0–100 %), unschaerfe (px),
- *   milch (0–100 %), hintergrund_farbe, kachel_farbe, textfarbe (#rrggbb)
- * datenquelle: { dienst, host, port, db, tabelle, profil, timeout }   optional, nur für Graph-Linien mit quelle: extern
- * modules:   Reihenfolge = Anzeige; half: true = halbe Breite (zwei nebeneinander, Handy volle Breite)
- *   - type: tiles      columns, tiles: [{ name, icon, entity, format, attribute, decimals, unit, color, warn, bad, text_on, text_off, range }]
- *   - type: gauges     columns, style, gauges: [{ entity, name, style, min, max, decimals, unit, preset, segments, range, agg }]
- *                      style: arc | ring | needle | bar | vbar | value | dot (dot benötigt zusätzlich dot-gauge-card)
- *   - type: graph      name, range (last:7d | today | month | m:2025-02 | y:2025 …), range_picker, hours, height, style, show_scale,
- *                      decimals, unit, factor, period, series: [{ entity, name, color, style, axis, change, factor, quelle }]
- *   - type: batteries  areas, exclude_areas, exclude (Regex), low, mid, columns   (Akkus mit device_class battery)
- *   - type: matrix     label_width, highlight_last, highlight_last_row, columns: [{ name, icon, unit, decimals, factor, range }],
- *                      rows: [{ label, icon, unit, decimals, factor, cells: [{ entity, warn, bad }] }]
- * Lücken bleiben sichtbar („–“ bzw. unterbrochene Linie). Klick auf Kachel/Wert öffnet die Entität.
- */
+/* ===== energie-atlas ===== */
+/* energie-atlas – Teil von Energie-Atlas */
 (() => {
-const COL = { ok: "#43a047", warn: "#ffa600", bad: "#db4437", off: "#9e9e9e", base: "#000080" };
+const COL = { ok: "#43a047", warn: "#ffa600", bad: "#db4437", off: "#9e9e9e", base: "var(--ea-akzent,#000080)" };
 const DEFC = ["#000080", "#ffa600", "#6a1b9a", "#43a047"];
 const PRESET = {
   load: [{ from: 0, color: "#43a047" }, { from: 60, color: "#ffa600" }, { from: 85, color: "#db4437" }],
@@ -309,6 +301,9 @@ const PRESET = {
   temp: [{ from: 20, color: "#2196f3" }, { from: 35, color: "#43a047" }, { from: 60, color: "#ffa600" }, { from: 75, color: "#db4437" }],
   temp_hot: [{ from: 20, color: "#2196f3" }, { from: 35, color: "#43a047" }, { from: 70, color: "#ffa600" }, { from: 85, color: "#db4437" }],
 };
+/* v0.18: "0=#43a047, 60=#ffa600, 85=#db4437" -> [{from, color}] (leer/ungueltig = null) */
+const parseSeg = (t) => { const a = String(t || "").split(/[,;\n]+/).map((p) => /^\s*(-?[\d.,]+)\s*[=:]\s*(#?[0-9a-f]{3,8})\s*$/i.exec(p)).filter(Boolean)
+  .map((m) => ({ from: Number(m[1].replace(",", ".")), color: m[2][0] === "#" ? m[2] : "#" + m[2] })).filter((x) => !isNaN(x.from)).sort((x, y) => x.from - y.from); return a.length ? a : null; };
 const nf = (x, d) => { if (x === "" || x == null) return d; const v = Number(x); return isNaN(v) ? d : v; };
 const fmt = (v, d) => (v == null || isNaN(v) ? "–" : v.toLocaleString("de-DE", d == null ? { maximumFractionDigits: 2 } : { minimumFractionDigits: d, maximumFractionDigits: d }));
 const comma = (s) => String(s).replace(/(\d)\.(\d)/g, "$1,$2");
@@ -323,27 +318,41 @@ const qIcon = (k, tip, col) => `<span class="qi${k === "warn" ? " w" : ""}" titl
 /* ---------- Transparenz (Prozentfelder -> CSS-Variablen; leer = bisheriger Wert) ---------- */
 const pct = (x) => { if (x === "" || x == null) return null; const v = Number(x); return isNaN(v) ? null : Math.min(100, Math.max(0, v)) / 100; };
 const GLAS_VARS = [["glas_deckkraft", "--ea-glas"], ["kachel_deckkraft", "--ea-kachel"], ["rand_deckkraft", "--ea-rand"], ["kachel_rand_deckkraft", "--ea-krand"]];
-function glasVars(el, o, keys) { let any = false; for (const [k, v] of GLAS_VARS) if (keys.includes(k)) { const p = pct(o && o[k]); if (p != null) { el.style.setProperty(v, p); any = true; } } return any; }
-const kd = (o) => { const p = pct(o && o.deckkraft); return p == null ? "" : ` style="--ea-kachel:${p}"`; };
+function glasVars(el, o, keys) { let any = false; for (const [k, v] of GLAS_VARS) if (keys.includes(k)) { const p = pct(o && o[k]); if (p != null) { el.style.setProperty(v, p); any = true; } }
+  if (keys.includes("kachel_deckkraft")) { const p = pct(o && o.kachel_deckkraft); if (p != null) el.style.setProperty("--ea-kbf", p === 0 ? "none" : "blur(var(--ea-blur,10px))"); }
+  return any; }
+const kd = (o) => { const p = pct(o && o.deckkraft); return p == null ? "" : ` style="--ea-kachel:${p};--ea-kbf:${p === 0 ? "none" : "blur(var(--ea-blur,10px))"}"`; };
 /* v0.15: Farben (Karte, Kacheln, Text) und Milchglas – leer = bisheriges Aussehen */
 const rgbOf = (x) => { const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(x || "").trim()); if (!m) return null; let h = m[1]; if (h.length === 3) h = h.split("").map((c) => c + c).join(""); return [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16)).join(","); };
 function farbVars(el, o) {
   if (!el || !o) return false;
-  const kr = rgbOf(o.hintergrund_farbe), kk = rgbOf(o.kachel_farbe), tx = rgbOf(o.textfarbe), mi = pct(o.milch);
+  const kr = rgbOf(o.hintergrund_farbe), kk = rgbOf(o.kachel_farbe), tx = rgbOf(o.textfarbe), rr = rgbOf(o.rand_farbe), ak = rgbOf(o.akzent_farbe), mi = pct(o.milch);
   if (kr) el.style.setProperty("--ea-rgb", kr);
   if (kk) el.style.setProperty("--ea-krgb", kk);
-  if (tx) el.style.setProperty("--ea-text", `rgb(${tx})`);
+  if (rr) el.style.setProperty("--ea-rrgb", rr);
+  if (ak) el.style.setProperty("--ea-akzent", `rgb(${ak})`);
+  if (tx) { el.style.setProperty("--ea-text", `rgb(${tx})`); el.style.setProperty("--ea-tr", `rgba(${tx},0.12)`); el.style.setProperty("--ea-tr2", `rgba(${tx},0.2)`); }
   if (mi != null) { el.style.setProperty("--ea-milch", (mi * 0.45).toFixed(3)); el.style.setProperty("--ea-hell", (1 + mi * 0.25).toFixed(3)); el.style.setProperty("--ea-sat", (1 - mi * 0.5).toFixed(3)); }
-  return !!kk;
+  return !!(kk || rr);
 }
 /* Themen-Pakete haben eigene Kacheln (.inner/.tile/.drive) – nur wenn Transparenz eingestellt ist, wird sie dort uebernommen */
-let _ovr = null;
-const OVR_CSS = `.inner, .tile, .drive { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)) !important; border-color: rgba(255,255,255,var(--ea-krand, 0.10)) !important; }`;
-function adoptGlas(sr) {
-  if (!sr || sr.__eaGlas) return; sr.__eaGlas = true;
-  try { if (!_ovr) { _ovr = new CSSStyleSheet(); _ovr.replaceSync(OVR_CSS); } sr.adoptedStyleSheets = [...sr.adoptedStyleSheets, _ovr]; }
-  catch (e) { const st = document.createElement("style"); st.textContent = OVR_CSS; sr.appendChild(st); }
+/* v0.16: Kachel-Unschaerfe folgt der Deckkraft (0 = aus) und der Karten-Unschaerfe; Rahmenfarbe einstellbar */
+const OVR_BODY = `{ background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)) !important; border-color: rgba(var(--ea-rrgb,255,255,255),var(--ea-krand, 0.10)) !important;
+  backdrop-filter: var(--ea-kbf, blur(var(--ea-blur,10px))) !important; -webkit-backdrop-filter: var(--ea-kbf, blur(var(--ea-blur,10px))) !important; }`;
+/* v0.16: nur wenn Text- oder Akzentfarbe gesetzt ist – Schrift, SVG-Beschriftung ohne eigene Farbe, Titel-Icons */
+const OVR_B_CSS = `.w, .glass { color: var(--ea-text,#000) !important; } .w svg text:not([fill]), .glass svg text:not([fill]) { fill: var(--ea-text,#000); } .title ha-icon { color: var(--ea-akzent,#000080) !important; }`;
+const _sheets = {};
+function adoptCss(sr, key, css) {
+  if (!sr) return; const f = sr.__ea || (sr.__ea = {}); if (f[key]) return; f[key] = true;
+  try { if (!_sheets[key]) { _sheets[key] = new CSSStyleSheet(); _sheets[key].replaceSync(css); } sr.adoptedStyleSheets = [...sr.adoptedStyleSheets, _sheets[key]]; }
+  catch (e) { const st = document.createElement("style"); st.textContent = css; sr.appendChild(st); }
 }
+/* v0.18: welche Klassen eines Pakets Glaskacheln sind - nur diese bekommen den Override (vorher jedes .tile/.inner, z. B. auch die Klima-Raumkacheln).
+   Neue Pakete: Klasse ea-glas an die Kachel oder REG.glas[type] = ".meine-kachel" setzen. */
+const GLAS_SEL = [[/^(wx|energie|net|mst|wr|slc|sig|fin|yaml|klima)-/, ".inner"], [/^(zaehler|strom|vertrag|aq)-|^eingabe$/, ".tile"], [/^backup-/, ".drive"],
+  [/^(allround-kacheln|sankey|flow-grid|stacked-area|hydronic-flow|tree-flow)$/, ".inner, .tile"]];
+const glasSel = (t) => { const r = REG.glas && REG.glas[t]; if (r != null) return r; for (const [re, s] of GLAS_SEL) if (re.test(t || "")) return s; return ""; };
+const adoptGlas = (sr, t) => { const s = glasSel(t); adoptCss(sr, "glas:" + s, `${s ? s + ", " : ""}.ea-glas ${OVR_BODY}`); };
 
 /* ---------- Zeiträume (letzte X / Kalender / fester Monat oder Jahr) ---------- */
 const MON = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
@@ -495,7 +504,7 @@ const CSS = `
   :host { display:block; }
   .glass { background: linear-gradient(rgba(255,255,255,var(--ea-milch,0)),rgba(255,255,255,var(--ea-milch,0))), rgba(var(--ea-rgb,255,255,255),var(--ea-glas,0.01));
     backdrop-filter: blur(var(--ea-blur,10px)) brightness(var(--ea-hell,1)) saturate(var(--ea-sat,1)); -webkit-backdrop-filter: blur(var(--ea-blur,10px)) brightness(var(--ea-hell,1)) saturate(var(--ea-sat,1));
-    border: 1px solid rgba(255,255,255,var(--ea-rand,0.2)); border-radius: 12px; padding: 12px; color:var(--ea-text,#000); box-sizing:border-box;
+    border: 1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-rand,0.2)); border-radius: 12px; padding: 12px; color:var(--ea-text,#000); box-sizing:border-box;
     font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { font-size:22px; font-weight:700; text-align:center; margin:4px 0 12px; }
   .mods { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:10px 14px; }
@@ -506,14 +515,14 @@ const CSS = `
   /* Kacheln + Gauges */
   .gauges, .tiles { display:grid; gap:8px; }
   .tile { min-height:70px; box-sizing:border-box; border-radius:12px; background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1));
-    backdrop-filter: blur(var(--ea-blur,10px)); -webkit-backdrop-filter: blur(var(--ea-blur,10px)); border:1px solid rgba(255,255,255,var(--ea-krand,0.2));
+    backdrop-filter: var(--ea-kbf,blur(var(--ea-blur,10px))); -webkit-backdrop-filter: var(--ea-kbf,blur(var(--ea-blur,10px))); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.2));
     padding:6px 4px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; cursor:pointer; min-width:0; }
   .tile ha-icon { --mdc-icon-size:22px; flex:none; }
   .tn { font-size:11px; line-height:1.25; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
   .tv { font-size:16px; line-height:1.25; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
   .tile.blink { border-color:#db4437; animation: sblink 2s ease infinite; }
-  .ng { box-sizing:border-box; border-radius:12px; background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)); border:1px solid rgba(255,255,255,var(--ea-krand,0.2));
-    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); padding:8px 10px; cursor:pointer; min-width:0; text-align:center; display:flex; flex-direction:column; justify-content:center; }
+  .ng { box-sizing:border-box; border-radius:12px; background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.2));
+    backdrop-filter: var(--ea-kbf,blur(var(--ea-blur,10px))); -webkit-backdrop-filter: var(--ea-kbf,blur(var(--ea-blur,10px))); padding:8px 10px; cursor:pointer; min-width:0; text-align:center; display:flex; flex-direction:column; justify-content:center; }
   .ng svg { display:block; width:100%; max-height:130px; }
   .ng .sv1 { font-size:17px; font-weight:700; } .ng .sv2 { font-size:9px; opacity:.6; fill:var(--ea-text,#000); }
   .ngn { font-size:12px; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
@@ -522,14 +531,14 @@ const CSS = `
   .ngm { display:flex; justify-content:space-between; font-size:10px; opacity:.55; margin:0 4px; }
   .ngm.v { flex-direction:column; align-items:flex-start; gap:2px; margin:4px 0 0; }
   .ngh { display:flex; justify-content:space-between; align-items:baseline; gap:8px; } .ngh .ngn { margin:0; text-align:left; }
-  .ngt { height:10px; border-radius:5px; background:rgba(0,0,0,0.10); overflow:hidden; margin:6px 0 2px; } .ngt.thin { height:4px; margin:4px 10%; }
+  .ngt { height:10px; border-radius:5px; background:var(--ea-tr,rgba(0,0,0,0.10)); overflow:hidden; margin:6px 0 2px; } .ngt.thin { height:4px; margin:4px 10%; }
   .ngt i { display:block; height:100%; border-radius:5px; }
   .ngvb { display:flex; align-items:center; justify-content:center; gap:10px; } .ngvb svg { width:34px; height:110px; flex:none; } .ngvb .ngv { text-align:left; }
   @keyframes sblink { 0%,100% { opacity:1 } 50% { opacity:.55 } }
   /* Graph */
   .gr { padding:8px 8px 0; cursor:pointer; }
   .gh { font-size:14px; font-weight:600; display:flex; justify-content:space-between; align-items:center; gap:8px; }
-  .gh .rp { font:inherit; font-size:12px; font-weight:400; border:1px solid rgba(0,0,0,.2); border-radius:8px; background:rgba(255,255,255,.4); padding:2px 4px; max-width:55%; cursor:pointer; }
+  .gh .rp { font:inherit; font-size:12px; font-weight:400; color:inherit; border:1px solid var(--ea-tr2,rgba(0,0,0,.2)); border-radius:8px; background:rgba(var(--ea-krgb,255,255,255),.4); padding:2px 4px; max-width:55%; cursor:pointer; }
   .gh .rl2 { font-size:12px; font-weight:400; opacity:.7; }
   .gv { margin:4px 0 6px; white-space:nowrap; }
   .big { font-size:30px; font-weight:300; }
@@ -555,30 +564,30 @@ const CSS = `
   table { width:100%; border-collapse:separate; border-spacing:0; table-layout:fixed; }
   th, td { padding:6px 4px; text-align:right; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   th { font-size:12px; font-weight:600; opacity:.8; vertical-align:bottom; }
-  th ha-icon { --mdc-icon-size:20px; color:#000080; display:block; margin:0 0 2px auto; }
+  th ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); display:block; margin:0 0 2px auto; }
   th.rl, td.rl { text-align:left; width:var(--rlw,16%); }
   td.rl { font-size:13px; font-weight:600; opacity:.75; }
-  td.rl ha-icon { --mdc-icon-size:18px; color:#000080; margin-right:6px; vertical-align:middle; }
+  td.rl ha-icon { --mdc-icon-size:18px; color:var(--ea-akzent,#000080); margin-right:6px; vertical-align:middle; }
   td.v { font-size:15px; font-weight:700; cursor:pointer; font-variant-numeric: tabular-nums; }
   td.v .u { font-size:11px; font-weight:400; opacity:.6; margin-left:2px; }
   td.v .dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:5px; vertical-align:middle; }
   td.na { opacity:.45; }
-  tbody tr:nth-child(odd) td { background: rgba(255,255,255,0.12); }
+  tbody tr:nth-child(odd) td { background: rgba(var(--ea-krgb,255,255,255),calc(var(--ea-kachel,0.1) * 1.2)); }
   tbody tr td:first-child { border-radius:8px 0 0 8px; } tbody tr td:last-child { border-radius:0 8px 8px 0; }
-  .hl { border-left:1px solid rgba(0,0,0,0.15); }
+  .hl { border-left:1px solid var(--ea-tr2,rgba(0,0,0,0.15)); }
   td.hl.v { font-weight:800; }
-  tr.hr td { border-top:1px solid rgba(0,0,0,0.15); font-weight:800; }
+  tr.hr td { border-top:1px solid var(--ea-tr2,rgba(0,0,0,0.15)); font-weight:800; }
   tr.hr td.rl { opacity:.9; }
   /* Batterien */
   .bats { display:grid; gap:8px; }
   .bat { height:64px; box-sizing:border-box; padding:6px 12px; border-radius:12px; background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1));
-    backdrop-filter: blur(var(--ea-blur,10px)); -webkit-backdrop-filter: blur(var(--ea-blur,10px)); border:1px solid rgba(255,255,255,var(--ea-krand,0.2)); cursor:pointer;
+    backdrop-filter: var(--ea-kbf,blur(var(--ea-blur,10px))); -webkit-backdrop-filter: var(--ea-kbf,blur(var(--ea-blur,10px))); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.2)); cursor:pointer;
     display:grid; grid-template-areas:"i n s" "i l s" "b b b"; grid-template-columns:36px minmax(0,1fr) auto; grid-template-rows:1fr 1fr 8px; column-gap:10px; }
   .bat ha-icon { grid-area:i; --mdc-icon-size:28px; align-self:center; justify-self:center; }
   .bat .bn { grid-area:n; align-self:end; font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .bat .bl { grid-area:l; align-self:start; font-size:11px; color:var(--ea-text,#333); opacity:.85; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .bat .bs { grid-area:s; align-self:center; font-size:16px; font-weight:700; }
-  .bat .bb { grid-area:b; align-self:center; height:4px; border-radius:2px; background:rgba(0,0,0,0.12); overflow:hidden; }
+  .bat .bb { grid-area:b; align-self:center; height:4px; border-radius:2px; background:var(--ea-tr,rgba(0,0,0,0.12)); overflow:hidden; }
   .bat .bb i { display:block; height:100%; }
   .none { font-size:12px; opacity:.6; text-align:center; padding:8px; }
   @media (max-width: 480px) { td.v { font-size:13px; } th { font-size:11px; } td.v .u { display:none; } }
@@ -595,16 +604,17 @@ class TilesMod {
     const now = Date.now();
     if (this.last && now - this.last < 2000) return;
     this.last = now;
-    this.box.innerHTML = (this.c.tiles || []).map((t) => {
+    const html = (this.c.tiles || []).map((t) => {
       const r = tileVal(h, t), col = tileCol(t, r), blink = t.color === "onoff" && r.metric === 0;
       return `<div class="tile${blink ? " blink" : ""}" data-e="${esc(t.entity)}" title="${esc(t.name)}"${kd(t)}>
         <ha-icon icon="${esc(t.icon || "mdi:information-outline")}" style="color:${col}"></ha-icon>
         <div class="tn">${esc(t.name)}</div><div class="tv num">${esc(r.text)}</div></div>`;
     }).join("");
+    if (html !== this._sig) { this._sig = html; this.box.innerHTML = html; }
   }
 }
 
-const GTYPES = [["dot", "Tempo-Punkte (benötigt dot-gauge-card)"], ["arc", "Halbkreis"], ["ring", "Ring 270°"], ["needle", "Tacho mit Zeiger"],
+const GTYPES = [["dot", "Tempo-Punkte (Halbkreis + Vergleich 1 h)"], ["arc", "Halbkreis"], ["ring", "Ring 270°"], ["needle", "Tacho mit Zeiger"],
   ["bar", "Balken waagerecht"], ["vbar", "Balken senkrecht"], ["value", "Große Zahl"]];
 const segCol = (segs, v) => { let c = segs[0].color; for (const sg of segs) if (v >= sg.from) c = sg.color; return c; };
 const pt = (cx, cy, r, a) => { const t = (a * Math.PI) / 180; return `${(cx + r * Math.cos(t)).toFixed(2)},${(cy + r * Math.sin(t)).toFixed(2)}`; };
@@ -615,19 +625,19 @@ class GaugesMod {
     el.innerHTML = `<div class="gauges" style="grid-template-columns:repeat(${nf(c.columns, 2)},minmax(0,1fr))"></div>`;
     const box = el.firstChild;
     for (const g of (c.gauges || []).filter((x) => x && x.entity)) {
-      const st = g.style || c.style || "arc";
-      const segs = Array.isArray(g.segments) && g.segments.length ? g.segments : PRESET[g.preset || "load"] || PRESET.load;
+      const st = g.style || c.style || "dot";
+      const segs = parseSeg(g.segmente) || (Array.isArray(g.segments) && g.segments.length ? g.segments : PRESET[g.preset || "load"] || PRESET.load);
       const slot = document.createElement("div"); box.appendChild(slot);
       if (st === "dot") {
         customElements.whenDefined("dot-gauge-card").then(() => {
-          const { preset, style, ...rest } = g;
+          const { preset, style, segmente, ...rest } = g;
           const cfg = { ...rest, type: "custom:dot-gauge-card", segments: segs };
           const e = document.createElement("dot-gauge-card");
           try { e.setConfig(cfg); } catch (err) { return; }
           if (this.h) e.hass = this.h;
           slot.appendChild(e); this.els.push(e);
         });
-      } else { slot.className = `ng ng-${st}`; slot.dataset.e = g.entity; if (pct(g.deckkraft) != null) slot.style.setProperty("--ea-kachel", pct(g.deckkraft)); this.nat.push({ g, st, segs, el: slot, sig: null }); }
+      } else { slot.className = `ng ng-${st}`; slot.dataset.e = g.entity; if (pct(g.deckkraft) != null) { slot.style.setProperty("--ea-kachel", pct(g.deckkraft)); slot.style.setProperty("--ea-kbf", pct(g.deckkraft) === 0 ? "none" : "blur(var(--ea-blur,10px))"); } this.nat.push({ g, st, segs, el: slot, sig: null }); }
     }
   }
   set hass(h) { this.h = h; for (const e of this.els) e.hass = h; for (const n of this.nat) this.drawN(n, h); }
@@ -643,11 +653,11 @@ class GaugesMod {
     const nm = `<div class="ngn">${esc(g.name || (s && s.attributes.friendly_name) || g.entity)}${RG ? ` · ${aggL} ${esc(RG.label)}` : ""}</div>`;
     const val = `<div class="ngv num" style="color:${ok ? col : COL.off}">${txt}<span>${esc(unit)}</span></div>`;
     const mm = `<div class="ngm"><span>${fmt(min, 0)}</span><span>${fmt(max, 0)}</span></div>`;
-    const TR = "rgba(0,0,0,0.10)";
+    const TR = "var(--ea-tr,rgba(0,0,0,0.10))";
     let html = "";
     if (st === "arc" || st === "ring") {
       const ring = st === "ring", a0 = ring ? 135 : 180, span = ring ? 270 : 180, cx = 60, cy = ring ? 58 : 60, r = ring ? 44 : 48, vb = ring ? "0 0 120 104" : "0 0 120 68";
-      html = `<svg viewBox="${vb}"><path d="${arcP(cx, cy, r, a0, a0 + span)}" stroke="${TR}" stroke-width="10" fill="none" stroke-linecap="round"/>
+      html = `<svg viewBox="${vb}"><path d="${arcP(cx, cy, r, a0, a0 + span)}" style="stroke:${TR}" stroke-width="10" fill="none" stroke-linecap="round"/>
         ${ok && p > 0 ? `<path d="${arcP(cx, cy, r, a0, a0 + span * p)}" stroke="${col}" stroke-width="10" fill="none" stroke-linecap="round"/>` : ""}
         <text x="${cx}" y="${ring ? cy + 6 : cy - 6}" text-anchor="middle" class="sv1" style="fill:${ok ? "var(--ea-text,#000)" : COL.off}">${txt}</text>
         <text x="${cx}" y="${ring ? cy + 20 : cy + 6}" text-anchor="middle" class="sv2">${esc(unit)}</text></svg>${mm}${nm}`;
@@ -658,14 +668,14 @@ class GaugesMod {
         const lo = Math.max(min, sg.from), hi = Math.min(max, i + 1 < segs.length ? segs[i + 1].from : max);
         if (hi > lo) bands += `<path d="${arcP(cx, cy, r, ang(lo), ang(hi))}" stroke="${sg.color}" stroke-width="9" fill="none" opacity=".8"/>`;
       });
-      if (!bands) bands = `<path d="${arcP(cx, cy, r, 180, 360)}" stroke="${TR}" stroke-width="9" fill="none"/>`;
+      if (!bands) bands = `<path d="${arcP(cx, cy, r, 180, 360)}" style="stroke:${TR}" stroke-width="9" fill="none"/>`;
       html = `<svg viewBox="0 0 120 70">${bands}
-        ${ok ? `<line x1="${cx}" y1="${cy}" x2="${pt(cx, cy, r - 4, 180 + 180 * p).split(",")[0]}" y2="${pt(cx, cy, r - 4, 180 + 180 * p).split(",")[1]}" stroke="#222" stroke-width="2.5" stroke-linecap="round"/>` : ""}
-        <circle cx="${cx}" cy="${cy}" r="4.5" fill="#222"/></svg>${mm}${val}${nm}`;
+        ${ok ? `<line x1="${cx}" y1="${cy}" x2="${pt(cx, cy, r - 4, 180 + 180 * p).split(",")[0]}" y2="${pt(cx, cy, r - 4, 180 + 180 * p).split(",")[1]}" style="stroke:var(--ea-text,#222)" stroke-width="2.5" stroke-linecap="round"/>` : ""}
+        <circle cx="${cx}" cy="${cy}" r="4.5" style="fill:var(--ea-text,#222)"/></svg>${mm}${val}${nm}`;
     } else if (st === "bar") {
       html = `<div class="ngh">${nm}${val}</div><div class="ngt"><i style="width:${(p * 100).toFixed(1)}%;background:${col}"></i></div>${mm}`;
     } else if (st === "vbar") {
-      html = `<div class="ngvb"><svg viewBox="0 0 30 100"><rect x="9" y="4" width="12" height="92" rx="6" fill="${TR}"/>
+      html = `<div class="ngvb"><svg viewBox="0 0 30 100"><rect x="9" y="4" width="12" height="92" rx="6" style="fill:${TR}"/>
         ${ok ? `<rect x="9" y="${(4 + 92 * (1 - p)).toFixed(1)}" width="12" height="${(92 * p).toFixed(1)}" rx="6" fill="${col}"/>` : ""}</svg>
         <div>${val}<div class="ngm v"><span>max ${fmt(max, 0)}</span><span>min ${fmt(min, 0)}</span></div></div></div>${nm}`;
     } else {
@@ -684,7 +694,7 @@ class GraphMod {
     const lg = ser.length > 1 ? `<div class="lg">${ser.map((s, i) => `<span><i style="background:${esc(s.color || DEFC[i % 4])}"></i>${esc(s.name || s.entity)}${s.axis === "right" ? " ▸" : ""}</span>`).join("")}</div>` : "";
     this.range = c.range || "";
     const RG = resolveRange(this.range);
-    const pick = c.range_picker ? `<select class="rp">${c.range ? "" : `<option value="">letzte ${nf(c.hours, 24)} h</option>`}${rangeOpts().map(([v, l]) => `<option value="${v}"${v === this.range ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`
+    const pick = c.range_picker ? `<select class="rp">${c.range ? "" : `<option value="">letzte ${nf(c.hours, 24)} h</option>`}${(RG && !rangeOpts().some(([v]) => v === this.range) ? [[this.range, RG.label], ...rangeOpts()] : rangeOpts()).map(([v, l]) => `<option value="${esc(v)}"${v === this.range ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`
       : RG && !RG.rolling ? `<span class="rl2">${esc(RG.label)}</span>` : "";
     el.innerHTML = `<div class="gr" data-e="${esc(ser[0] ? ser[0].entity : "")}"><div class="gh"><span>${esc(c.name)}</span>${pick}</div>
       <div class="gv"></div><div class="mm"></div>${lg}<div class="sv"><div class="ld">Lade Verlauf…</div></div><div class="qh"></div></div>`;
@@ -731,15 +741,14 @@ class GraphMod {
       const t0 = edges[0], n = edges.length - 1, end = Math.min(edges[n], now);
       const idx = (t) => { if (t < edges[0] || t >= edges[n]) return -1; let lo = 0, hi = n - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (edges[mid] <= t) lo = mid; else hi = mid - 1; } return lo; };
       const sIso = new Date(t0).toISOString(), eIso = new Date(end).toISOString();
-      /* externe Quelle je Linie; kein Dienst/Fehler/Zeitueberschreitung/leer -> intern, mit Hinweis */
+      /* v0.13: externe Quelle (DB-Server) je Linie; Fehler/Zeitueberschreitung/leer -> intern, mit Hinweis */
       const ext = {}, notes = [], DS = this.ds || {};
       const extIds = [...new Set(ser.filter((s) => s.quelle === "extern" && !s.change).map((s) => s.entity))];
       const bMin = edges.length > 1 ? Math.round((edges[1] - edges[0]) / 60e3) : 60;
       const bucket = period === "5minute" ? `${bMin} minutes` : period === "hour" ? "1 hour" : period === "day" ? "1 day" : "1 month";
       const bLbl = period === "5minute" ? `${bMin} min` : period === "hour" ? "1 h" : period === "day" ? "Tag" : "Monat";
-      if (extIds.length && !DS.dienst) for (const id of extIds) ext[id] = false;
-      if (extIds.length && DS.dienst) {
-        const sv2 = String(DS.dienst).split("."), tmo = Math.max(1, nf(DS.timeout, 8)) * 1000, extra = {};
+      if (extIds.length) {
+        const sv2 = String(DS.dienst || "").split("."), tmo = Math.max(1, nf(DS.timeout, 8)) * 1000, extra = {};
         for (const k of ["host", "port", "db", "tabelle", "profil"]) if (DS[k] !== "" && DS[k] != null) extra[k] = DS[k];
         await Promise.all(extIds.map(async (id) => {
           let tm;
@@ -762,7 +771,7 @@ class GraphMod {
         else if (s.change) notes.push({ k: "ha", c, t: `${qn(s)}Zähler vorerst intern` });
         else if (ext[s.entity] === false) notes.push({ k: "warn", w: true, c, t: `${qn(s)}extern nicht erreichbar · intern` });
         else if (ext[s.entity] === null) notes.push({ k: "warn", w: true, c, t: `${qn(s)}extern ohne Daten · intern` });
-        else notes.push({ k: "db", c, t: `${qn(s)}extern · ${bLbl}` });
+        else notes.push({ k: "db", c, t: `${qn(s)}DB-Server · ${bLbl}` });
       });
       this.qnote = notes;
       let res = {}, hist = {};
@@ -1017,6 +1026,62 @@ class BatteriesMod {
 }
 
 const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+/* v0.18/0.19: gemeinsamer Unterbau fuer Modul-Pakete (statt eigener Kopien je Paket) */
+/* HTML-Schutz: gleiches HTML wird nicht neu gesetzt; el.__same = uebersprungen (dann keine Listener erneut anhaengen) */
+const guardHTML = (el) => { if (!el || el.__eaG) return; el.__eaG = true; const d = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML"); if (!d || !d.set) return; let last = null;
+  Object.defineProperty(el, "innerHTML", { configurable: true, get() { return d.get.call(this); }, set(v) { v = String(v); this.__same = v === last && this.childNodes.length > 0; if (this.__same) return; last = v; d.set.call(this, v); } }); };
+/* Grundklasse: Paket setzt static baseCss (gemeinsames CSS), css (je Modul), defaults, throttle (ms, Standard 2000) und update(force);
+   optional _click(ev), _draw() (nach _load), onDisconnect(). this._ds = Datenquelle aus dem Kartenkopf. */
+class GlassBase {
+  static get baseCss() { return ""; }
+  static get css() { return ""; }
+  static get throttle() { return 2000; }
+  constructor(c, el, ctx) {
+    const K = this.constructor;
+    this.el = el; this._ds = (ctx && ctx.ds) || {};
+    this._config = JSON.parse(JSON.stringify({ ...(K.defaults || {}), ...(c || {}) }));
+    this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
+    this.shadowRoot.innerHTML = `<style>${K.baseCss}${K.css || ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
+    guardHTML(this.shadowRoot.querySelector(".glass"));
+    this.shadowRoot.addEventListener("click", (e) => this._click(e));
+    this._dirty = true; this._at = 0;
+    if (window.ResizeObserver) {
+      this._ro = new ResizeObserver((e) => {
+        const w = Math.round(e[0].contentRect.width);
+        if (w > 0 && Math.abs(w - (this._w || 0)) > 12) { this._w = w; this._dirty = true; this._resized = true; this._update(true); }
+      });
+      this._ro.observe(el);
+    }
+  }
+  set hass(h) {
+    if (!this.el.isConnected && this._seen) { if (this._ro) this._ro.disconnect(); return; }
+    if (this.el.isConnected) this._seen = true;
+    this._hass = h; if (!this._last || Date.now() - this._last > (this.constructor.throttle || 2000)) this._update(false);
+  }
+  _compact() { return (this._w || this.el.clientWidth || 800) < 560; }
+  get box() { return this.shadowRoot.querySelector(".glass"); }
+  $(id) { return this.shadowRoot.getElementById(id); }
+  _click() {}
+  _draw() {}
+  _update(force) {
+    if (!this._hass || !this.shadowRoot) return;
+    this._last = Date.now();
+    this.box.classList.toggle("compact", this._compact());
+    try { this.update(force); } catch (e) { this.box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; this._dirty = true; }
+  }
+  /* Datenabruf ohne Doppelaufrufe; danach _draw() */
+  async _load(fn) {
+    if (this._loading) return;
+    this._loading = true;
+    try { await fn(); this._err = null; } catch (e) { this._err = e.message || String(e); }
+    finally { this._at = Date.now(); this._loading = false; if (this._again) { this._again = false; this._load(fn); } else this._draw(); }
+  }
+}
+REG.resolveRange = resolveRange;
+/* v0.20: has(v) = Feld gesetzt (nicht leer) -> Pakete blenden Elemente mit leerem optionalem Feld aus; REG.req[type] = Pflichtfelder fuer den Editor */
+const has = (v) => v != null && v !== "" && !(Array.isArray(v) && !v.length);
+REG.req = REG.req || {};
+REG.util = { esc, nf, fmt, pct, rgbOf, resolveRange, rangeOpts, parseSeg, guardHTML, GlassBase, has };
 const MODS = { tiles: TilesMod, gauges: GaugesMod, graph: GraphMod, matrix: MatrixMod, batteries: BatteriesMod };
 
 class EnergieAtlas extends HTMLElement {
@@ -1061,9 +1126,11 @@ class EnergieAtlas extends HTMLElement {
       el._kd = glasVars(el, m, ["kachel_deckkraft", "kachel_rand_deckkraft"]);
       box.appendChild(el);
       if (!K) { this._unknown.push(m && m.type); el.innerHTML = `<div class="err">Unbekanntes Modul: ${esc(m && m.type)}</div>`; continue; }
-      try { this._mods.push({ m: new K(m, el, ctx), el }); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+      try { this._mods.push({ m: new K(m, el, ctx), el, t: m && m.type }); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
     }
-    for (const x of this._mods) { const me = x.el.classList.contains("mod") ? x.el : x.el.parentElement; if ((cardKd || farbKd || (me && me._kd)) && x.el.shadowRoot) adoptGlas(x.el.shadowRoot); }
+    const txKd = !!(rgbOf(c.textfarbe) || rgbOf(c.akzent_farbe));
+    for (const x of this._mods) { const me = x.el.classList.contains("mod") ? x.el : x.el.parentElement; if (!x.el.shadowRoot) continue;
+      if (cardKd || farbKd || (me && me._kd)) adoptGlas(x.el.shadowRoot, x.t); if (txKd) adoptCss(x.el.shadowRoot, "text", OVR_B_CSS); }
     this._regV = REG.ver || 0;
     if (this._hass) this.hass = this._hass;
   }
@@ -1106,7 +1173,8 @@ const CARD_GLAS_F = [fld("glas_deckkraft", "Karte: Deckkraft Hintergrund (Standa
   fld("kachel_deckkraft", "Kacheln: Deckkraft Hintergrund (Standard 10 %)", PCT), fld("kachel_rand_deckkraft", "Kacheln: Deckkraft Rahmen (Standard 20 %)", PCT),
   fld("unschaerfe", "Unschärfe dahinter (px, Standard 10)", { number: { min: 0, max: 40, step: 1, mode: "box", unit_of_measurement: "px" } }),
   fld("milch", "Milchglas-Effekt (%, 0 = klares Glas)", PCT), fld("hintergrund_farbe", "Karte: Hintergrundfarbe (leer = weiß)", COLOR),
-  fld("kachel_farbe", "Kacheln: Hintergrundfarbe (leer = weiß)", COLOR), fld("textfarbe", "Textfarbe (leer = schwarz, z. B. hell bei dunklem Hintergrund)", COLOR)];
+  fld("kachel_farbe", "Kacheln: Hintergrundfarbe (leer = weiß)", COLOR), fld("textfarbe", "Textfarbe (leer = schwarz, z. B. hell bei dunklem Hintergrund)", COLOR),
+  fld("rand_farbe", "Rahmenfarbe Karte + Kacheln (leer = weiß)", COLOR), fld("akzent_farbe", "Akzentfarbe Icons + Tempo-Punkte (leer = dunkelblau)", COLOR)];
 const DS_F = [fld("dienst", "Dienst, der Verlaufsdaten liefert (z. B. pyscript.ltss_series)", TXT), fld("host", "Server / Host (leer = wie im Dienst hinterlegt)", TXT), fld("port", "Port", NUM(1, 65535)),
   fld("db", "Datenbank", TXT), fld("tabelle", "Tabelle / View", TXT), fld("profil", "Zugangsprofil (Name in secrets.yaml, kein Passwort!)", TXT), fld("timeout", "Zeitlimit in s (danach intern, Standard 8)", NUM(1, 60))];
 const TILE_F = [fld("name", "Name", TXT), fld("icon", "Icon", ICON), fld("entity", "Entität", ENT), fld("format", "Anzeige", SEL(FORMATS)),
@@ -1119,6 +1187,7 @@ const GAUGE_F = [fld("entity", "Entität", ENT), fld("name", "Titel", TXT), fld(
   fld("agg", "Wert über den Zeitraum", SEL([["mean", "Mittelwert"], ["max", "Maximum"], ["min", "Minimum"]])),
   fld("min", "Minimum", ANY), fld("max", "Maximum", ANY), fld("decimals", "Nachkommastellen", NUM(0, 4)), fld("unit", "Einheit (leer = von der Entität)", TXT),
   fld("preset", "Farbsegmente", SEL([["load", "Last (gelb ab 60, rot ab 85)"], ["ram", "Belegung (gelb ab 75, rot ab 90)"], ["temp", "Temperatur (gelb ab 60, rot ab 75)"], ["temp_hot", "Temperatur (gelb ab 70, rot ab 85)"]])),
+  fld("segmente", "Eigene Farbsegmente (überschreibt die Voreinstellung), z. B. 0=#43a047, 60=#ffa600, 85=#db4437", TXT),
   fld("mode", "Vergleich 1h-Punkt (nur Tempo-Punkte)", SEL([["ratio", "Faktor mit Offset k"], ["diff", "Differenz (Temperatur)"]])),
   fld("k", "Offset k (nur Tempo-Punkte, Faktor-Modus)", ANY), fld("diff_scale", "Differenz für doppeltes Tempo (nur Tempo-Punkte)", ANY), fld("deckkraft", "Deckkraft dieses Gauges (%, leer = wie Modul; nicht bei Tempo-Punkten)", PCT)];
 const GRAPH_F = [HALF, fld("name", "Titel", TXT), fld("range", "Zeitraum", RSEL("letzte X Stunden (Feld darunter)")), fld("range_picker", "Zeitraum-Auswahl auf der Karte anzeigen", BOOL),
@@ -1128,16 +1197,21 @@ const GRAPH_F = [HALF, fld("name", "Titel", TXT), fld("range", "Zeitraum", RSEL(
   fld("unit", "Einheit (leer = von der Entität)", TXT), fld("factor", "Faktor für alle Linien (z.B. 0,001 für MB→GB)", ANY)];
 const SERIES_F = [fld("entity", "Entität", ENT), fld("name", "Name in der Legende (leer = Entität)", TXT), fld("color", "Farbe", COLOR),
   fld("style", "Darstellung dieser Linie", SEL([["", "wie Graph"], ...GSTYLES])), fld("axis", "Y-Achse", SEL([["left", "links"], ["right", "rechts (eigene Skala)"]])),
-  fld("quelle", "Datenquelle", SEL([["intern", "intern (Home Assistant)"], ["extern", "extern (siehe Kopf „Datenquelle extern“)"]])),
+  fld("quelle", "Datenquelle", SEL([["intern", "intern (Home Assistant)"], ["extern", "extern (DB-Server, siehe Kopf „Datenquelle“)"]])),
   fld("change", "Verbrauch je Abschnitt (Zähler, statt Stand)", BOOL), fld("cap", "höchstens (z.B. Sockel)", ANY), fld("over", "nur Anteil über (z.B. Rest über Sockel)", ANY),
   fld("factor", "Faktor nur für diese Linie (leer = wie oben)", ANY)];
 const FMT_F = [fld("unit", "Einheit (leer = von Entität, auto = Wh/kWh automatisch)", TXT), fld("decimals", "Nachkommastellen", NUM(0, 4)), fld("factor", "Faktor (z.B. 1000 für kWh→Wh)", ANY)];
+/* v0.20: Pflichtfelder der Kern-Module; Pakete tragen ihre in REG.req[type] ein (Liste von Namen oder { name: true | (daten) => bool }) oder setzen required: true im Feld */
+const CORE_REQ = { tiles: { entity: (d) => (d && d.format) !== "updates" }, gauges: { entity: true }, graph: { entity: true } };
+const isReq = (t, s, d) => { if (!s || !s.name) return false; if (s.required) return true; const n = String(s.name).split("#")[0];
+  const r = (REG.req && REG.req[t]) || CORE_REQ[t]; if (!r) return false; const x = Array.isArray(r) ? r.includes(n) : r[n]; return typeof x === "function" ? !!x(d || {}) : !!x; };
+const optLbl = (l) => { l = String(l || ""); if (/\(optional/i.test(l)) return l; const m = /^(.*?)\s*\((leer\b.*)\)\s*$/i.exec(l); return m ? `${m[1]} (optional, ${m[2]})` : `${l} (optional)`; };
 const blank = {
   tiles: () => ({ type: "tiles", columns: 3, tiles: [] }),
   gauges: () => ({ type: "gauges", columns: 2, gauges: [] }),
   graph: () => ({ type: "graph", name: "Neu · 24 h", hours: 24, style: "area", decimals: 1, series: [{ entity: "", name: "", color: DEFC[0] }] }),
   matrix: () => ({ type: "matrix", highlight_last: false, columns: [], rows: [] }),
-  batteries: () => ({ type: "batteries", areas: [], exclude: "", low: 20, mid: 50 }),
+  batteries: () => ({ type: "batteries", areas: [], exclude: "sigen|b2500|marstek|solar_optimizer", low: 20, mid: 50 }),
 };
 let _rdy;
 const pickers = () => {
@@ -1164,6 +1238,8 @@ const ED_CSS = `
   .hint { font-size: 12px; opacity: .7; margin-top: 8px; }
 `;
 const label = (o) => (o && (o.name || o.label || o.entity)) || "";
+/* v0.15b: ha-form laesst geleerte Felder weg -> nur Zusammenfuehren wuerde den alten Wert behalten; daher je Feld setzen oder loeschen */
+const mergeF = (old, v, fields) => { const o = { ...(old || {}) }; for (const f of fields) { const x = v[f.name]; if (x === "" || x == null) delete o[f.name]; else o[f.name] = x; } return o; };
 /* ---- Auto-Editor: Listen/Objekte statt YAML-Blob, Entitäten mit Feld-Funktion ---- */
 const LBL = { name: "Name", sub: "Untertitel", icon: "Icon", color: "Farbe", entity: "Entität", label: "Beschriftung",
   power: "Leistung (W)", soc: "Ladestand (SoC %)", energy: "Energie", capacity: "Kapazität", capacity_kwh: "Kapazität (kWh, fest)",
@@ -1173,7 +1249,7 @@ const LBL = { name: "Name", sub: "Untertitel", icon: "Icon", color: "Farbe", ent
   timer_power: "Timer-Ausgangsleistung", timer_switch: "Timer Ein/Aus", dod: "Entladetiefe (DoD)", today_pv: "PV heute (kWh)",
   today_out: "Ausgang heute (kWh)", today_charge: "Geladen heute (kWh)", today_discharge: "Entladen heute (kWh)",
   abs: "Immer positiv (Betrag)", area: "Fläche füllen", signed: "Vorzeichen zeigen", floors: "Etagen", rooms: "Räume",
-  humidity: "Luftfeuchte", co2: "CO₂", window: "Fenster", climate: "Thermostat", devices: "Geräte", tree: "Struktur", rows: "Zeilen", cols: "Spaltenüberschrift", charge: "Geladen", discharge: "Entladen", total_energy: "Energie gesamt (alle WR)", storage_out_extra: "Zusätzlicher Speicher-Ausgang", big: "Große Speicher", small: "Kleine Speicher", items: "Erzeuger", sun: "Sonne (sun.sun)", short: "Kurzname", basement: "Keller", outdoor: "Außenbereich", hum: "Luftfeuchte", bat: "Batterie (%)", status: "Status-Entität", port: "Port (Verkehr/Status)", port_label: "Port-Beschriftung", switch: "Ist ein Switch", children: "Untergeräte", max_w: "Skala max. (W)", total_kwh: "Restkapazität gesamt (kWh)", combined_soc: "Gesamt-SoC (%)", hours: "Verlauf (Stunden)", inverters: "Wechselrichter", units: "Speicher", strings: "Strings", series: "Kurven", historie: "Historie" };
+  humidity: "Luftfeuchte", co2: "CO₂", window: "Fenster", climate: "Thermostat", devices: "Geräte", tree: "Struktur", rows: "Zeilen", cols: "Spaltenüberschrift", charge: "Geladen", discharge: "Entladen", total_energy: "Energie gesamt (alle WR)", storage_out_extra: "Zusätzlicher Speicher-Ausgang", big: "Große Speicher", small: "Kleine Speicher (B2500)", items: "Erzeuger", sun: "Sonne (sun.sun)", short: "Kurzname", basement: "Keller", outdoor: "Außenbereich", hum: "Luftfeuchte", bat: "Batterie (%)", status: "Status-Entität", port: "Port (Verkehr/Status)", port_label: "Port-Beschriftung", switch: "Ist ein Switch", children: "Untergeräte", max_w: "Skala max. (W)", total_kwh: "Restkapazität gesamt (kWh)", combined_soc: "Gesamt-SoC (%)", hours: "Verlauf (Stunden)", inverters: "Wechselrichter", units: "Speicher", strings: "Strings", series: "Kurven", historie: "Historie" };
 const TL = {
   "slc-sun": { solar: "Solarleistung gesamt (W)", sun: "Sonne (sun.sun)", kwp: "Anlagengröße gesamt (kWp)", gauge_max: "Gauge-Maximum (W)", pv_min: "PV gilt als aktiv ab (W)",
     grid: "Netz / Hausanschluss (W)", storage_net: "Speicher netto (W, + laden)", storage_max: "Speicher-Skala (W)", today: "PV heute (kWh)", week: "PV 7 Tage (kWh)",
@@ -1223,7 +1299,11 @@ class EnergieAtlasEditor extends HTMLElement {
   _emit() {
     const clean = (o) => { if (o && typeof o === "object" && !Array.isArray(o)) for (const k of Object.keys(o)) { if (o[k] === "" || o[k] == null) delete o[k]; else clean(o[k]); } else if (Array.isArray(o)) o.forEach(clean); return o; };
     for (const m of this._c.modules) if (m.type === "matrix") for (const r of m.rows || []) { r.cells = r.cells || []; while (r.cells.length < (m.columns || []).length) r.cells.push({}); r.cells.length = (m.columns || []).length; }
-    const { type, ...rest } = clean(JSON.parse(JSON.stringify(this._c)));
+    /* v0.20: bewusst geleerte Entitaets-Felder mit Vorgabe bleiben als "" stehen (sonst greift wieder die Vorgabe) */
+    const cp = JSON.parse(JSON.stringify(this._c)), keep = (cp.modules || []).map((m) => { const K = m && REG.modules[m.type]; let D = {}; try { D = (K && K.defaults) || {}; } catch (e) { /* egal */ }
+      return Object.keys(m || {}).filter((k) => m[k] === "" && isEnt(D[k])); });
+    clean(cp); (cp.modules || []).forEach((m, i) => { for (const k of keep[i]) m[k] = ""; });
+    const { type, ...rest } = cp;
     const cfg = { type, ...rest };
     this._lastJson = JSON.stringify(cfg);
     this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: cfg }, bubbles: true, composed: true }));
@@ -1232,7 +1312,11 @@ class EnergieAtlasEditor extends HTMLElement {
   _form(schema, data, on) {
     const f = document.createElement("ha-form");
     const ct = this._curType, raw = (s) => !s.label || s.label === s.name || s.label === s.name.replace(/_/g, " ");
-    f.hass = this._hass; f.schema = schema; f.data = data; f.computeLabel = (s) => (raw(s) ? this._lbl(s.name, ct) : s.label);
+    /* v0.20: Pflichtfelder bekommen required (HA zeigt das Sternchen), alle anderen Eingabefelder "(optional)"; Schalter ohne Zusatz */
+    schema = schema.map((s) => (s && s.name && !s.required && isReq(ct, s, data) ? { ...s, required: true } : s));
+    const sw = (s) => s && s.selector && s.selector.boolean !== undefined;
+    f.hass = this._hass; f.schema = schema; f.data = data;
+    f.computeLabel = (s) => { const l = raw(s) ? this._lbl(s.name, ct) : s.label; return s.required || sw(s) ? l : optLbl(l); };
     f.addEventListener("value-changed", (ev) => { ev.stopPropagation(); f.data = ev.detail.value; on(ev.detail.value); });
     this._forms.push(f); return f;
   }
@@ -1257,7 +1341,7 @@ class EnergieAtlasEditor extends HTMLElement {
     const arr = owner[key] || (owner[key] = []);
     arr.forEach((it, j) => { if (this._open[`${k0}:${j}`] == null && !label(it)) this._open[`${k0}:${j}`] = true; });
     arr.forEach((it, j) => parent.appendChild(this._item(`${k0}:${j}`, label(it) || "(noch leer)", arr, j,
-      (b, t) => b.appendChild(this._form(fields, { ...it }, (v) => { arr[j] = { ...arr[j], ...v }; t.textContent = `${j + 1}. ${label(arr[j])}`; this._emit(); })),
+      (b, t) => b.appendChild(this._form(fields, { ...it }, (v) => { arr[j] = mergeF(arr[j], v, fields); t.textContent = `${j + 1}. ${label(arr[j])}`; this._emit(); })),
       onMove ? (a, b2) => onMove(a, b2) : null)));
     parent.appendChild(this._addBtn(addTxt || `${title.replace(/s?$/, "")} hinzufügen`, () => { arr.push(mk()); this._open[`${k0}:${arr.length - 1}`] = true; this._rerender(); }));
   }
@@ -1270,7 +1354,7 @@ class EnergieAtlasEditor extends HTMLElement {
     const schema = [], data = {}, flat = [], deep = [];
     for (const k of keys) {
       const v = obj[k] !== undefined ? obj[k] : proto[k], pv = proto[k], kind = kindOf(v, hs(k));
-      if (kind === "p") { schema.push(fld(k, this._lbl(k), selFor(k, [v, pv, ...hs(k)]))); data[k] = v ?? ""; continue; }
+      if (kind === "p") { schema.push(fld(k, this._lbl(k), selFor(k, [v, pv, ...hs(k)]))); data[k] = obj[k] ?? ""; continue; }
       if (kind === "a") {
         const vv = Array.isArray(v) ? v : [];
         const sel = selFor(k, [...vv, ...(Array.isArray(pv) ? pv : []), ...hs(k).flat()]), per = vv.length === 4 && sel === ENT && vv.some((x) => /heute|_7_tage|_14_tage|monat/.test(x || ""));
@@ -1335,12 +1419,13 @@ class EnergieAtlasEditor extends HTMLElement {
     parent.appendChild(this._el("hint", `${title}: Format nicht editierbar – bitte im YAML-Code bearbeiten.`));
   }
   _modBody(body, m, k0, t) {
+    this._curType = m.type;
     const upd = (v) => { Object.assign(m, v); t.textContent = t.textContent.replace(/·.*$/, `· ${TYPES[m.type]}${m.name ? " – " + m.name : ""}`); this._emit(); };
     if (m.type === "tiles") {
       body.appendChild(this._form([HALF, fld("columns", "Kacheln pro Zeile", NUM(1, 6))], { half: !!m.half, columns: m.columns ?? 3 }, upd));
       this._list(body, m, "tiles", "Kacheln", TILE_F, () => ({ name: "Neu", icon: "mdi:information-outline", entity: "", format: "state", color: "none" }), `${k0}:t`);
     } else if (m.type === "gauges") {
-      body.appendChild(this._form([HALF, fld("columns", "Gauges pro Zeile", NUM(1, 4)), fld("style", "Gauge-Art (für alle, einzeln überschreibbar)", SEL(GTYPES))], { half: !!m.half, columns: m.columns ?? 2, style: m.style || "arc" }, upd));
+      body.appendChild(this._form([HALF, fld("columns", "Gauges pro Zeile", NUM(1, 4)), fld("style", "Gauge-Art (für alle, einzeln überschreibbar)", SEL(GTYPES))], { half: !!m.half, columns: m.columns ?? 2, style: m.style || "dot" }, upd));
       this._list(body, m, "gauges", "Gauges", GAUGE_F, () => ({ entity: "", name: "Neu", min: 0, max: 100, preset: "load", mode: "ratio", k: 2, decimals: 1 }), `${k0}:g`);
     } else if (m.type === "graph") {
       const { series, ...base } = m;
@@ -1357,7 +1442,7 @@ class EnergieAtlasEditor extends HTMLElement {
       const isO = (f) => f.selector && f.selector.object !== undefined, fs = REG.editors[m.type].fields, plain = [HALF, ...fs.filter((f) => !isO(f))];
       const K = REG.modules[m.type]; let D = {}; try { D = (K && K.defaults) || {}; } catch (e) { /* egal */ }
       body.appendChild(this._form(plain, Object.fromEntries(plain.map((f) => [f.name, m[f.name] ?? D[f.name] ?? (f.name === "half" ? false : "")])), (v) => {
-        for (const f of plain) { const x = v[f.name]; if (x === "" || x == null) delete m[f.name]; else m[f.name] = x; }
+        for (const f of plain) { const x = v[f.name]; if (x === "" || x == null) { if (isEnt(D[f.name])) m[f.name] = ""; else delete m[f.name]; } else m[f.name] = x; }
         t.textContent = t.textContent.replace(/·.*$/, `· ${TYPES[m.type]}${m.name ? " – " + m.name : ""}`); this._emit();
       }));
       for (const f of fs.filter(isO)) this._autoKey(body, m, f.name, f.label && f.label !== f.name ? f.label : this._lbl(f.name), `${k0}:${f.name}`, D[f.name]);
@@ -1371,12 +1456,12 @@ class EnergieAtlasEditor extends HTMLElement {
       body.appendChild(this._el("sub", "Zeilen"));
       rows.forEach((r, j) => body.appendChild(this._item(`${k0}:r:${j}`, label(r), rows, j, (b, tt) => {
         b.appendChild(this._form([fld("label", "Beschriftung", TXT), fld("icon", "Icon", ICON), ...FMT_F], { ...r, cells: undefined },
-          (v) => { const cells = rows[j].cells; rows[j] = { ...rows[j], ...v, cells }; tt.textContent = `${j + 1}. ${label(rows[j])}`; this._emit(); }));
+          (v) => { const cells = rows[j].cells; rows[j] = { ...mergeF(rows[j], v, [{ name: "label" }, { name: "icon" }, ...FMT_F]), cells }; tt.textContent = `${j + 1}. ${label(rows[j])}`; this._emit(); }));
         (m.columns || []).forEach((col, ci) => {
           b.appendChild(this._el("sub", `Spalte „${col.name || ci + 1}“`));
           const cs = rows[j].cells || (rows[j].cells = []);
           b.appendChild(this._form([fld("entity", "Entität", ENT), fld("warn", "Ampel gelb ab (Rohwert)", ANY), fld("bad", "Ampel rot ab (Rohwert)", ANY)], { ...(cs[ci] || {}) },
-            (v) => { while (cs.length <= ci) cs.push({}); cs[ci] = { ...cs[ci], ...v }; this._emit(); }));
+            (v) => { while (cs.length <= ci) cs.push({}); cs[ci] = mergeF(cs[ci], v, [{ name: "entity" }, { name: "warn" }, { name: "bad" }]); this._emit(); }));
         });
       })));
       body.appendChild(this._addBtn("Zeile hinzufügen", () => { rows.push({ label: "Neu", cells: (m.columns || []).map(() => ({})) }); this._open[`${k0}:r:${rows.length - 1}`] = true; this._rerender(); }));
@@ -1384,15 +1469,18 @@ class EnergieAtlasEditor extends HTMLElement {
   }
   _render() {
     const c = this._c, root = this.shadowRoot;
-    this._forms = []; root.innerHTML = `<style>${ED_CSS}</style>`;
+    this._forms = []; this._curType = null; root.innerHTML = `<style>${ED_CSS}</style>`;
     root.appendChild(this._form([fld("title", "Titel", TXT)], { title: c.title || "" }, (v) => { c.title = v.title; this._emit(); }));
     { const gb = this._el(`item${this._open.glas ? "" : " closed"}`), gh = this._el("ih"), gt = document.createElement("span"); gt.className = "t"; gt.textContent = "Glas, Farbe & Transparenz";
       gh.appendChild(gt); gh.addEventListener("click", () => { this._open.glas = !this._open.glas; gb.classList.toggle("closed", !this._open.glas); });
       const gbd = this._el("body"); gbd.appendChild(this._form(CARD_GLAS_F, Object.fromEntries(CARD_GLAS_F.map((f) => [f.name, c[f.name] ?? ""])), (v) => {
         for (const f of CARD_GLAS_F) { const x = v[f.name]; if (x === "" || x == null) delete c[f.name]; else c[f.name] = x; } this._emit(); }));
-      gbd.appendChild(this._addBtn("Farben & Milchglas zurücksetzen", () => { for (const k of ["hintergrund_farbe", "kachel_farbe", "textfarbe", "milch"]) delete c[k]; this._rerender(); }));
-      gbd.appendChild(this._el("hint", "Leer = bisheriger Wert. Jedes Modul und jede Kachel kann die Kachel-Deckkraft einzeln überschreiben. Die Farbe wirkt zusammen mit der Deckkraft: bei 1 % Deckkraft sieht man auch von einer kräftigen Farbe kaum etwas. Der Knopf oben setzt Farben und Milchglas auf das Standard-Aussehen zurück.")); gb.append(gh, gbd); root.appendChild(gb); }
-    { const db = this._el(`item${this._open.ds ? "" : " closed"}`), dh = this._el("ih"), dt = document.createElement("span"); dt.className = "t"; dt.textContent = "Datenquelle extern (optional)";
+      { const CF = [["hintergrund_farbe", "Karte"], ["kachel_farbe", "Kacheln"], ["textfarbe", "Text"], ["rand_farbe", "Rahmen"], ["akzent_farbe", "Akzent"]].filter(([k]) => c[k]);
+        if (CF.length) { const row = this._el("adds"); for (const [k, l] of CF) { const b = document.createElement("button"); b.innerHTML = `<ha-icon icon="mdi:format-color-marker-cancel"></ha-icon>${esc(l)}: Standard`;
+          b.title = `${l}-Farbe ${c[k]} entfernen`; b.addEventListener("click", () => { delete c[k]; this._rerender(); }); row.appendChild(b); } gbd.appendChild(row); } }
+      gbd.appendChild(this._addBtn("Farben & Milchglas zurücksetzen", () => { for (const k of ["hintergrund_farbe", "kachel_farbe", "textfarbe", "rand_farbe", "akzent_farbe", "milch"]) delete c[k]; this._rerender(); }));
+      gbd.appendChild(this._el("hint", "Leer = bisheriger Wert (ein leeres Farbfeld zeigt Schwarz, bedeutet aber Standard; gesetzte Farben einzeln über „…: Standard“ entfernen). Jedes Modul und jede Kachel kann die Kachel-Deckkraft einzeln überschreiben. Die Farbe wirkt zusammen mit der Deckkraft: bei 1 % Deckkraft sieht man auch von einer kräftigen Farbe kaum etwas. Der Knopf oben setzt Farben und Milchglas auf das Standard-Aussehen zurück.")); gb.append(gh, gbd); root.appendChild(gb); }
+    { const db = this._el(`item${this._open.ds ? "" : " closed"}`), dh = this._el("ih"), dt = document.createElement("span"); dt.className = "t"; dt.textContent = "Datenquelle extern (DB-Server)";
       dh.appendChild(dt); dh.addEventListener("click", () => { this._open.ds = !this._open.ds; db.classList.toggle("closed", !this._open.ds); });
       const ds = c.datenquelle || {}, dbd = this._el("body");
       dbd.appendChild(this._form(DS_F, Object.fromEntries(DS_F.map((f) => [f.name, ds[f.name] ?? ""])), (v) => {
@@ -1401,13 +1489,13 @@ class EnergieAtlasEditor extends HTMLElement {
       dbd.appendChild(this._el("hint", "Gilt nur für Graph-Linien mit Datenquelle „extern“ – Standard ist überall intern. Server-Felder werden an den Dienst übergeben: erst ausfüllen, wenn der pyscript-Adapter sie kennt. Passwörter gehören nur in secrets.yaml."));
       db.append(dh, dbd); root.appendChild(db); }
     root.appendChild(this._el("sec", "Module"));
-    c.modules.forEach((m, i) => root.appendChild(this._item(`m:${i}`, `· ${TYPES[m.type] || m.type}${m.name ? " – " + m.name : ""}`, c.modules, i, (b, t) => { this._modBody(b, m, `m:${i}`, t); b.appendChild(this._el("sub", "Transparenz dieses Moduls"));
+    c.modules.forEach((m, i) => root.appendChild(this._item(`m:${i}`, `· ${TYPES[m.type] || m.type}${m.name ? " – " + m.name : ""}`, c.modules, i, (b, t) => { this._modBody(b, m, `m:${i}`, t); if (m.type === "graph") return; b.appendChild(this._el("sub", "Transparenz dieses Moduls"));
       b.appendChild(this._form(MOD_GLAS_F, Object.fromEntries(MOD_GLAS_F.map((f) => [f.name, m[f.name] ?? ""])), (v) => { for (const f of MOD_GLAS_F) { const x = v[f.name]; if (x === "" || x == null) delete m[f.name]; else m[f.name] = x; } this._emit(); })); })));
     const adds = this._el("adds");
     for (const [k, e] of Object.entries(REG.editors)) if (!TYPES[k] && e.label) { TYPES[k] = e.label; if (e.blank) blank[k] = e.blank; }
     for (const [k, v] of Object.entries(TYPES)) adds.appendChild(this._addBtn(v, () => { c.modules.push(blank[k]()); this._open[`m:${c.modules.length - 1}`] = true; this._rerender(); }));
     root.appendChild(adds);
-    root.appendChild(this._el("hint", "Eintrag anklicken zum Auf-/Zuklappen. Module erscheinen in dieser Reihenfolge; „halbe Breite“ stellt zwei nebeneinander. Eigene Gauge-Farbsegmente (segments) gehen im YAML-Modus."));
+    root.appendChild(this._el("hint", "Eintrag anklicken zum Auf-/Zuklappen. Module erscheinen in dieser Reihenfolge; „halbe Breite“ stellt zwei nebeneinander. Eigene Gauge-Farbsegmente: Feld „Eigene Farbsegmente“ je Gauge (oder segments im YAML)."));
     this._built = true;
   }
 }
@@ -1509,8 +1597,8 @@ customElements.whenDefined("energie-atlas").then(() => {
 
 /* ===== energie-atlas-energie ===== */
 /* energie-atlas-energie – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
 const C = { solar: "#e0a000", import: "#b22222", export: "#228b22", batt: "#1e6fd9", home: "#000080" };
 const COMPACT_W = 560;
 
@@ -1525,66 +1613,30 @@ const fmtKwh = (v) => (v == null ? "–" : fmtN(v, v < 10 ? 2 : v < 100 ? 1 : 0)
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const QI = { db: "mdi:server", ha: "mdi:home", warn: "mdi:home-alert", load: "mdi:timer-sand" };
 const qIcon = (k, tip) => `<span class="qi${k === "warn" ? " w" : ""}" title="${esc(tip)}"><ha-icon icon="${QI[k] || QI.ha}"></ha-icon></span>`;
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
+const anySet = (a) => (Array.isArray(a) ? a : [a]).some(isSet);
 
 const CSS = `
   :host { display:block; }
-  .glass { color:#000; box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
+  .glass { color:var(--ea-text,#000); box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; margin-bottom:10px; }
-  .title ha-icon { --mdc-icon-size: 20px; color:#000080; }
+  .title ha-icon { --mdc-icon-size: 20px; color:var(--ea-akzent,#000080); }
   .sub { font-size:11px; opacity:.6; text-align:center; margin-top:6px; }
-  .inner { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; }
+  .inner { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; }
   .num { font-variant-numeric: tabular-nums; }
   .err { color:#a11a1a; font-size:13px; }
   .load { opacity:.6; font-size:13px; text-align:center; padding:12px; }
   .ent { cursor:pointer; }
 `;
 
-class Base {
-  static get defaults() { return {}; }
-  static get css() { return ""; }
-  static get throttle() { return 2000; }
-  constructor(c, el) {
-    this._config = { ...JSON.parse(JSON.stringify(this.constructor.defaults)), ...(c || {}) };
-    this.el = el;
-    this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${CSS}${this.constructor.css}</style><div class="glass"><div class="load">Lade…</div></div>`;
-    this._dirty = true;
-    this.shadowRoot.addEventListener("click", (ev) => {
-      const n = ev.composedPath().find((x) => x.dataset && x.dataset.entity);
-      if (n) { ev.stopPropagation(); this.el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: n.dataset.entity }, bubbles: true, composed: true })); }
-    });
-    if (window.ResizeObserver) {
-      this._ro = new ResizeObserver((e) => {
-        const w = Math.round(e[0].contentRect.width);
-        if (w > 0 && Math.abs(w - (this._w || 0)) > 12) {
-          const was = this._compact();
-          this._w = w;
-          if (was !== this._compact()) this._dirty = true;
-          this._update(true);
-        }
-      });
-      this._ro.observe(el);
-    }
+class Base extends REG.util.GlassBase {
+  static get baseCss() { return CSS; }
+  /* Klick auf ein Element mit data-entity oeffnet die Entitaet */
+  _click(ev) {
+    const n = ev.composedPath().find((x) => x.dataset && x.dataset.entity);
+    if (n) { ev.stopPropagation(); this.el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: n.dataset.entity }, bubbles: true, composed: true })); }
   }
-  _alive() {
-    if (this.el.isConnected) { this._seen = true; return true; }
-    if (this._seen && !this._gone) { this._gone = true; if (this._ro) this._ro.disconnect(); }
-    return !this._seen;
-  }
-  set hass(h) {
-    if (!this._alive()) return;
-    this._hass = h;
-    if (!this._last || Date.now() - this._last > this.constructor.throttle) this._update(false);
-  }
-  _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
   _width() { return Math.max(300, Math.min(1600, this._w || this.el.clientWidth || 600)); }
-  get box() { return this.shadowRoot.querySelector(".glass"); }
-  _update(force) {
-    if (!this._hass) return;
-    this._last = Date.now();
-    this.box.classList.toggle("compact", this._compact());
-    try { this.update(force); } catch (e) { this._dirty = true; this.box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
-  }
 }
 
 /* ===================== energie-hero: Live-Energiefluss ===================== */
@@ -1619,7 +1671,7 @@ class Hero extends Base {
     @keyframes eaflow { to { stroke-dashoffset: -26.2; } }
     .node { --s:74px; position:absolute; transform: translate(-50%, calc(var(--s) / -2)); display:flex; flex-direction:column; align-items:center; gap:2px; text-align:center; cursor:pointer; }
     .circ { width:var(--s); height:var(--s); border-radius:50%; display:flex; align-items:center; justify-content:center;
-      background: rgba(255,255,255,0.82); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+      background: rgba(var(--ea-krgb,255,255,255),var(--ea-kreis,0.82)); backdrop-filter: var(--ea-kbf,blur(6px)); -webkit-backdrop-filter: var(--ea-kbf,blur(6px));
       border: 3px solid var(--c); box-shadow: 0 0 0 4px rgba(255,255,255,0.15), 0 0 18px -6px var(--c); position:relative; }
     .compact .node { --s:60px; }
     .circ ha-icon { --mdc-icon-size: 30px; color: var(--c); }
@@ -1627,7 +1679,7 @@ class Hero extends Base {
     .node.home { --s:86px; }
     .compact .node.home { --s:68px; }
     .soc { position:absolute; inset:-7px; border-radius:50%;
-      background: conic-gradient(var(--c) calc(var(--p) * 1%), rgba(0,0,0,0.08) 0);
+      background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--ea-tr,rgba(0,0,0,0.08)) 0);
       -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
               mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px)); }
     .nv { font-size:16px; font-weight:700; white-space:nowrap; }
@@ -1640,19 +1692,20 @@ class Hero extends Base {
     .kpis { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
     .kpi { padding:10px 12px; display:flex; align-items:center; gap:10px; }
     .ring { width:42px; height:42px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center;
-      background: conic-gradient(var(--c) calc(var(--p) * 1%), rgba(0,0,0,0.08) 0); position:relative; }
-    .ring::after { content:""; width:32px; height:32px; border-radius:50%; background: rgba(255,255,255,0.75); position:absolute; }
+      background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--ea-tr,rgba(0,0,0,0.08)) 0); position:relative; }
+    .ring::after { content:""; width:32px; height:32px; border-radius:50%; background: rgba(var(--ea-krgb,255,255,255),var(--ea-kreis,0.75)); position:absolute; }
     .ring ha-icon { position:relative; z-index:1; --mdc-icon-size:18px; color: var(--c); }
     .kv { font-size:18px; font-weight:700; }
     .kl { font-size:12px; opacity:.75; }
     .netrow { padding:10px 12px; display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
     .netrow > div { display:flex; flex-direction:column; }
-    .bal { height:8px; border-radius:4px; overflow:hidden; display:flex; margin-top:6px; background:rgba(0,0,0,0.08); }
+    .bal { height:8px; border-radius:4px; overflow:hidden; display:flex; margin-top:6px; background:var(--ea-tr,rgba(0,0,0,0.08)); }
     .bal i { display:block; height:100%; }
     `;
   }
   _build() {
     const c = this._config;
+    { const kp = c.kreis_deckkraft; if (kp !== "" && kp != null && !isNaN(Number(kp))) this.box.style.setProperty("--ea-kreis", Math.min(100, Math.max(0, Number(kp))) / 100); else this.box.style.removeProperty("--ea-kreis"); }
     const P = { solar: [50, 14], grid: [12, 48], batt: [88, 48], home: [50, 74] };
     const path = (a, b, cx, cy) => `M ${a[0]} ${a[1]} Q ${cx} ${cy} ${b[0]} ${b[1]}`;
     const lines = {
@@ -1667,37 +1720,40 @@ class Hero extends Base {
         <div class="nl" id="l-${k}">${label}</div>
       </div>`;
     const kpi = (ent, ring, icon, id, label) => `<div class="inner kpi ent" data-entity="${esc(ent)}">${ring}<div><div class="kv num" id="${id}">–</div><div class="kl">${label}</div></div></div>`;
+    const sOn = isSet(c.solar), bOn = isSet(c.battery), gOn = isSet(c.grid), hOn = isSet(c.home), iOn = isSet(c.import_today), xOn = isSet(c.export_today);
+    const show = { s2h: sOn && hOn, s2g: sOn && gOn, s2b: sOn && bOn, g2h: gOn && hOn, b2h: bOn && hOn, g2b: gOn && bOn };
+    const kp = [
+      isSet(c.autarky) ? kpi(c.autarky, `<div class="ring" id="r-aut" style="--c:${C.export};--p:0"><ha-icon icon="mdi:shield-home"></ha-icon></div>`, "", "k-aut", "Autarkie heute") : "",
+      isSet(c.selfuse) ? kpi(c.selfuse, `<div class="ring" id="r-eig" style="--c:${C.solar};--p:0"><ha-icon icon="mdi:recycle"></ha-icon></div>`, "", "k-eig", "Eigenverbrauch") : "",
+      isSet(c.pv_today) ? kpi(c.pv_today, `<div class="ring" style="--c:${C.solar};--p:100"><ha-icon icon="mdi:white-balance-sunny"></ha-icon></div>`, "", "k-pv", "PV heute") : "",
+      isSet(c.home_today) ? kpi(c.home_today, `<div class="ring" style="--c:${C.home};--p:100"><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon></div>`, "", "k-home", "Haus heute") : "",
+    ].join("");
     this.box.innerHTML = `
       <div class="hero">
         <div class="flow">
           <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-            ${Object.entries(lines).map(([k, d]) => `<path class="ln" id="p-${k}" d="${d}" stroke="${lc[k]}"/>`).join("")}
+            ${Object.entries(lines).filter(([k]) => show[k]).map(([k, d]) => `<path class="ln" id="p-${k}" d="${d}" stroke="${lc[k]}"/>`).join("")}
           </svg>
-          ${node("solar", c.solar, "mdi:solar-power-variant", "Solar", C.solar)}
-          ${node("grid", c.grid, "mdi:transmission-tower", "Netz", C.import)}
-          ${node("batt", c.battery, "mdi:home-battery", "Speicher", C.batt, '<div class="soc" id="soc"></div>')}
-          ${node("home", c.home, "mdi:home-lightning-bolt", "Haus", C.home)}
+          ${sOn ? node("solar", c.solar, "mdi:solar-power-variant", "Solar", C.solar) : ""}
+          ${gOn ? node("grid", c.grid, "mdi:transmission-tower", "Netz", C.import) : ""}
+          ${bOn ? node("batt", c.battery, "mdi:home-battery", "Speicher", C.batt, isSet(c.battery_soc) ? '<div class="soc" id="soc"></div>' : "") : ""}
+          ${hOn ? node("home", c.home, "mdi:home-lightning-bolt", "Haus", "var(--ea-akzent,#000080)") : ""}
         </div>
         <div class="side">
-          <div class="inner status ent" data-entity="${esc(c.status)}"><span class="st" id="st">–</span><span class="sw num" id="sw"></span></div>
-          <div class="kpis">
-            ${kpi(c.autarky, `<div class="ring" id="r-aut" style="--c:${C.export};--p:0"><ha-icon icon="mdi:shield-home"></ha-icon></div>`, "", "k-aut", "Autarkie heute")}
-            ${kpi(c.selfuse, `<div class="ring" id="r-eig" style="--c:${C.solar};--p:0"><ha-icon icon="mdi:recycle"></ha-icon></div>`, "", "k-eig", "Eigenverbrauch")}
-            ${kpi(c.pv_today, `<div class="ring" style="--c:${C.solar};--p:100"><ha-icon icon="mdi:white-balance-sunny"></ha-icon></div>`, "", "k-pv", "PV heute")}
-            ${kpi(c.home_today, `<div class="ring" style="--c:${C.home};--p:100"><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon></div>`, "", "k-home", "Haus heute")}
-          </div>
-          <div class="inner netrow">
-            <div class="ent" data-entity="${esc(c.import_today)}"><span class="kl">Bezug heute</span><span class="kv num" id="k-imp" style="color:${C.import}">–</span></div>
-            <div class="ent" data-entity="${esc(c.export_today)}" style="text-align:right;align-items:flex-end"><span class="kl">Einspeisung heute</span><span class="kv num" id="k-exp" style="color:${C.export}">–</span></div>
-            <div class="bal" style="grid-column:1/3"><i id="b-imp" style="background:${C.import}"></i><i id="b-exp" style="background:${C.export};margin-left:auto"></i></div>
-          </div>
-          ${c.show_rest === false ? "" : `<div class="inner status" title="Solar + Netz − Speicher − Haus. Positiv = Wandler- und Eigenverluste der Wechselrichter und Speicher."><span class="kl">Rest / Wandlerverluste</span><span class="sw num" id="rest">–</span></div>`}
+          ${isSet(c.status) ? `<div class="inner status ent" data-entity="${esc(c.status)}"><span class="st" id="st">–</span><span class="sw num" id="sw"></span></div>` : ""}
+          ${kp ? `<div class="kpis">${kp}</div>` : ""}
+          ${iOn || xOn ? `<div class="inner netrow">
+            ${iOn ? `<div class="ent" data-entity="${esc(c.import_today)}"><span class="kl">Bezug heute</span><span class="kv num" id="k-imp" style="color:${C.import}">–</span></div>` : "<div></div>"}
+            ${xOn ? `<div class="ent" data-entity="${esc(c.export_today)}" style="text-align:right;align-items:flex-end"><span class="kl">Einspeisung heute</span><span class="kv num" id="k-exp" style="color:${C.export}">–</span></div>` : "<div></div>"}
+            ${iOn && xOn ? `<div class="bal" style="grid-column:1/3"><i id="b-imp" style="background:${C.import}"></i><i id="b-exp" style="background:${C.export};margin-left:auto"></i></div>` : ""}
+          </div>` : ""}
+          ${c.show_rest === false || !gOn || !hOn ? "" : `<div class="inner status" title="Solar + Netz − Speicher − Haus. Positiv = Wandler- und Eigenverluste der Wechselrichter und Speicher."><span class="kl">Rest / Wandlerverluste</span><span class="sw num" id="rest">–</span></div>`}
         </div>
       </div>`;
     this._dirty = false;
   }
   update() {
-    if (this._dirty || !this.shadowRoot.getElementById("p-s2h")) this._build();
+    if (this._dirty || !this.shadowRoot.querySelector(".hero")) this._build();
     const h = this._hass, c = this._config, $ = (id) => this.shadowRoot.getElementById(id);
     const pvR = num(h, c.solar), gridR = num(h, c.grid), battR = num(h, c.battery), homeR = num(h, c.home), soc = num(h, c.battery_soc);
     const pv = pvR == null ? 0 : Math.max(0, Math.abs(pvR)), grid = gridR || 0, batt = battR || 0;
@@ -1714,41 +1770,52 @@ class Hero extends Base {
       p.classList.toggle("on", on);
       if (on) { const dur = Math.max(0.45, Math.min(4, 26 / Math.sqrt(w))).toFixed(2) + "s"; if (p.style.animationDuration !== dur) p.style.animationDuration = dur; }
     }
-    $("v-solar").textContent = pvR == null ? "–" : fmtW(pv);
-    $("v-home").textContent = homeR == null ? "–" : fmtW(Math.max(0, homeR));
-    $("v-grid").textContent = fmtW(gridR);
-    $("l-grid").textContent = gridR == null ? "Netz" : grid < -15 ? "Einspeisung" : grid > 15 ? "Bezug" : "Netz";
-    this.shadowRoot.querySelector(".node.grid").style.setProperty("--c", grid < -15 ? C.export : grid > 15 ? C.import : "#000080");   // ~0 W: neutral
-    $("v-batt").textContent = fmtW(battR);
-    $("l-batt").textContent = `${battR == null ? "Speicher" : batt > 15 ? "lädt" : batt < -15 ? "entlädt" : "Speicher"}${soc != null ? " · " + fmtN(soc, 0) + " %" : ""}`;
-    $("soc").style.setProperty("--p", soc == null ? 0 : soc);
-    $("i-batt").setAttribute("icon", soc == null ? "mdi:home-battery" : soc > 90 ? "mdi:battery" : soc > 60 ? "mdi:battery-70" : soc > 30 ? "mdi:battery-40" : "mdi:battery-10");
+    const tx = (id, t) => { const e = $(id); if (e) e.textContent = t; };
+    const sp = (id, k, v) => { const e = $(id); if (e) e.style.setProperty(k, v); };
+    tx("v-solar", pvR == null ? "–" : fmtW(pv));
+    tx("v-home", homeR == null ? "–" : fmtW(Math.max(0, homeR)));
+    tx("v-grid", fmtW(gridR));
+    tx("l-grid", gridR == null ? "Netz" : grid < -15 ? "Einspeisung" : grid > 15 ? "Bezug" : "Netz");
+    const gN = this.shadowRoot.querySelector(".node.grid");
+    if (gN) gN.style.setProperty("--c", grid < -15 ? C.export : grid > 15 ? C.import : "var(--ea-akzent,#000080)");   // ~0 W: neutral
+    tx("v-batt", fmtW(battR));
+    tx("l-batt", `${battR == null ? "Speicher" : batt > 15 ? "lädt" : batt < -15 ? "entlädt" : "Speicher"}${isSet(c.battery_soc) ? " · " + fmtN(soc, 0) + " %" : ""}`);
+    sp("soc", "--p", soc == null ? 0 : soc);
+    const ib = $("i-batt");
+    if (ib) ib.setAttribute("icon", soc == null ? "mdi:home-battery" : soc > 90 ? "mdi:battery" : soc > 60 ? "mdi:battery-70" : soc > 30 ? "mdi:battery-40" : "mdi:battery-10");
 
-    const st = h.states[c.status] ? h.states[c.status].state : "–";
-    $("st").textContent = st;
-    $("st").style.color = /Einspeis|Solar|Batterie|Akku|Speicher/i.test(st) ? "#1b6b1b" : /Netz/i.test(st) ? "#0077aa" : "#555";
-    $("sw").textContent = fmtW(/Batterie|Akku|Speicher/i.test(st) ? dis || pv : pv || imp);
+    const stE = $("st");
+    if (stE) {
+      const st = h.states[c.status] ? h.states[c.status].state : "–";
+      stE.textContent = st;
+      stE.style.color = /Einspeis|Solar|Batterie|Akku|Speicher/i.test(st) ? "#1b6b1b" : /Netz/i.test(st) ? "#0077aa" : "var(--ea-text,#555)";
+      tx("sw", fmtW(/Batterie|Akku|Speicher/i.test(st) ? dis || pv : pv || imp));
+    }
 
     const aut = num(h, c.autarky), eig = num(h, c.selfuse);
-    $("k-aut").textContent = aut == null ? "–" : fmtN(aut, 0) + " %";
-    $("r-aut").style.setProperty("--p", aut || 0);
-    $("k-eig").textContent = eig == null ? "–" : fmtN(eig, 0) + " %";
-    $("r-eig").style.setProperty("--p", eig || 0);
+    tx("k-aut", aut == null ? "–" : fmtN(aut, 0) + " %");
+    sp("r-aut", "--p", aut || 0);
+    tx("k-eig", eig == null ? "–" : fmtN(eig, 0) + " %");
+    sp("r-eig", "--p", eig || 0);
     const kwh = (x) => (x == null ? "–" : fmtKwh(x) + " kWh");
-    $("k-pv").textContent = kwh(num(h, c.pv_today));
-    $("k-home").textContent = kwh(num(h, c.home_today));
+    tx("k-pv", kwh(num(h, c.pv_today)));
+    tx("k-home", kwh(num(h, c.home_today)));
     const it = num(h, c.import_today), et = num(h, c.export_today);
-    $("k-imp").textContent = kwh(it);
-    $("k-exp").textContent = kwh(et);
+    tx("k-imp", kwh(it));
+    tx("k-exp", kwh(et));
     const rEl = $("rest");
     if (rEl) {
-      const ok = pvR != null && gridR != null && battR != null && homeR != null;
-      const rest = ok ? pv + gridR - battR - homeR : null;
+      /* Solar/Speicher nicht eingetragen = 0; eingetragen ohne Wert = kein Rest */
+      const ok = (!isSet(c.solar) || pvR != null) && gridR != null && (!isSet(c.battery) || battR != null) && homeR != null;
+      const rest = ok ? pv + gridR - batt - homeR : null;
       rEl.textContent = rest == null ? "–" : fmtW(rest, true) + (homeR > 50 && rest != null ? ` · ${fmtN((rest / Math.max(1, pv + imp + dis)) * 100, 0)} %` : "");
     }
-    const tot = (it || 0) + (et || 0) || 1;
-    $("b-imp").style.width = (((it || 0) / tot) * 100).toFixed(1) + "%";
-    $("b-exp").style.width = (((et || 0) / tot) * 100).toFixed(1) + "%";
+    const bi = $("b-imp"), be = $("b-exp");
+    if (bi && be) {
+      const ok = it != null && et != null, tot = ok ? it + et || 1 : 1;   /* eine Seite fehlt: kein Verhaeltnis zeigen */
+      bi.style.width = (ok ? (it / tot) * 100 : 0).toFixed(1) + "%";
+      be.style.width = (ok ? (et / tot) * 100 : 0).toFixed(1) + "%";
+    }
   }
 }
 
@@ -1770,8 +1837,8 @@ class Trend extends Base {
   static get css() {
     return `
     .wrap { position:relative; }
-    svg { display:block; } svg text { fill:#000; font-size:11px; }
-    .tip { position:absolute; pointer-events:none; background: rgba(255,255,255,0.85); border:1px solid rgba(0,0,0,0.1);
+    svg { display:block; } svg text { fill:var(--ea-text,#000); font-size:11px; }
+    .tip { position:absolute; pointer-events:none; background: rgba(var(--ea-krgb,255,255,255),0.85); border:1px solid var(--ea-tr2,rgba(0,0,0,0.1));
       border-radius:8px; padding:6px 8px; font-size:12px; white-space:nowrap; display:none; box-shadow:0 4px 14px rgba(0,0,0,0.15); }
     .tip b { display:block; margin-bottom:2px; }
     .tip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
@@ -1784,7 +1851,7 @@ class Trend extends Base {
     if (this._loading) return;
     this._loading = true;
     try {
-      const c = this._config, ser = (c.series || []).filter((s) => s && s.entity);
+      const c = this._config, ser = (c.series || []).filter((s) => s && isSet(s.entity));
       const hours = Number(c.hours) || 24, bmin = Number(c.bucket_min) || 5;
       const end = new Date(), start = new Date(end.getTime() - hours * 3600e3);
       const ids = [...new Set(ser.map((s) => s.entity))], tms = (x) => (typeof x === "number" ? x : Date.parse(x));
@@ -1866,21 +1933,21 @@ class Trend extends Base {
     const Y = (v) => pT + ((mx - v) / (mx - mn)) * ph;
     let g = "";
     for (let v = mn; v <= mx + 1; v += unit) {
-      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,${v === 0 ? 0.35 : 0.1})"/>`;
+      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="${v === 0 ? 0.35 : 0.1}"/>`;
       g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${Math.abs(v) >= 1000 ? fmtN(v / 1000, 0) + "k" : fmtN(v, 0)}</text>`;
     }
     const stepH = compact ? 6 : 3;
     for (let i = 0; i < n; i++) {
       const d = new Date(this._times[i]);
       if (d.getMinutes() === 0 && d.getHours() % stepH === 0) {
-        g += `<line x1="${X(i)}" x2="${X(i)}" y1="${pT}" y2="${pT + ph}" stroke="rgba(0,0,0,0.06)"/>`;
+        g += `<line x1="${X(i)}" x2="${X(i)}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.06"/>`;
         g += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(d.getHours()).padStart(2, "0")}:00</text>`;
       }
     }
     /* Zeitpunkte, an denen keine einzige Serie einen Wert hat, leicht grau hinterlegen */
     for (let i = 0; i < n; i++) if (this._data.every((a) => a[i] == null)) {
       const x0 = i ? (X(i - 1) + X(i)) / 2 : X(0), x1 = i < n - 1 ? (X(i) + X(i + 1)) / 2 : X(i);
-      g += `<rect x="${x0.toFixed(1)}" y="${pT}" width="${Math.max(0.5, x1 - x0).toFixed(2)}" height="${ph}" fill="rgba(0,0,0,0.05)"/>`;
+      g += `<rect x="${x0.toFixed(1)}" y="${pT}" width="${Math.max(0.5, x1 - x0).toFixed(2)}" height="${ph}" style="fill:var(--ea-text,#000)" fill-opacity="0.05"/>`;
     }
     let gaps = 0;
     this._data.forEach((arr, si) => {
@@ -1899,13 +1966,14 @@ class Trend extends Base {
       if (area) g += `<path d="${area}" fill="${s.color}" fill-opacity="${si === 0 ? 0.18 : 0.07}" stroke="none"/>`;
       if (line) g += `<path d="${line}" fill="none" stroke="${s.color}" stroke-width="${si === 0 ? 2.2 : 1.6}" stroke-linejoin="round"/>`;
     });
-    g += `<line id="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke="#000080" stroke-width="1" stroke-dasharray="3,3" style="display:none"/>`;
+    g += `<line id="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-akzent,#000080)" stroke-width="1" stroke-dasharray="3,3" style="display:none"/>`;
     g += `<rect id="hit" x="${pL}" y="${pT}" width="${pw}" height="${ph}" fill="transparent"/>`;
     const legend = ser.map((s) => `<span class="ent" data-entity="${esc(s.entity)}"><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-bell-curve-cumulative"></ha-icon>Verlauf ${fmtN(Number(c.hours) || 24)} h</div>
       <div class="wrap"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip" id="tip"></div></div>
       <div class="legend">${legend}</div>
       <div class="sub">Netz: + Bezug / − Einspeisung · Speicher: + laden / − entladen · ${fmtN(Number(c.bucket_min) || 5)}-Min-Mittel${gaps ? " · Lücken = keine Daten" : ""}</div>`;
+    if (this.box.__same) return;   /* unveraendert: Listener haengen schon */
     const svg = this.shadowRoot.querySelector("svg"), tip = this.shadowRoot.getElementById("tip");
     const cx = this.shadowRoot.getElementById("cx"), hit = this.shadowRoot.getElementById("hit");
     const move = (ev) => {
@@ -1959,17 +2027,25 @@ class Kwh extends Base {
     .cv { font-size:20px; font-weight:700; }
     .compact .cv { font-size:16px; }
     .cl { font-size:12px; opacity:.7; }
-    .mb { height:4px; border-radius:2px; background: rgba(0,0,0,0.08); overflow:hidden; }
+    .mb { height:4px; border-radius:2px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; }
     .mb i { display:block; height:100%; background: var(--c); border-radius:2px; }
     .sub.w { color:#a11a1a; opacity:.9; }
-    .rh .qi { margin-left:auto; display:inline-flex; opacity:.55; cursor:help; } .rh .qi ha-icon { --mdc-icon-size:15px; color:#000; }
+    .rh .qi { margin-left:auto; display:inline-flex; opacity:.55; cursor:help; } .rh .qi ha-icon { --mdc-icon-size:15px; color:var(--ea-text,#000); }
     .rh .qi.w { opacity:.95; } .rh .qi.w ha-icon { color:#a11a1a; }
     `;
   }
-  /* Beginn je Spalten-Zeitraum (Ende = jetzt) */
+  /* je Spalte { t0, t1, live } - ueber die Zeitraum-Logik des Atlas (REG.resolveRange), sonst eigene Grundformen bis jetzt */
   _spans() {
-    const now = new Date(), d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     return (this._config.ranges || []).map((s) => {
+      const R = REG.resolveRange ? REG.resolveRange(s) : null;
+      if (R) return { t0: R.t0, t1: R.t1, live: R.live };
+      const t = this._span0(s);
+      return t == null ? null : { t0: t, t1: Date.now(), live: true };
+    });
+  }
+  _span0(s) {
+    const now = new Date(), d0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    return [s].map((s) => {
       let m;
       if (s === "today") return d0;
       if (s === "week") { const x = new Date(d0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x.getTime(); }
@@ -1977,7 +2053,7 @@ class Kwh extends Base {
       if (s === "year") return new Date(now.getFullYear(), 0, 1).getTime();
       if ((m = /^last:(\d+)(h|d)$/.exec(s || ""))) return now.getTime() - Number(m[1]) * (m[2] === "h" ? 3600e3 : 864e5);
       return null;
-    });
+    })[0];
   }
   /* Extern: Verbrauch = Zaehlerstand jetzt - Zaehlerstand am Zeitraumbeginn, beides vom DB-Server */
   async _fetchExt() {
@@ -1998,7 +2074,7 @@ class Kwh extends Base {
     const tms = (x) => (typeof x === "number" ? x : Date.parse(x));
     const stat = async (id, spans) => {
       try {
-        const now = Date.now(), H = 3600e3, ok = spans.filter((t) => t != null);
+        const now = Date.now(), H = 3600e3, ok = spans.filter((t) => t != null).map((sp) => sp.t0);
         if (!ok.length) return null;
         const a = Math.floor(Math.min(...ok) / H) * H;
         const q = async (p, from) => ((await h.callWS({ type: "recorder/statistics_during_period", start_time: new Date(from).toISOString(), end_time: new Date(now).toISOString(), statistic_ids: [id], period: p, types: ["change"] })) || {})[id] || [];
@@ -2006,9 +2082,9 @@ class Kwh extends Base {
         const last = rows.length ? rows[rows.length - 1].e : a;
         if (now - last > 60e3) for (const r of await q("5minute", last)) if (r.change != null) rows.push({ s: tms(r.start), e: tms(r.end), c: r.change });
         if (!rows.length) return null;
-        return spans.map((t0) => {
-          if (t0 == null) return null;
-          const f = Math.floor(t0 / H) * H, sel = rows.filter((r) => r.s >= f);
+        return spans.map((sp) => {
+          if (sp == null) return null;
+          const f = Math.floor(sp.t0 / H) * H, sel = rows.filter((r) => r.s >= f && r.e <= sp.t1 + 60e3);
           if (!sel.length || sel[0].s - f > H) return null;
           return sel.reduce((x, r) => x + r.c, 0);
         });
@@ -2022,9 +2098,12 @@ class Kwh extends Base {
         try {
           const pe = await call(r.zaehler, now - 2 * 864e5, now);   /* ltss schreibt nur bei Aenderung: letzter bekannter Stand */
           if (!pe.length) { out[ri] = { st: "leer", v: await stat(r.zaehler, spans) }; return; }
-          const vEnd = pe[pe.length - 1][1];
-          const v = await Promise.all(spans.map(async (t0) => {
-            if (t0 == null) return null;
+          const vNow = pe[pe.length - 1][1];
+          const v = await Promise.all(spans.map(async (sp) => {
+            if (sp == null) return null;
+            const t0 = sp.t0;
+            let vEnd = vNow;   /* abgeschlossener Zeitraum: Stand an seinem Ende */
+            if (!sp.live) { const pz = (await call(r.zaehler, sp.t1 - 2 * 864e5, sp.t1 + 60e3)).filter((p) => p[0] <= sp.t1); if (!pz.length) return null; vEnd = pz[pz.length - 1][1]; }
             const ps = await call(r.zaehler, t0 - 2 * 864e5, t0 + 3600e3);
             const bef = ps.filter((p) => p[0] <= t0), p0 = bef.length ? bef[bef.length - 1] : ps[0];
             if (!p0) return null;                                       /* kein Stand um den Zeitraumbeginn: Luecke */
@@ -2043,6 +2122,8 @@ class Kwh extends Base {
     const h = this._hass, c = this._config, cols = c.cols || [], X = this._ext || {}, notes = [], anyExt = (c.rows || []).some((r) => r && r.quelle === "extern");
     if ((c.rows || []).some((r) => r && r.quelle === "extern") && !this._xLoading && (!this._xAt || Date.now() - this._xAt > 5 * 60e3)) this._fetchExt();
     const rows = (c.rows || []).map((r, ri) => {
+      if (!r || (r.quelle !== "extern" && !anySet(r.e || []))) return "";   /* Zeile ohne Entitaeten und nicht extern: ausblenden */
+      const eOn = (r.e || []).map(isSet);
       let v = (r.e || []).map((id) => num(h, id)), ents = (r.e || []).slice();
       if (r.quelle === "extern") {
         const x = X[ri];
@@ -2058,7 +2139,7 @@ class Kwh extends Base {
       const mx = Math.max(0.001, ...v.filter((x) => x != null));
       return `<div class="inner r" style="--c:${r.color || "#666"}">
         <div class="rh"><ha-icon icon="${esc(r.icon || "mdi:flash")}"></ha-icon>${esc(r.name)}${nt ? qIcon(nt.k, nt.t) : ""}</div>
-        <div class="cells">${v.map((x, i) => `<div class="cell ent" data-entity="${esc(ents[i])}"><span class="cl">${esc(cols[i] ?? "")}</span>
+        <div class="cells">${v.map((x, i) => r.quelle !== "extern" && !eOn[i] ? `<div class="cell"></div>` : `<div class="cell ent" data-entity="${esc(ents[i])}"><span class="cl">${esc(cols[i] ?? "")}</span>
           <span class="cv num">${fmtKwh(x)}</span><div class="mb"><i style="width:${Math.max(0, Math.min(100, ((x || 0) / mx) * 100)).toFixed(0)}%"></i></div></div>`).join("")}</div>
       </div>`;
     }).join("");
@@ -2073,7 +2154,7 @@ class Wr extends Base {
       inverters: [
         { name: "WR Altanlage", entity: "", icon: "mdi:solar-panel" },
         { name: "WR Neuanlage", entity: "", icon: "mdi:solar-panel-large" },
-        { name: "WR Speicher 2", entity: "", icon: "mdi:home-battery-outline" },
+        { name: "WR Venus A", entity: "", icon: "mdi:home-battery-outline" },
       ],
       total: "",
       meter_decimals: 2,
@@ -2098,11 +2179,11 @@ class Wr extends Base {
     return `
     .list { padding: 6px 12px; }
     .it { display:grid; grid-template-columns: 26px 1fr auto; align-items:center; gap:8px; padding:7px 0; }
-    .it + .it { border-top:1px solid rgba(0,0,0,0.06); }
-    .it ha-icon { --mdc-icon-size:22px; color:#000080; }
+    .it + .it { border-top:1px solid var(--ea-tr,rgba(0,0,0,0.06)); }
+    .it ha-icon { --mdc-icon-size:22px; color:var(--ea-akzent,#000080); }
     .nm { font-size:14px; }
     .vv { font-size:15px; font-weight:600; text-align:right; }
-    .bar { grid-column: 2 / 4; height:5px; border-radius:3px; background: rgba(0,0,0,0.08); overflow:hidden; margin-top:-2px; }
+    .bar { grid-column: 2 / 4; height:5px; border-radius:3px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; margin-top:-2px; }
     .bar i { display:block; height:100%; background:${C.solar}; border-radius:3px; transition: width .6s; }
     .tot { font-weight:700; }
     .h2 { font-size:12px; font-weight:600; opacity:.7; margin:12px 2px 6px; }
@@ -2115,9 +2196,9 @@ class Wr extends Base {
     .m .v { font-size:18px; font-weight:700; white-space:nowrap; }
     .m .v small { font-size:12px; font-weight:400; opacity:.7; margin-left:2px; }
     .m .pc { font-size:12px; font-weight:600; opacity:.75; white-space:nowrap; flex:none; }
-    .m .tr { --mdc-icon-size:22px; color:#000080; flex:none; }
+    .m .tr { --mdc-icon-size:22px; color:var(--ea-akzent,#000080); flex:none; }
     .m .tr.q { opacity:.35; }
-    .m .fl { position:relative; height:3px; margin-top:1px; border-radius:2px; overflow:hidden; background:rgba(0,0,0,0.07); }
+    .m .fl { position:relative; height:3px; margin-top:1px; border-radius:2px; overflow:hidden; background:var(--ea-tr,rgba(0,0,0,0.07)); }
     .m .fl b { position:absolute; top:0; left:0; height:100%; width:16%; border-radius:2px; will-change:transform; }
     .m .fl.st b { opacity:.35; }
     `;
@@ -2199,24 +2280,25 @@ class Wr extends Base {
     const h = this._hass, c = this._config;
     const wantTrend = (c.trend !== false || c.trend_pct !== false) && (c.meters || []).some((m) => m.trend !== false || m.trend_pct !== false);
     if (wantTrend && !this._tLoading && (!this._tAt || Date.now() - this._tAt > 15 * 60e3)) this._fetchTrend();
-    const inv = c.inverters || [], vals = inv.map((i) => num(h, i.entity)), tot = num(h, c.total);
+    const inv = (c.inverters || []).filter((i) => i && isSet(i.entity)), vals = inv.map((i) => num(h, i.entity)), tot = num(h, c.total), totOn = isSet(c.total);
     const ref = Math.max(1, Math.abs(tot || 0), ...vals.map((v) => Math.abs(v || 0)));
     const items = inv.map((x, k) => `<div class="it ent" data-entity="${esc(x.entity)}"><ha-icon icon="${esc(x.icon || "mdi:solar-panel")}"></ha-icon><span class="nm">${esc(x.name)}</span><span class="vv num">${fmtW(vals[k])}</span>
         <div class="bar"><i style="width:${((Math.abs(vals[k] || 0) / ref) * 100).toFixed(1)}%"></i></div></div>`).join("");
     const md = c.meter_decimals != null ? c.meter_decimals : 2;
     const meters = (c.meters || []).map((m, k) => {
+      if (!m || !isSet(m.entity)) return "";
       const dec = m.decimals != null && m.decimals !== "" ? Number(m.decimals) : md;
       const tp = this._trendParts(m.entity, dec, m);
-      const fl = c.flow !== false && m.flow !== false && m.power ? `<div class="fl" data-k="${k}"><b style="background:${m.color || "#666"}"></b></div>` : "";
+      const fl = c.flow !== false && m.flow !== false && isSet(m.power) ? `<div class="fl" data-k="${k}"><b style="background:${m.color || "#666"}"></b></div>` : "";
       return `<div class="inner m ent" data-entity="${esc(m.entity)}"><div class="kr"><span class="k"><i style="background:${m.color || "#666"}"></i>${esc(m.name)}</span>${tp.ic}</div>
       <div class="vr"><span class="v num">${fmtN(num(h, m.entity), dec)}<small>kWh</small></span>${tp.pc}</div>${fl}</div>`;
     }).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:solar-power-variant"></ha-icon>Wechselrichter</div>
-      <div class="inner list">${items}
-        <div class="it tot ent" data-entity="${esc(c.total)}"><ha-icon icon="mdi:sigma"></ha-icon><span class="nm">WR gesamt</span><span class="vv num">${fmtW(tot)}</span></div>
-      </div>
-      <div class="h2">Zählerstände</div>
-      <div class="meters">${meters}</div>`;
+      ${items || totOn ? `<div class="inner list">${items}
+        ${totOn ? `<div class="it tot ent" data-entity="${esc(c.total)}"><ha-icon icon="mdi:sigma"></ha-icon><span class="nm">WR gesamt</span><span class="vv num">${fmtW(tot)}</span></div>` : ""}
+      </div>` : ""}
+      ${meters ? `<div class="h2">Zählerstände</div>
+      <div class="meters">${meters}</div>` : ""}`;
     this._flowSet();
   }
   /* Laufstrich: Geschwindigkeit je Zaehler aus der Leistung (+ Bezug / - Einspeisung).
@@ -2230,7 +2312,7 @@ class Wr extends Base {
     const kw = (x, d) => (x === "" || x == null || isNaN(Number(x)) || Number(x) === 0 ? d : Math.max(1, Math.abs(Number(x)) * 1000));
     this._ph = this._ph || {};
     (c.meters || []).forEach((m, k) => {
-      if (!m.power || m.flow === false) return;
+      if (!m || !isSet(m.entity) || !isSet(m.power) || m.flow === false) return;
       const node = this.shadowRoot.querySelector(`.fl[data-k="${k}"]`);
       if (!node) return;
       const p = num(h, m.power), dir = m.flow_dir || "beide";
@@ -2273,7 +2355,7 @@ class Monate extends Base {
   static get throttle() { return 60000; }
   static get css() {
     return `
-    svg { display:block; } svg text { fill:#000; font-size:11px; }
+    svg { display:block; } svg text { fill:var(--ea-text,#000); font-size:11px; }
     .legend { display:flex; justify-content:center; gap:14px; flex-wrap:wrap; font-size:12px; margin-top:6px; }
     .legend span { display:inline-flex; align-items:center; gap:6px; }
     .legend i { width:12px; height:10px; border-radius:2px; display:inline-block; }
@@ -2307,20 +2389,21 @@ class Monate extends Base {
       const r = (this._res[id] || []).find((x) => { const d = new Date(new Date(x.start).getTime() + 12 * 3600e3); return d.getFullYear() === m.getFullYear() && d.getMonth() === m.getMonth(); });
       return r && r.change != null ? Math.max(0, r.change) : null;
     });
-    const B = pick(c.bezug), E = pick(c.einspeisung);
-    const mx = Math.max(10, ...B.filter((v) => v != null), ...E.filter((v) => v != null));
+    const S = [[c.bezug, C.import, "Bezug"], [c.einspeisung, C.export, "Einspeisung"]].filter((s) => isSet(s[0])).map(([id, col, nm]) => ({ id, col, nm, v: pick(id) }));
+    if (!S.length) { this.box.innerHTML = ""; return; }
+    const mx = Math.max(10, ...S.flatMap((s) => s.v.filter((v) => v != null)));
     const unit = mx > 1500 ? 500 : mx > 400 ? 100 : mx > 100 ? 25 : 5, tmax = Math.ceil(mx / unit) * unit;
     const W = this._width(), H = compact ? 190 : 220;
     const pL = 40, pR = 4, pT = 8, pB = 22, pw = W - pL - pR, ph = H - pT - pB;
-    const step = pw / cnt, bw = (step * 0.8) / 2, Y = (v) => pT + ph - (v / tmax) * ph;
+    const step = pw / cnt, bw = (step * 0.8) / S.length, Y = (v) => pT + ph - (v / tmax) * ph;
     let g = "", missing = 0;
     for (let i = 0; i <= 4; i++) {
       const v = (tmax / 4) * i;
-      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,0.1)"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${fmtN(v, 0)}</text>`;
+      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.1"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${fmtN(v, 0)}</text>`;
     }
     months.forEach((m, i) => {
       const x0 = pL + step * i + step * 0.1;
-      [[B[i], C.import, "Bezug"], [E[i], C.export, "Einspeisung"]].forEach(([v, col, nm], k) => {
+      S.map((s) => [s.v[i], s.col, s.nm]).forEach(([v, col, nm], k) => {
         if (v == null) {
           missing++;
           g += `<text x="${(x0 + k * bw + bw / 2).toFixed(1)}" y="${(Y(0) - 3).toFixed(1)}" text-anchor="middle" style="opacity:.45"><title>${MON[m.getMonth()]} ${m.getFullYear()} ${nm}: keine Daten</title>–</text>`;
@@ -2331,10 +2414,10 @@ class Monate extends Base {
       const lbl = compact && step < 30 ? MON[m.getMonth()].charAt(0) : MON[m.getMonth()];
       g += `<text x="${pL + step * i + step / 2}" y="${H - 6}" text-anchor="middle">${lbl}</text>`;
     });
-    const sb = B.reduce((a, v) => a + (v || 0), 0), se = E.reduce((a, v) => a + (v || 0), 0);
+    const sum = (a) => a.reduce((x, v) => x + (v || 0), 0);
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:calendar-month"></ha-icon>Letzte ${cnt} Monate</div>
       <svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg>
-      <div class="legend"><span class="ent" data-entity="${esc(c.bezug)}"><i style="background:${C.import}"></i>Bezug ${fmtN(sb, 0)} kWh</span><span class="ent" data-entity="${esc(c.einspeisung)}"><i style="background:${C.export}"></i>Einspeisung ${fmtN(se, 0)} kWh</span></div>
+      <div class="legend">${S.map((s) => `<span class="ent" data-entity="${esc(s.id)}"><i style="background:${s.col}"></i>${s.nm} ${fmtN(sum(s.v), 0)} kWh${s.v.some((v) => v == null) ? ` <span style="color:#a11a1a" title="Monate ohne Daten zählen in der Summe nicht mit">· ${s.v.filter((v) => v == null).length} Mon. ohne Daten</span>` : ""}</span>`).join("")}</div>
       ${missing ? `<div class="sub">– = Monat ohne Statistik</div>` : ""}`;
   }
 }
@@ -2349,7 +2432,7 @@ const LIST = [
     E("battery", "Speicher-Leistung (W, + laden / − entladen)"), E("battery_soc", "Speicher-Ladestand (%)"), E("home", "Hausverbrauch (W)"),
     E("status", "Status-Text"), E("pv_today", "PV heute (kWh)"), E("home_today", "Haus heute (kWh)"), E("import_today", "Bezug heute (kWh)"),
     E("export_today", "Einspeisung heute (kWh)"), E("autarky", "Autarkie heute (%)"), E("selfuse", "Eigenverbrauchsquote (%)"),
-    B("show_rest", "Bilanz-Rest (Wandlerverluste) anzeigen")]],
+    B("show_rest", "Bilanz-Rest (Wandlerverluste) anzeigen"), N("kreis_deckkraft", "Deckkraft der Fluss-Kreise (%, leer = 82)", 0, 100, 1)]],
   ["energie-trend", Trend, "Strom: Verlauf", [N("hours", "Zeitraum (Stunden)", 1, 168, 1), N("bucket_min", "Mittelwert-Raster (Minuten)", 1, 60, 1),
   ]],
   ["energie-kwh", Kwh, "Strom: kWh-Zeiträume", []],
@@ -2362,6 +2445,10 @@ const LIST = [
     N("months", "Anzahl Monate", 1, 36, 1)]],
 ];
 for (const [type, K, label, fields] of LIST) { REG.modules[type] = K; REG.editors[type] = { label, fields, blank: () => ({ type }) }; }
+REG.req = REG.req || {};
+REG.req["energie-hero"] = ["grid", "home"];
+REG.req["energie-trend"] = ["series"];
+REG.req["energie-kwh"] = ["rows"];
 REG.ver = (REG.ver || 0) + 1;
 
 /* ======================= Editor: Listen statt Roh-Objekte ======================= */
@@ -2373,7 +2460,7 @@ const DEF_RG = ["today", "last:7d", "last:14d", "month"];
 const ED = {
   "energie-kwh": {
     base: (m) => [...[0, 1, 2, 3].map((i) => T(`col${i}`, `Spalte ${i + 1}: Überschrift`)),
-      ...[0, 1, 2, 3].map((i) => T(`rg${i}`, `Spalte ${i + 1}: Zeitraum für extern (today, week, month, year, last:7d, last:24h …)`))],
+      ...[0, 1, 2, 3].map((i) => T(`rg${i}`, `Spalte ${i + 1}: Zeitraum für extern (today, yesterday, week, lastweek, month, lastmonth, year, last:7d, m:2025-02, y:2025 …)`))],
     toBase: (m) => Object.fromEntries([...[0, 1, 2, 3].map((i) => [`col${i}`, (m.cols || DEF_COLS)[i] || ""]), ...[0, 1, 2, 3].map((i) => [`rg${i}`, (m.ranges || DEF_RG)[i] || ""])]),
     fromBase: (v, m) => { m.cols = [0, 1, 2, 3].map((i) => v[`col${i}`] || ""); const rg = [0, 1, 2, 3].map((i) => v[`rg${i}`] || ""); if (rg.join("|") === DEF_RG.join("|")) delete m.ranges; else m.ranges = rg; },
     lists: [{
@@ -2442,7 +2529,7 @@ customElements.whenDefined("energie-atlas-editor").then(() => {
         if (this._open[key] == null && !lbl(it)) this._open[key] = true;
         body.appendChild(this._item(key, lbl(it) || "(noch leer)", arr, j, (b, tt) => {
           b.appendChild(this._form(L.fields(m), L.toForm ? L.toForm(it) : { ...it }, (v) => {
-            arr[j] = L.fromForm ? L.fromForm(v, arr[j]) : { ...arr[j], ...v };
+            arr[j] = L.fromForm ? L.fromForm(v, arr[j]) : (() => { const o = { ...arr[j] }; for (const fx of L.fields(m)) { const x = v[fx.name]; if (x === "" || x == null) delete o[fx.name]; else o[fx.name] = x; } return o; })();
             tt.textContent = `${j + 1}. ${lbl(arr[j]) || "(noch leer)"}`; this._emit();
           }));
         }, null));
@@ -2452,36 +2539,19 @@ customElements.whenDefined("energie-atlas-editor").then(() => {
   };
 });
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const P = customElements.get("energie-atlas").prototype;
-  if (P.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(P, "hass");
-  if (!d || !d.set) return;
-  P.__regHook = true;
-  Object.defineProperty(P, "hass", {
-    configurable: true,
-    get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-strom ===== */
 /* energie-atlas-strom – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
+const guardHTML = REG.util.guardHTML;
 const MON = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 const REFETCH_MS = 30 * 60 * 1000, LIVE_MS = 10 * 1000, COMPACT_W = 560, DAY = 86400000;
 const CACHE = {};
 const fmt = (v, d = 0) => (v == null || isNaN(v) ? "–" : v.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const { esc } = REG.util;
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
 const eur = (v, d = 2) => (v == null || isNaN(v) ? "–" : `${fmt(v, d)} €`);
 const kwhD = (v) => (v != null && Math.abs(v) < 100 ? 1 : 0);
 
@@ -2529,14 +2599,14 @@ function abschlaege(start, ziel, intervall, betrag, tag) {
 
 const STYLE = `
   :host { display:block; }
-  .glass { color:#000; box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
+  .glass { color:var(--ea-text,#000); box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size: 15px; font-weight: 600; margin-bottom: 10px; text-align:center; }
-  .title ha-icon { --mdc-icon-size: 20px; color: #000080; flex:none; }
+  .title ha-icon { --mdc-icon-size: 20px; color: var(--ea-akzent,#000080); flex:none; }
   .sub { font-size: 11px; opacity: .6; text-align:center; margin-top: 6px; }
   .tiles { display:grid; grid-template-columns: repeat(auto-fit, minmax(var(--tmin,210px), 1fr)); gap: 8px; }
-  .tile { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius: 12px; padding: 10px 12px; min-width:0; display:flex; flex-direction:column; }
+  .tile { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius: 12px; padding: 10px 12px; min-width:0; display:flex; flex-direction:column; }
   .tile h4 { margin:0 0 8px 0; font-size: 13px; font-weight: 600; display:flex; align-items:center; gap:6px; }
-  .tile h4 ha-icon { --mdc-icon-size: 18px; color:#000080; flex:none; }
+  .tile h4 ha-icon { --mdc-icon-size: 18px; color:var(--ea-akzent,#000080); flex:none; }
   .row { display:flex; justify-content:space-between; align-items:baseline; margin: 4px 0; gap:6px; }
   .lbl { font-size: 12px; opacity: .7; display:flex; align-items:center; gap:6px; white-space:nowrap; }
   .dot { width:8px; height:8px; border-radius:50%; display:inline-block; flex:none; }
@@ -2544,27 +2614,27 @@ const STYLE = `
   .val small { font-size: 11px; font-weight: 400; opacity:.7; margin-left:2px; }
   .v { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; white-space:nowrap; }
   .cmp { font-size: 11px; text-align:right; opacity:.85; font-variant-numeric: tabular-nums; }
-  .hero { margin: 8px 0 2px 0; padding-top: 8px; border-top: 1px solid rgba(0,0,0,0.10); }
+  .hero { margin: 8px 0 2px 0; padding-top: 8px; border-top: 1px solid var(--ea-tr,rgba(0,0,0,0.10)); }
   .hero .lbl { font-size: 12px; opacity: .8; }
   .hero .big { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; white-space:nowrap; }
   .fc { margin-top: auto; padding-top: 6px; }
   .fc .row .v { font-size: 13px; }
   .note { font-size: 10px; opacity: .6; }
   .good { color: #1b7a1b; } .bad { color: #a11a1a; } .neutral { opacity:.6; }
-  .bar { height: 6px; border-radius: 3px; background: rgba(0,0,0,0.08); overflow:hidden; margin-top:8px; }
-  .bar > div { height:100%; background:#000080; border-radius:3px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; margin-top:8px; }
+  .bar > div { height:100%; background:var(--ea-akzent,#000080); border-radius:3px; }
   .legend { display:flex; justify-content:center; gap:14px; font-size:12px; margin-top:6px; flex-wrap:wrap; }
   .legend span { display:inline-flex; align-items:center; gap:6px; }
   .legend i { width:12px; height:10px; border-radius:2px; display:inline-block; }
   svg { display:block; }
-  svg text { fill:#000; font-size:11px; }
+  svg text { fill:var(--ea-text,#000); font-size:11px; }
   .scroll { overflow-x:auto; }
   table { width:100%; border-collapse:collapse; font-variant-numeric: tabular-nums; }
   th, td { padding: 8px 6px; font-size: 13px; text-align:right; white-space:nowrap; }
-  th { font-weight:600; font-size:12px; opacity:.7; border-bottom:1px solid rgba(0,0,0,0.15); }
+  th { font-weight:600; font-size:12px; opacity:.7; border-bottom:1px solid var(--ea-tr2,rgba(0,0,0,0.15)); }
   td:first-child, th:first-child { text-align:left; }
-  tr + tr td { border-top: 1px solid rgba(0,0,0,0.06); }
-  tr.sum td { border-top: 1px solid rgba(0,0,0,0.25); font-weight:700; }
+  tr + tr td { border-top: 1px solid var(--ea-tr,rgba(0,0,0,0.06)); }
+  tr.sum td { border-top: 1px solid var(--ea-tr2,rgba(0,0,0,0.25)); font-weight:700; }
   tr.cur td { background: rgba(0,0,128,0.05); }
   td .d { display:block; font-size:10px; font-weight:400; }
   th.grp { text-align:center; border-bottom:none; padding-bottom:0; }
@@ -2588,16 +2658,16 @@ const STYLE = `
   /* Eingabe */
   .rows { display:flex; flex-direction:column; gap:2px; }
   .er { display:grid; grid-template-columns: 28px minmax(0,1fr) auto; align-items:center; gap:10px; padding:6px; border-radius:10px; }
-  .er:nth-child(odd) { background: rgba(255,255,255,0.10); }
-  .er > ha-icon { --mdc-icon-size:22px; color:#000080; justify-self:center; }
+  .er:nth-child(odd) { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.10)); }
+  .er > ha-icon { --mdc-icon-size:22px; color:var(--ea-akzent,#000080); justify-self:center; }
   .en { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
   .ev { display:flex; align-items:center; gap:6px; font-size:14px; font-weight:600; font-variant-numeric: tabular-nums; white-space:nowrap; }
   .ev small { font-size:12px; font-weight:400; opacity:.7; }
-  .ev input, .ev select { box-sizing:border-box; padding:6px 8px; border-radius:8px; border:1px solid rgba(0,0,0,0.25);
-    background: rgba(255,255,255,0.55); font: inherit; font-weight:600; color:#000; max-width:190px; }
+  .ev input, .ev select { box-sizing:border-box; padding:6px 8px; border-radius:8px; border:1px solid var(--ea-tr2,rgba(0,0,0,0.25));
+    background: rgba(var(--ea-krgb,255,255,255),0.55); font: inherit; font-weight:600; color:var(--ea-text,#000); max-width:190px; }
   .ev input[type=number] { width:110px; text-align:right; }
-  .ev input[type=checkbox] { width:20px; height:20px; accent-color:#000080; }
-  .ev input:focus, .ev select:focus { outline:2px solid #000080; outline-offset:0; }
+  .ev input[type=checkbox] { width:20px; height:20px; accent-color:var(--ea-akzent,#000080); }
+  .ev input:focus, .ev select:focus { outline:2px solid var(--ea-akzent,#000080); outline-offset:0; }
   .ev .bad { border-color:#a11a1a; outline-color:#a11a1a; }
   .ev .ok { border-color:#1b7a1b; }
   .sec { font-size:12px; font-weight:600; opacity:.65; margin:10px 6px 2px; }
@@ -2612,6 +2682,7 @@ class Base {
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="glass"><div class="load">Lade…</div></div>`;
+    guardHTML(this.shadowRoot.querySelector(".glass"));
     this._lastRender = 0;
     if (window.ResizeObserver) {
       this._ro = new ResizeObserver((e) => { const w = Math.round(e[0].contentRect.width); if (w > 0 && Math.abs(w - (this._w || 0)) > 16) { this._w = w; this._render(); } });
@@ -2640,7 +2711,7 @@ class Base {
       let entry = CACHE[key];
       if (!entry || Date.now() - entry.time > REFETCH_MS) {
         entry = { time: Date.now(), promise: this._hass.callWS({ type: "recorder/statistics_during_period", start_time: start.toISOString(),
-          end_time: new Date().toISOString(), statistic_ids: [c.bezug, c.einspeisung], period: "day", types: ["sum", "state"] }) };
+          end_time: new Date().toISOString(), statistic_ids: [c.bezug, c.einspeisung].filter(isSet), period: "day", types: ["sum", "state"] }) };
         CACHE[key] = entry;
       }
       this._raw = await entry.promise;
@@ -2656,7 +2727,16 @@ class Base {
     this._lastRender = Date.now();
     const compact = this._compact(), box = this.box;
     box.classList.toggle("compact", compact);
-    try { box.innerHTML = this.draw(compact); } catch (e) { box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
+    try { box.innerHTML = this.draw(compact); this._staleNote(box); } catch (e) { box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
+  }
+  _staleIds() { const c = this._config; return [[c.bezug, "Bezug"], [c.einspeisung, "Einspeisung"]]; }
+  /* Statistik steht (Zaehler unavailable): sichtbar machen statt stumm alten Stand fortschreiben */
+  _staleNote(box) {
+    const old = this._staleIds().filter(([id]) => isSet(id)).map(([id, n]) => {
+      const r = (this._raw[id] || []).filter((x) => x.sum != null), t = r.length ? Math.max(...r.map((x) => new Date(x.end).getTime())) : null;
+      return t != null && Date.now() - t > 2 * DAY ? `${n} ${dshort(new Date(t))}` : null;
+    }).filter(Boolean);
+    if (old.length) box.insertAdjacentHTML("beforeend", `<div class="sub bad" style="opacity:.9">Datenstand ${old.join(" · ")} – seither keine neue Statistik, Werte enden dort</div>`);
   }
   _width(compact) { return Math.max(300, Math.min(1400, this._w || this.el.clientWidth || 640)); }
 }
@@ -2720,8 +2800,10 @@ class JahrKpi extends JahrBase {
   }
 }
 class JahrMonate extends JahrBase {
+  _staleIds() { const c = this._config, b = c.metric !== "einspeisung"; return [b ? [c.bezug, "Bezug"] : [c.einspeisung, "Einspeisung"]]; }
   part(s, compact) {
     const isB = this._config.metric !== "einspeisung", pts = isB ? s.bezug : s.einsp;
+    if (!isSet(isB ? this._config.bezug : this._config.einspeisung)) return `<div class="err">Kein Zähler für ${isB ? "Bezug" : "Einspeisung"} eingetragen.</div>`;
     const base = (isB ? [178, 34, 34] : [34, 139, 34]).join(",");
     const now = new Date(), y = now.getFullYear(), years = [y - 2, y - 1, y], alphas = [0.3, 0.6, 1];
     const vals = years.map((yy) => MON.map((_, m) => {
@@ -2740,7 +2822,7 @@ class JahrMonate extends JahrBase {
     let g = "";
     for (let i = 0; i <= 4; i++) {
       const v = (tmax / 4) * i, yy = ys(v);
-      g += `<line x1="${pL}" x2="${W - pR}" y1="${yy}" y2="${yy}" stroke="rgba(0,0,0,0.10)"/><text x="${pL - 4}" y="${yy + 4}" text-anchor="end" style="font-size:${fsz}px">${fmt(v, 0)}</text>`;
+      g += `<line x1="${pL}" x2="${W - pR}" y1="${yy}" y2="${yy}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.10"/><text x="${pL - 4}" y="${yy + 4}" text-anchor="end" style="font-size:${fsz}px">${fmt(v, 0)}</text>`;
     }
     years.forEach((yy, yi) => {
       vals[yi].forEach((v, m) => {
@@ -2750,7 +2832,7 @@ class JahrMonate extends JahrBase {
           return;
         }
         const top = ys(v), h = pT + plotH - top, partial = yy === y && m === now.getMonth();
-        g += `<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${Math.max(0, h).toFixed(1)}" rx="${compact ? 1 : 2}" fill="rgba(${base},${alphas[yi]})" ${partial ? 'stroke="#000080" stroke-dasharray="3,2"' : ""}><title>${MON[m]} ${yy}${partial ? " (bis heute)" : ""}: ${fmt(v, 1)} kWh</title></rect>`;
+        g += `<rect x="${x.toFixed(1)}" y="${top.toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${Math.max(0, h).toFixed(1)}" rx="${compact ? 1 : 2}" fill="rgba(${base},${alphas[yi]})" ${partial ? 'style="stroke:var(--ea-akzent,#000080)" stroke-dasharray="3,2"' : ""}><title>${MON[m]} ${yy}${partial ? " (bis heute)" : ""}: ${fmt(v, 1)} kWh</title></rect>`;
       });
     });
     MON.forEach((mn, m) => {
@@ -2758,7 +2840,8 @@ class JahrMonate extends JahrBase {
       g += `<text x="${pL + step * m + step / 2}" y="${H - 7}" text-anchor="middle" style="font-size:${fsz}px" ${m === now.getMonth() ? 'font-weight="700"' : ""}>${label}</text>`;
     });
     const sums = vals.map((arr) => arr.reduce((a, v) => a + (v || 0), 0));
-    const legend = years.map((yy, i) => `<span><i style="background:rgba(${base},${alphas[i]})"></i>${yy}: ${fmt(sums[i], 0)} kWh${yy === y && !compact ? " (bis heute)" : ""}</span>`).join("");
+    const miss = vals.map((arr, yi) => arr.filter((v, m) => v == null && new Date(years[yi], m, 1).getTime() <= now.getTime()).length);
+    const legend = years.map((yy, i) => `<span><i style="background:rgba(${base},${alphas[i]})"></i>${yy}: ${fmt(sums[i], 0)} kWh${yy === y && !compact ? " (bis heute)" : ""}${miss[i] ? ` <span class="bad" title="Monate ohne Daten zählen in der Summe nicht mit">· ${miss[i]} Mon. ohne Daten</span>` : ""}</span>`).join("");
     return `<div class="title"><ha-icon icon="${isB ? "mdi:transmission-tower-import" : "mdi:transmission-tower-export"}"></ha-icon>${isB ? "Bezug 1.8.0" : "Einspeisung 2.8.0"} pro Monat</div>
       <svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet">${g}</svg>
       <div class="legend">${legend}</div>`;
@@ -2900,7 +2983,7 @@ class VSaldo extends VBase {
     const days = Math.round((c.t0 - c.bStart) / DAY), total = Math.round((c.bEnd - c.bStart) / DAY) + 1, pct = Math.min(100, Math.max(0, (days / total) * 100));
     const row = (l, v, e) => `<div class="row"${e ? ` data-e="${esc(e)}" style="cursor:pointer"` : ""}><span class="lbl">${l}</span><span class="v">${v}</span></div>`;
     const tB = `<div class="tile">
-      <h4><ha-icon icon="mdi:transmission-tower-import"></ha-icon>Bezug 180 · EWE Strom</h4>
+      <h4><ha-icon icon="mdi:transmission-tower-import"></ha-icon>Bezug 180 · Stromvertrag</h4>
       ${row(`Verbrauch seit ${dtiny(c.bStart)}`, `${fmt(bKwh, kwhD(bKwh))} kWh`, H.s_b_kwh)}
       ${row("zum Vorjahr", `${this._pctCell(bKwh, bPrev, true)} <span class="note">(${fmt(bPrev, kwhD(bPrev))})</span>`)}
       ${row(`Arbeitspreis ${fmt(c.ap, 2)} ct`, eur(bAp), H.s_b_kosten)}
@@ -2916,11 +2999,11 @@ class VSaldo extends VBase {
       ${row(`Vergütung ${fmt(c.v, 2)} ct`, eur(this._num(H.s_p_verg)), H.s_p_verg)}
       ${row("Abschläge erhalten", eur(this._num(H.s_p_ab)), H.s_p_ab)}
       ${row("&nbsp;", "&nbsp;")}
-      <div class="hero row" data-e="${H.s_p_saldo}" style="cursor:pointer"><span class="lbl">${pSaldo != null && pSaldo < 0 ? "zu viel erhalten" : "EWE schuldet noch"}</span><span class="big ${this._cls(pSaldo)}">${this._signed(pSaldo)}</span></div>
-      <div class="fc"><div class="note">Hochrechnung ${howTxt(fE && fE.pv && fE.pv.how)}</div>${fcRows("pv", "saldo", "EWE zahlt", "zurück")}</div>
+      <div class="hero row" data-e="${H.s_p_saldo}" style="cursor:pointer"><span class="lbl">${pSaldo != null && pSaldo < 0 ? "zu viel erhalten" : "Versorger schuldet noch"}</span><span class="big ${this._cls(pSaldo)}">${this._signed(pSaldo)}</span></div>
+      <div class="fc"><div class="note">Hochrechnung ${howTxt(fE && fE.pv && fE.pv.how)}</div>${fcRows("pv", "saldo", "Versorger zahlt", "zurück")}</div>
     </div>`;
     const gRow = (l, f) => (f && f.ges != null ? `<div class="row"><span class="lbl">${l}</span><span class="v ${this._cls(f.ges)}">${this._signed(f.ges, 0)}</span></div>` : "");
-    const net = (this._num(H.s_p_verg) ?? 0) - (this._num(H.s_b_kosten) ?? 0);
+    const vgN = this._num(H.s_p_verg), koN = this._num(H.s_b_kosten), net = vgN == null || koN == null ? null : vgN - koN;   /* fehlt eine Seite: "–" statt halber Rechnung */
     const tG = `<div class="tile">
       <h4><ha-icon icon="mdi:scale-balance"></ha-icon>Gesamt · Bezug + PV</h4>
       <div class="row"><span class="lbl">Abrechnungsjahr</span><span class="v">${dshort(c.bStart)} – ${dshort(c.bEnd)}</span></div>
@@ -2944,7 +3027,7 @@ class VMonate extends VBase {
       segs.push({ a, b: endExcl });
       a = endExcl;
     }
-    const nowT = c.now, sum = { b: 0, bP: 0, e: 0, eP: 0, k: 0, v: 0 };
+    const nowT = c.now, sum = { b: 0, bP: 0, e: 0, eP: 0, k: 0, v: 0, miss: 0 };
     const rows = segs.map((sg) => {
       const cur = sg.b.getTime() > nowT, t1 = cur ? nowT : sg.b.getTime(), tA = sg.a.getTime();
       const b = diff(s.b, tA, t1), e = diff(s.e, tA, t1);
@@ -2953,6 +3036,7 @@ class VMonate extends VBase {
       const ap = this._priceAt(sg.a, c.bStart, c.bWechsel, c.apAlt, c.ap), gp = this._priceAt(sg.a, c.bStart, c.bWechsel, c.gpAlt, c.gp);
       const v = this._priceAt(sg.a, c.pStart, c.pWechsel, c.vAlt, c.v);
       const k = b == null ? null : (b * ap) / 100 + (gp * tage) / 365, vg = e == null ? null : (e * v) / 100;
+      if (b == null || e == null) sum.miss++;
       sum.b += b || 0; sum.bP += bP || 0; sum.e += e || 0; sum.eP += eP || 0; sum.k += k || 0; sum.v += vg || 0;
       const partial = sg.a.getDate() !== 1;
       const lbl = `${MON[sg.a.getMonth()]} ${String(sg.a.getFullYear()).slice(2)}${partial ? ` <span class="note">ab ${sg.a.getDate()}.</span>` : ""}${cur ? ` <span class="note">bis heute</span>` : ""}`;
@@ -2966,7 +3050,7 @@ class VMonate extends VBase {
         <td><b class="${this._cls(net(r))}">${this._signed(net(r), 0)}</b></td></tr>`).join("");
       return `<div class="title"><ha-icon icon="mdi:calendar-month"></ha-icon>Abrechnungsjahr ${dshort(c.bStart)}</div>
         <table><tr><th>Monat</th><th>Bezug</th><th>Einsp.</th><th>Netto</th></tr>${body}
-        <tr class="sum"><td>Summe</td><td>${fmt(sum.b, kwhD(sum.b))}<span class="d">${this._pctCell(sum.b, sum.bP, true)}</span></td>
+        <tr class="sum"><td>Summe${sum.miss ? ` <span class="note bad" title="Monate ohne Zählerdaten zählen nicht mit">${sum.miss} Mon. ohne Daten</span>` : ""}</td><td>${fmt(sum.b, kwhD(sum.b))}<span class="d">${this._pctCell(sum.b, sum.bP, true)}</span></td>
         <td>${fmt(sum.e, 0)}<span class="d">${this._pctCell(sum.e, sum.eP, false)}</span></td><td>${this._signed(sum.v - sum.k, 0)}</td></tr></table>
         <div class="sub">kWh · % = gleicher Zeitraum Vorjahr · Netto = Vergütung − Kosten (inkl. Grundpreis)</div>`;
     }
@@ -2979,7 +3063,7 @@ class VMonate extends VBase {
         <tr><th></th><th class="grp" colspan="3">Bezug 180</th><th class="grp" colspan="3">Einspeisung 280</th><th></th></tr>
         <tr><th>Monat</th><th>kWh</th><th>Δ Vorjahr</th><th>Kosten</th><th>kWh</th><th>Δ Vorjahr</th><th>Vergütung</th><th>Netto</th></tr>
         ${body}
-        <tr class="sum"><td>Summe</td><td>${fmt(sum.b, kwhD(sum.b))}</td><td>${this._pctCell(sum.b, sum.bP, true)}</td><td>${eur(sum.k)}</td>
+        <tr class="sum"><td>Summe${sum.miss ? ` <span class="note bad" title="Monate ohne Zählerdaten zählen nicht mit">${sum.miss} Mon. ohne Daten</span>` : ""}</td><td>${fmt(sum.b, kwhD(sum.b))}</td><td>${this._pctCell(sum.b, sum.bP, true)}</td><td>${eur(sum.k)}</td>
           <td>${fmt(sum.e, 0)}</td><td>${this._pctCell(sum.e, sum.eP, false)}</td><td>${eur(sum.v)}</td><td>${this._signed(sum.v - sum.k)}</td></tr>
       </table></div>
       <div class="sub">Kosten inkl. anteiligem Grundpreis · Δ = gleicher Zeitraum im Vorjahr (laufender Monat bis zum gleichen Tag) · Netto = Vergütung − Kosten</div>`;
@@ -3006,7 +3090,7 @@ class VJahre extends VBase {
       return `<b class="${this._cls(+y.h.saldo)}">${this._signed(+y.h.saldo, 0)}</b>${y.h.vorlaeufig ? ' <span class="note">vorl.</span>' : ""}`;
     };
     const apCell = (y) => (y.cur ? `${fmt(c.ap, 2)}` : y.h && y.h.arbeitspreis_ct != null ? fmt(+y.h.arbeitspreis_ct, 2) : "–");
-    const pvLine = fE && fE.pv ? `PV ${lbl(years[years.length - 1])}: EWE zahlt zum ${dtiny(c.bEnd)} voraussichtlich noch ${eur(fE.pv.saldo, 0)}` : "";
+    const pvLine = fE && fE.pv ? `PV ${lbl(years[years.length - 1])}: Versorger zahlt zum ${dtiny(c.bEnd)} voraussichtlich noch ${eur(fE.pv.saldo, 0)}` : "";
     if (compact) {
       const body = years.map((y) => `<tr class="${y.cur ? "cur" : ""}">
         <td><b>${lbl(y)}</b>${y.cur ? '<span class="d neutral">bis heute</span>' : ""}</td>
@@ -3095,7 +3179,7 @@ class Eingabe {
     const box = this.shadowRoot.querySelector(".glass"), c = this._config, rows = c.rows || [];
     if (!this._built) {
       box.innerHTML = `${c.name ? `<div class="title"><ha-icon icon="${esc(c.icon)}"></ha-icon>${esc(c.name)}</div>` : ""}<div class="rows">${rows.map((r, i) => {
-        if (!r || (!r.entity && r.label)) return `<div class="sec">${esc(r && r.label)}</div>`;
+        if (!r || !isSet(r.entity)) return r && r.label ? `<div class="sec">${esc(r.label)}</div>` : "";
         const s = h.states[r.entity], dom = String(r.entity).split(".")[0];
         const icon = r.icon || (s && s.attributes.icon) || DOMICON[dom] || "mdi:information-outline";
         const name = r.name || (s && s.attributes.friendly_name) || r.entity;
@@ -3151,35 +3235,20 @@ for (const [type, K, label, fields] of LIST) {
   REG.modules[type] = K;
   REG.editors[type] = { label, fields, blank: () => ({ type, ...(type === "eingabe" ? { name: "Eingaben", rows: [] } : {}) }) };
 }
+REG.req = REG.req || {};
+for (const t of ["strom-jahr-kpi", "strom-jahr-jahre", "vertrag-saldo", "vertrag-monate", "vertrag-jahre"]) REG.req[t] = ["bezug", "einspeisung"];
+REG.req["eingabe"] = ["rows"];
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const P = customElements.get("energie-atlas").prototype;
-  if (P.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(P, "hass");
-  if (!d || !d.set) return;
-  P.__regHook = true;
-  Object.defineProperty(P, "hass", {
-    configurable: true,
-    get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-solar ===== */
 /* energie-atlas-solar – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
 const C = { solar: "#e0a000", sun: "#f5b400", import: "#b22222", export: "#228b22", batt: "#1e6fd9", dis: "#e07000", home: "#000080", soc: "#7b3fb5" };
 const COMPACT_W = 560;
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
 
 const num = (hass, id) => {
   const s = hass && id && hass.states[id];
@@ -3231,61 +3300,34 @@ const moonAlt = (date, lat, lng) => {
 
 const BASE_CSS = `
   :host { display:block; }
-  .glass { color: #000; box-sizing: border-box;
+  .glass { color: var(--ea-text,#000); box-sizing: border-box;
     font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; margin-bottom:10px; }
-  .title ha-icon { --mdc-icon-size: 20px; color:#000080; }
+  .title ha-icon { --mdc-icon-size: 20px; color:var(--ea-akzent,#000080); }
   .title .tv { margin-left:auto; font-weight:700; }
   .title.split { justify-content:flex-start; }
   .sub { font-size:11px; opacity:.6; text-align:center; margin-top:6px; }
-  .inner { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; }
+  .inner { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; }
   .num { font-variant-numeric: tabular-nums; }
   .err { color:#a11a1a; font-size:13px; }
   .load { opacity:.6; font-size:13px; text-align:center; padding:12px; }
   .kl { font-size:12px; opacity:.72; }
   .kv { font-size:18px; font-weight:700; }
-  svg text { fill:#000; font-size:11px; }
-  .tip { position:absolute; pointer-events:none; background: rgba(255,255,255,0.88); border:1px solid rgba(0,0,0,0.1);
+  svg text { fill:var(--ea-text,#000); font-size:11px; }
+  .tip { position:absolute; pointer-events:none; background: rgba(var(--ea-krgb,255,255,255),0.88); border:1px solid var(--ea-tr2,rgba(0,0,0,0.1));
     border-radius:8px; padding:6px 8px; font-size:12px; white-space:nowrap; display:none; box-shadow:0 4px 14px rgba(0,0,0,0.15); z-index:2; }
   .tip b { display:block; margin-bottom:2px; }
   .tip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
   .legend { display:flex; justify-content:center; gap:14px; flex-wrap:wrap; font-size:12px; margin-top:6px; }
   .legend span { display:inline-flex; align-items:center; gap:6px; }
   .legend i { width:12px; height:4px; border-radius:2px; display:inline-block; }
-  .bidi { position:relative; height:6px; border-radius:3px; background: rgba(0,0,0,0.08); overflow:hidden; }
-  .bidi::after { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background: rgba(0,0,0,0.35); }
+  .bidi { position:relative; height:6px; border-radius:3px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; }
+  .bidi::after { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background: var(--ea-text,rgba(0,0,0,0.35)); opacity:.4; }
   .bidi i { position:absolute; top:0; bottom:0; border-radius:3px; transition: all .6s; }
 `;
 
-class SlcBase {
-  constructor(c, el) {
-    this.el = el;
-    this._config = JSON.parse(JSON.stringify({ ...(this.constructor.defaults || {}), ...(c || {}) }));
-    this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${BASE_CSS}${this.constructor.css || ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
-    this._dirty = true; this._at = 0;
-    if (window.ResizeObserver) {
-      this._ro = new ResizeObserver((e) => {
-        const w = Math.round(e[0].contentRect.width);
-        if (w > 0 && Math.abs(w - (this._w || 0)) > 12) { this._w = w; this._dirty = true; this._resized = true; this._update(true); }
-      });
-      this._ro.observe(el);
-    }
-  }
-  set hass(h) {
-    if (!this.el.isConnected && this._seen) { if (this._ro) this._ro.disconnect(); return; }
-    if (this.el.isConnected) this._seen = true;
-    this._hass = h; if (!this._last || Date.now() - this._last > (this.constructor.throttle || 2000)) this._update(false);
-  }
-  _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
-  get box() { return this.shadowRoot.querySelector(".glass"); }
-  $(id) { return this.shadowRoot.getElementById(id); }
-  _update(force) {
-    if (!this._hass || !this.shadowRoot) return;
-    this._last = Date.now();
-    this.box.classList.toggle("compact", this._compact());
-    this.update(force);
-  }
+class SlcBase extends REG.util.GlassBase {
+  static get baseCss() { return BASE_CSS; }
   async _stats(ids, start, period, types, end) {
     return this._hass.callWS({
       type: "recorder/statistics_during_period",
@@ -3339,7 +3381,7 @@ class SlcSun extends SlcBase {
     .status { padding:10px 12px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
     .status .st { font-size:17px; font-weight:700; }
     .mix { padding:10px 12px; }
-    .mixbar { display:flex; height:12px; border-radius:6px; overflow:hidden; background: rgba(0,0,0,0.08); margin:6px 0 6px; }
+    .mixbar { display:flex; height:12px; border-radius:6px; overflow:hidden; background: var(--ea-tr,rgba(0,0,0,0.08)); margin:6px 0 6px; }
     .mixbar i { display:block; height:100%; transition: width .6s; }
     .mixl { display:flex; justify-content:space-between; font-size:12px; }
     .mixl span { display:inline-flex; align-items:center; gap:5px; }
@@ -3347,10 +3389,10 @@ class SlcSun extends SlcBase {
     .kpis { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
     .kpi { padding:10px 12px; display:flex; align-items:center; gap:10px; }
     .ring { width:42px; height:42px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center;
-      background: conic-gradient(var(--c) calc(var(--p) * 1%), rgba(0,0,0,0.08) 0); position:relative; transition: all .6s; }
-    .ring::after { content:""; width:32px; height:32px; border-radius:50%; background: rgba(255,255,255,0.75); position:absolute; }
+      background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--ea-tr,rgba(0,0,0,0.08)) 0); position:relative; transition: all .6s; }
+    .ring::after { content:""; width:32px; height:32px; border-radius:50%; background: rgba(var(--ea-krgb,255,255,255),0.75); position:absolute; }
     .ring ha-icon { position:relative; z-index:1; --mdc-icon-size:18px; color: var(--c); }
-    .ico { width:42px; height:42px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center; background: rgba(255,255,255,0.55); }
+    .ico { width:42px; height:42px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center; background: rgba(var(--ea-krgb,255,255,255),0.55); }
     .ico ha-icon { --mdc-icon-size:22px; color: var(--c); }
     .kpi .kl small { opacity:.8; }
     @keyframes slcpulse { 0%,100% { opacity:.55 } 50% { opacity:.95 } }
@@ -3382,10 +3424,10 @@ class SlcSun extends SlcBase {
                 <stop offset="0" stop-color="${C.sun}" stop-opacity=".28"/><stop offset="1" stop-color="${C.sun}" stop-opacity="0"/>
               </linearGradient>
             </defs>
-            <line x1="6" x2="294" y1="150" y2="150" stroke="rgba(0,0,0,0.25)" stroke-width="1"/>
-            <path d="M20 150 A130 130 0 0 1 280 150" fill="none" stroke="rgba(0,0,0,0.15)" stroke-width="2" stroke-dasharray="2 5"/>
+            <line x1="6" x2="294" y1="150" y2="150" style="stroke:var(--ea-text,#000)" stroke-opacity="0.25" stroke-width="1"/>
+            <path d="M20 150 A130 130 0 0 1 280 150" fill="none" style="stroke:var(--ea-text,#000)" stroke-opacity="0.15" stroke-width="2" stroke-dasharray="2 5"/>
             <path id="fillarea" d="" fill="url(#g-fill)"/>
-            <path d="M44 150 A106 106 0 0 1 256 150" fill="none" stroke="rgba(0,0,0,0.08)" stroke-width="9" stroke-linecap="round"/>
+            <path d="M44 150 A106 106 0 0 1 256 150" fill="none" style="stroke:var(--ea-text,#000)" stroke-opacity="0.08" stroke-width="9" stroke-linecap="round"/>
             <path id="gauge" d="M44 150 A106 106 0 0 1 256 150" pathLength="100" fill="none" stroke="url(#g-gauge)" stroke-width="9" stroke-linecap="round" stroke-dasharray="0 100" style="transition: stroke-dasharray .8s"/>
             <text x="60" y="146" style="font-size:8px;opacity:.55">0</text>
             <text x="240" y="146" text-anchor="end" style="font-size:8px;opacity:.55" id="gmax">10 kW</text>
@@ -3467,6 +3509,10 @@ class SlcSun extends SlcBase {
   update() {
     if (this._dirty) this._build();
     const h = this._hass, c = this._config, $ = (id) => this.$(id);
+    const vis = (id, sel, on) => { const e = $(id), b = e && e.closest(sel); if (b) b.style.display = on ? "" : "none"; };
+    vis("st", ".status", isSet(c.status)); vis("m-s", ".mix", isSet(c.share_solar) || isSet(c.share_batt) || isSet(c.share_grid));
+    vis("k-aut", ".kpi", isSet(c.autarky)); vis("k-eig", ".kpi", isSet(c.selfuse)); vis("k-pv", ".kpi", isSet(c.today));
+    vis("k-exp", ".kpi", isSet(c.export_today)); vis("k-week", ".kpi", isSet(c.week)); vis("rise", ".times", isSet(c.sun));
     if (!this._pat || Date.now() - this._pat > 5 * 60e3) this._fetchPeak();
     const pvRaw = num(h, c.solar), pv = Math.max(0, Math.abs(pvRaw || 0));
     const gm = c.gauge_max || (c.kwp || 10) * 1000;
@@ -3475,11 +3521,11 @@ class SlcSun extends SlcBase {
     const pvOff = pvRaw != null && pv < (c.pv_min || 20);
     let lbl = "Solar jetzt";
     if (pvOff) {
-      const grid = num(h, c.grid) || 0;
+      const gridV = num(h, c.grid), grid = gridV || 0;
       const out = Math.max(0, -(num(h, c.storage_net) || 0)) + (c.storage_out_extra || []).reduce((a, id) => a + Math.max(0, num(h, id) || 0), 0);
       const sm = c.storage_max || 5000, sp = Math.min(100, (out / sm) * 100);
-      $("pv").textContent = fmtW(grid);
-      lbl = grid > 15 ? "Netzbezug" : grid < -15 ? "Einspeisung" : "Netz ausgeglichen";
+      $("pv").textContent = gridV == null ? "–" : fmtW(grid);
+      lbl = gridV == null ? "Netz" : grid > 15 ? "Netzbezug" : grid < -15 ? "Einspeisung" : "Netz ausgeglichen";
       $("gauge").setAttribute("stroke", "url(#g-batt)");
       $("gauge").setAttribute("stroke-dasharray", `${sp.toFixed(1)} 100`);
       $("gauge").style.opacity = sp < 0.5 ? "0" : "1";
@@ -3556,7 +3602,7 @@ class SlcSun extends SlcBase {
 
     const stt = h.states[c.status] ? h.states[c.status].state : "–";
     $("st").textContent = stt;
-    $("st").style.color = /Einspeis|Solar/i.test(stt) ? "#1b6b1b" : /Batterie|Akku|Speicher/i.test(stt) ? C.batt : /Netz/i.test(stt) ? "#0077aa" : "#555";
+    $("st").style.color = /Einspeis|Solar/i.test(stt) ? "#1b6b1b" : /Batterie|Akku|Speicher/i.test(stt) ? C.batt : /Netz/i.test(stt) ? "#0077aa" : "var(--ea-text,#555)";
     {
       let tx = "";
       if (st && st.elev != null && st.elev >= 0) tx = `Sonnenhöhe ${fmtN(st.elev, 0)}°`;
@@ -3604,7 +3650,7 @@ class SlcStorage extends SlcBase {
       big: [
         { name: "Sigenergy", icon: "mdi:home-battery", soc: "",
           power: [["", 1000]], capacity_kwh: 6.0, soc_min: 10, soc_max: 100 },
-        { name: "Speicher 2", icon: "mdi:home-battery-outline", soc: "",
+        { name: "Venus A", icon: "mdi:home-battery-outline", soc: "",
           power: [["", -1]], energy: "", soc_min: 12, soc_max: 93, eta_tol: 0, eta_min_delta: 1 },
       ],
       small: [
@@ -3623,8 +3669,8 @@ class SlcStorage extends SlcBase {
     .bigs { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
     .compact .bigs { grid-template-columns: 1fr; }
     .bt { padding:12px; display:grid; grid-template-columns: 54px 1fr; gap:12px; align-items:center; }
-    .cell { position:relative; width:46px; height:86px; border:2px solid rgba(0,0,0,0.55); border-radius:9px; padding:3px; box-sizing:border-box; margin-top:6px; background: rgba(255,255,255,0.35); }
-    .cell::before { content:""; position:absolute; top:-7px; left:14px; width:14px; height:5px; border-radius:2px 2px 0 0; background: rgba(0,0,0,0.55); }
+    .cell { position:relative; width:46px; height:86px; border:2px solid var(--ea-text,rgba(0,0,0,0.55)); border-radius:9px; padding:3px; box-sizing:border-box; margin-top:6px; background: rgba(var(--ea-krgb,255,255,255),0.35); }
+    .cell::before { content:""; position:absolute; top:-7px; left:14px; width:14px; height:5px; border-radius:2px 2px 0 0; background: var(--ea-text,rgba(0,0,0,0.55)); }
     .liq { position:absolute; left:3px; right:3px; bottom:3px; border-radius:5px; transition: height .8s, background .8s; overflow:hidden; }
     .liq::after { content:""; position:absolute; inset:0; background: linear-gradient(90deg, rgba(255,255,255,0.35), rgba(255,255,255,0) 45%, rgba(255,255,255,0.18)); }
     .liq.chg::before { content:""; position:absolute; left:0; right:0; height:40%; background: linear-gradient(0deg, rgba(255,255,255,0), rgba(255,255,255,0.45), rgba(255,255,255,0));
@@ -3635,12 +3681,12 @@ class SlcStorage extends SlcBase {
     @keyframes slcfall { from { top:-40% } to { top:100% } }
     .pct { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:800; color:#000; text-shadow: 0 0 4px rgba(255,255,255,0.9); }
     .bn { font-size:15px; font-weight:700; display:flex; align-items:center; gap:6px; }
-    .bn ha-icon { --mdc-icon-size:18px; color:#000080; }
+    .bn ha-icon { --mdc-icon-size:18px; color:var(--ea-akzent,#000080); }
     .bp { font-size:22px; font-weight:800; margin:2px 0; }
     .bs { font-size:12px; opacity:.75; margin-bottom:6px; }
     .eta { display:flex; align-items:center; gap:5px; font-size:12px; font-weight:600; margin-top:7px; line-height:1.25; }
     .eta ha-icon { --mdc-icon-size:16px; flex:none; }
-    .eta small { font-weight:400; opacity:.7; color:#000; }
+    .eta small { font-weight:400; opacity:.7; color:var(--ea-text,#000); }
     .sm .eta { font-size:11px; margin-top:6px; align-items:flex-start; }
     .sm .eta ha-icon { --mdc-icon-size:14px; }
     .sm .eta small { display:block; }
@@ -3648,7 +3694,7 @@ class SlcStorage extends SlcBase {
     .sm { padding:8px 10px; }
     .sm .r1 { display:flex; justify-content:space-between; align-items:baseline; font-size:13px; }
     .sm .r1 b { font-size:15px; }
-    .hb { height:8px; border-radius:4px; background: rgba(0,0,0,0.08); overflow:hidden; margin:5px 0; }
+    .hb { height:8px; border-radius:4px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; margin:5px 0; }
     .hb i { display:block; height:100%; border-radius:4px; transition: width .8s; }
     .sm .r2 { display:flex; justify-content:space-between; font-size:11px; opacity:.8; }
     .sum { margin-top:8px; padding:10px 12px; display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; align-items:end; }
@@ -3693,7 +3739,7 @@ class SlcStorage extends SlcBase {
   _eta(b, socNow, sm) {
     const mx = b.soc_max, mn = b.soc_min;
     if (mx == null || mn == null || !b.soc) return null;
-    const N = { col: "#555", ic: "mdi:battery-clock-outline" };
+    const N = { col: "var(--ea-text,#555)", ic: "mdi:battery-clock-outline" };
     if (socNow == null || socNow < 0 || socNow > 100) return { ...N, txt: sm ? "kein gültiger SoC" : "Prognose: kein gültiger SoC" };
     if (!this._hist) return { ...N, txt: this._hErr ? "Prognose: Verlauf nicht lesbar" : "Prognose: lade Verlauf…" };
     const now = Date.now(), tol = b.eta_tol != null ? b.eta_tol : 0.5, hy = b.eta_hyst != null ? b.eta_hyst : 3;
@@ -3757,7 +3803,7 @@ class SlcStorage extends SlcBase {
       const { soc, p, e } = this._calc(b);
       if (b.sum !== false && p != null) net += p;
       const cls = p > 15 ? "chg" : p < -15 ? "dis" : "";
-      const col = p > 15 ? C.batt : p < -15 ? C.dis : "#555";
+      const col = p > 15 ? C.batt : p < -15 ? C.dis : "var(--ea-text,#555)";
       const eta = this._eta(b, soc);
       return `<div class="inner bt">
         <div class="cell"><div class="liq ${cls}" style="height:calc(${soc || 0}% - 6px * ${(soc || 0) / 100});background:${socColor(soc)}"></div><div class="pct num">${fmtN(soc, 0)}%</div></div>
@@ -3771,7 +3817,7 @@ class SlcStorage extends SlcBase {
     }).join("");
     const smalls = (c.small || []).map((b) => {
       const { soc, p, e } = this._calc(b);
-      const col = p > 15 ? C.batt : p < -15 ? C.dis : "#555";
+      const col = p > 15 ? C.batt : p < -15 ? C.dis : "var(--ea-text,#555)";
       const eta = this._eta(b, soc, true);
       return `<div class="inner sm">
         <div class="r1"><span>${b.name}</span><b class="num">${fmtN(soc, 0)} %</b></div>
@@ -3781,18 +3827,18 @@ class SlcStorage extends SlcBase {
       </div>`;
     }).join("");
     const tk = num(h, c.total_kwh), cs = num(h, c.combined_soc);
-    const ncol = net > 15 ? C.batt : net < -15 ? C.dis : "#555";
+    const ncol = net > 15 ? C.batt : net < -15 ? C.dis : "var(--ea-text,#555)";
     const names = c.big.filter((b) => b.sum !== false).map((b) => b.name).join(" + ");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:battery-charging-high"></ha-icon>Speicherpark</div>
       <div class="bigs">${bigs}</div>
       ${smalls ? `<div class="smalls">${smalls}</div>` : ""}
       <div class="inner sum">
-        <div><span class="kl">Gespeichert gesamt</span><span class="kv num">${fmtKwh(tk)} kWh</span></div>
-        <div><span class="kl">SoC ${names}</span><span class="kv num" style="color:${socColor(cs)}">${fmtN(cs, 0)} %</span></div>
+        ${isSet(c.total_kwh) ? `<div><span class="kl">Gespeichert gesamt</span><span class="kv num">${fmtKwh(tk)} kWh</span></div>` : ""}
+        ${isSet(c.combined_soc) ? `<div><span class="kl">SoC ${names}</span><span class="kv num" style="color:${socColor(cs)}">${fmtN(cs, 0)} %</span></div>` : ""}
         <div><span class="kl">Netto ${names}</span><span class="kv num" style="color:${ncol}">${fmtW(net, true)}</span></div>
         <div class="wide"><div class="bidi">${this._bidi(net, c.max_w * c.big.length)}</div></div>
       </div>
-      <div class="sub">+ laden / − entladen · B2500 ≈ PV-Eingang − Ausgang · Prognose: SoC-Trend, Fenster 40 min (leer) bis 3 min (voll)</div>`;
+      <div class="sub">+ laden / − entladen · B2500 ≈ PV-Eingang − Ausgang · Prognose: SoC-Trend, Fenster ${c.eta_window_empty_min || 40} min (leer) bis ${c.eta_window_full_min || 3} min (voll)</div>`;
   }
   getCardSize() { return 5; }
 }
@@ -3817,7 +3863,7 @@ class SlcDay extends SlcBase {
     this._loading = true;
     try {
       const c = this._config, ids = c.series.map((s) => s.entity);
-      if (c.soc) ids.push(c.soc.entity);
+      if (c.soc && isSet(c.soc.entity)) ids.push(c.soc.entity);
       this._t0 = midnight();
       this._res = await this._stats(ids, this._t0, "5minute", ["mean"]);
       this._at = Date.now(); this._err = null;
@@ -3843,7 +3889,7 @@ class SlcDay extends SlcBase {
       return out;
     };
     const data = c.series.map((s) => arr(s.entity, s.abs));
-    const soc = c.soc ? arr(c.soc.entity) : null;
+    const soc = c.soc && isSet(c.soc.entity) ? arr(c.soc.entity) : null;
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = compact ? 210 : 240;
     const pL = 40, pR = soc ? 34 : 6, pT = 10, pB = 22, pw = W - pL - pR, ph = H - pT - pB;
     const vals = data.flat().filter((v) => v != null);
@@ -3862,7 +3908,7 @@ class SlcDay extends SlcBase {
       g += `<rect x="${X(si).toFixed(1)}" y="${pT}" width="${(W - pR - X(si)).toFixed(1)}" height="${ph}" fill="rgba(0,0,60,0.06)"/>`;
     }
     for (let v = mn; v <= mx + 1; v += unit) {
-      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,${v === 0 ? 0.35 : 0.1})"/>`;
+      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="${v === 0 ? 0.35 : 0.1}"/>`;
       g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${Math.abs(v) >= 1000 ? fmtN(v / 1000, 0) + "k" : fmtN(v, 0)}</text>`;
     }
     if (soc) for (const p of [0, 50, 100]) g += `<text x="${W - pR + 4}" y="${YS(p) + 4}" style="fill:${c.soc.color}">${p}%</text>`;
@@ -3872,7 +3918,7 @@ class SlcDay extends SlcBase {
       g += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(hh).padStart(2, "0")}</text>`;
     }
     const nowI = ((Date.now() - t0) / bms);
-    if (nowI < n) g += `<line x1="${X(nowI)}" x2="${X(nowI)}" y1="${pT}" y2="${pT + ph}" stroke="#000080" stroke-opacity=".5" stroke-width="1"/>`;
+    if (nowI < n) g += `<line x1="${X(nowI)}" x2="${X(nowI)}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-akzent,#000080)" stroke-opacity=".5" stroke-width="1"/>`;
     const line = (a, yf) => { let d = "", st = false; a.forEach((v, i) => { if (v == null) { st = false; return; } d += `${st ? "L" : "M"}${X(i).toFixed(1)},${yf(v).toFixed(1)} `; st = true; }); return d; };
     data.forEach((a, si) => {
       const sr = c.series[si], d = line(a, Y);
@@ -3888,7 +3934,7 @@ class SlcDay extends SlcBase {
       g += `<path d="${d}" fill="none" stroke="${sr.color}" stroke-width="${sr.area ? 2.2 : 1.6}" stroke-linejoin="round"/>`;
     });
     if (soc) g += `<path d="${line(soc, YS)}" fill="none" stroke="${c.soc.color}" stroke-width="1.6" stroke-dasharray="4 3"/>`;
-    g += `<line id="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke="#000080" stroke-dasharray="3,3" style="display:none"/>`;
+    g += `<line id="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/>`;
     g += `<rect id="hit" x="${pL}" y="${pT}" width="${pw}" height="${ph}" fill="transparent"/>`;
     const all = soc ? [...c.series, { ...c.soc, pct: true }] : c.series;
     const dataAll = soc ? [...data, soc] : data;
@@ -3897,6 +3943,7 @@ class SlcDay extends SlcBase {
       <div class="wrap"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip" id="tip"></div></div>
       <div class="legend">${legend}</div>
       <div class="sub">Speicher: + laden / − entladen · 5-Min-Mittel · Nacht hinterlegt</div>`;
+    if (this.box.__same) return;   /* unveraendert: Listener haengen schon */
     const svg = this.shadowRoot.querySelector("svg"), tip = this.$("tip"), cx = this.$("cx"), hit = this.$("hit");
     const move = (ev) => {
       const r = svg.getBoundingClientRect();
@@ -3926,13 +3973,13 @@ class SlcGenerators extends SlcBase {
       total_now: "",
       sort: true,
       items: [
-        { name: "Sigenergy", sub: "Dach 1", kwp: 16, power: "", today: "", icon: "mdi:solar-panel-large" },
-        { name: "Wechselrichter 4", sub: "Garage", kwp: 2.0, power: "", today: "", icon: "mdi:solar-panel" },
-        { name: "Wechselrichter 3", sub: "Dach 2", kwp: 1.5, power: "", today: "", icon: "mdi:solar-panel" },
-        { name: "Wechselrichter 6", sub: "Nebengebäude", kwp: 1.6, power: "", today: "", icon: "mdi:greenhouse" },
-        { name: "Wechselrichter 2", sub: "West", kwp: 0.8, power: "", today: "", icon: "mdi:solar-panel" },
-        { name: "Wechselrichter 1", sub: "Süd", kwp: 0.6, power: "", today: "", icon: "mdi:solar-panel" },
-        { name: "Wechselrichter 5", sub: "Süd", kwp: 0.3, power: "", today: "", icon: "mdi:solar-panel" },
+        { name: "Sigenergy", sub: "Neuanlage Dach", kwp: 16, power: "", today: "", icon: "mdi:solar-panel-large" },
+        { name: "Wechselrichter 1", sub: "Dach 1", kwp: 2.0, power: "", today: "", icon: "mdi:solar-panel" },
+        { name: "Wechselrichter 2", sub: "Dach 2", kwp: 1.5, power: "", today: "", icon: "mdi:solar-panel" },
+        { name: "Wechselrichter 3", sub: "Nebengebäude", kwp: 1.6, power: "", today: "", icon: "mdi:greenhouse" },
+        { name: "Wechselrichter 4", sub: "West", kwp: 0.8, power: "", today: "", icon: "mdi:solar-panel" },
+        { name: "Wechselrichter 5", sub: "Süd", kwp: 0.6, power: "", today: "", icon: "mdi:solar-panel" },
+        { name: "Wechselrichter 6", sub: "Süd", kwp: 0.3, power: "", today: "", icon: "mdi:solar-panel" },
         { name: "B2500", sub: "DC-Eingang", power: "", icon: "mdi:battery-sync" },
       ],
     };
@@ -3943,15 +3990,15 @@ class SlcGenerators extends SlcBase {
     .list { padding: 4px 12px; }
     .it { display:grid; grid-template-columns: 26px 1fr 84px 70px; align-items:center; gap:4px 10px; padding:8px 0; }
     .compact .it { grid-template-columns: 22px 1fr 70px 58px; gap:4px 6px; }
-    .it + .it { border-top:1px solid rgba(0,0,0,0.06); }
-    .it ha-icon { --mdc-icon-size:20px; color:#000080; }
+    .it + .it { border-top:1px solid var(--ea-tr,rgba(0,0,0,0.06)); }
+    .it ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); }
     .nm { font-size:14px; font-weight:600; line-height:1.15; }
     .nm small { display:block; font-size:11px; font-weight:400; opacity:.65; }
     .vv { font-size:14px; font-weight:700; text-align:right; }
     .vv small { display:block; font-size:10px; font-weight:400; opacity:.65; }
     .bars { grid-column: 2 / 5; display:grid; grid-template-columns: 1fr 70px; gap:10px; }
     .compact .bars { grid-template-columns: 1fr 58px; gap:6px; }
-    .b { height:6px; border-radius:3px; background: rgba(0,0,0,0.08); overflow:hidden; }
+    .b { height:6px; border-radius:3px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; }
     .b i { display:block; height:100%; border-radius:3px; transition: width .6s; }
     .head { display:grid; grid-template-columns: 26px 1fr 84px 70px; gap:10px; font-size:11px; opacity:.6; padding:0 12px 4px; }
     .compact .head { grid-template-columns: 22px 1fr 70px 58px; gap:6px; }
@@ -3962,13 +4009,13 @@ class SlcGenerators extends SlcBase {
   }
   update() {
     const h = this._hass, c = this._config;
-    let items = c.items.map((it) => ({ ...it, p: Math.abs(num(h, it.power) || 0), t: num(h, it.today) }));
+    let items = c.items.map((it) => { const pv = num(h, it.power); return { ...it, p: pv == null ? null : Math.abs(pv), t: num(h, it.today) }; });
     const tt = num(h, c.total_today);
     const sumT = items.reduce((a, it) => a + (it.t || 0), 0);
     const ref = Math.max(tt || 0, sumT, 0.01);
-    if (c.sort) items.sort((a, b) => (b.t || 0) - (a.t || 0) || b.p - a.p);
+    if (c.sort) items.sort((a, b) => (b.t || 0) - (a.t || 0) || (b.p || 0) - (a.p || 0));
     const rows = items.map((it) => {
-      const util = it.kwp ? Math.min(100, (it.p / (it.kwp * 1000)) * 100) : null;
+      const util = it.kwp && it.p != null ? Math.min(100, (it.p / (it.kwp * 1000)) * 100) : null;
       const share = it.t != null ? (it.t / ref) * 100 : null;
       return `<div class="it">
         <ha-icon icon="${it.icon || "mdi:solar-panel"}"></ha-icon>
@@ -3985,8 +4032,8 @@ class SlcGenerators extends SlcBase {
       <div class="head"><i></i><i></i><span>jetzt</span><span>heute kWh</span></div>
       <div class="inner list">${rows}</div>
       <div class="inner foot">
-        <div><span class="kl">Solar jetzt</span><span class="kv num" style="color:${C.solar}">${fmtW(num(h, c.total_now))}</span></div>
-        <div style="align-items:flex-end"><span class="kl">PV heute gesamt</span><span class="kv num" style="color:${C.export}">${fmtKwh(tt)} kWh</span></div>
+        ${isSet(c.total_now) ? `<div><span class="kl">Solar jetzt</span><span class="kv num" style="color:${C.solar}">${fmtW(num(h, c.total_now))}</span></div>` : "<div></div>"}
+        ${isSet(c.total_today) ? `<div style="align-items:flex-end"><span class="kl">PV heute gesamt</span><span class="kv num" style="color:${C.export}">${fmtKwh(tt)} kWh</span></div>` : ""}
       </div>
       <div class="sub">Gelb: Auslastung zur Nennleistung · Grün: Anteil am Tagesertrag</div>`;
   }
@@ -4048,7 +4095,7 @@ class SlcYield extends SlcBase {
     const Y = (v) => pT + ph - (v / tmax) * ph;
     const step = pw / c.days, bw = step * 0.66;
     let g = "";
-    for (let v = 0; v <= tmax; v += unit) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,0.1)"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+    for (let v = 0; v <= tmax; v += unit) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.1"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
     vals.forEach((v, i) => {
       const x = pL + step * i + (step - bw) / 2, d = days[i], today = i === c.days - 1;
       if (v != null) {
@@ -4059,13 +4106,13 @@ class SlcYield extends SlcBase {
       const lbl = compact ? `${d.getDate()}` : `${WD[d.getDay()]} ${d.getDate()}`;
       if (!compact || i % 2 === (c.days - 1) % 2) g += `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" style="font-size:10px${today ? ";font-weight:700" : ""}">${today ? "Heute" : lbl}</text>`;
     });
-    if (avg != null) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(avg)}" y2="${Y(avg)}" stroke="#000080" stroke-dasharray="5 4" stroke-opacity=".7"/>`;
+    if (avg != null) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(avg)}" y2="${Y(avg)}" style="stroke:var(--ea-akzent,#000080)" stroke-dasharray="5 4" stroke-opacity=".7"/>`;
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-bar"></ha-icon>Ertrag letzte ${c.days} Tage</div>
       <div class="stats">
         <div class="inner"><span class="kl">Ø pro Tag</span><span class="kv num">${fmtKwh(avg)} kWh</span></div>
         <div class="inner"><span class="kl">Bester Tag</span><span class="kv num" style="color:#e86a1c">${fmtKwh(best)} kWh</span></div>
         <div class="inner"><span class="kl">Summe ${c.days} T</span><span class="kv num">${fmtN(sum, 0)} kWh</span></div>
-        <div class="inner"><span class="kl">Monat</span><span class="kv num">${fmtKwh(num(h, c.month))} kWh</span></div>
+        ${isSet(c.month) ? `<div class="inner"><span class="kl">Monat</span><span class="kv num">${fmtKwh(num(h, c.month))} kWh</span></div>` : ""}
       </div>
       <svg viewBox="0 0 ${W} ${H}" width="100%"><defs><linearGradient id="gy" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${C.sun}"/><stop offset="1" stop-color="#e86a1c"/></linearGradient></defs>${g}</svg>
       <div class="sub">Gestrichelt: Ø der Vortage · Vortage aus Langzeitstatistik, heute live</div>`;
@@ -4102,32 +4149,16 @@ for (const [type, K, label] of defs) {
   REG.modules[type] = K;
   REG.editors[type] = { label: label.replace(/ Glas:/, ":"), group: "Solar", groupIcon: "mdi:solar-power-variant-outline", fields, blank: () => ({ type }) };
 }
+REG.req = REG.req || {};
+REG.req["slc-sun"] = ["solar"]; REG.req["slc-storage"] = ["big"]; REG.req["slc-day"] = ["series"]; REG.req["slc-generators"] = ["items"]; REG.req["slc-yield"] = ["power"];
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const PR = customElements.get("energie-atlas").prototype;
-  if (PR.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(PR, "hass");
-  if (!d || !d.set) return;
-  PR.__regHook = true;
-  Object.defineProperty(PR, "hass", {
-    configurable: true, get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-wr ===== */
 /* energie-atlas-wr – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
 const C = { solar: "#e0a000", export: "#228b22", bad: "#c0392b", warn: "#e07000", home: "#000080" };
 const COMPACT_W = 560;
 const st = (h, id) => (h && id && h.states[id]) || null;
@@ -4150,22 +4181,24 @@ const QI = { db: "mdi:server", ha: "mdi:home", warn: "mdi:home-alert", load: "md
 const qIcon = (k, tip, lbl) => `<span class="qi${k === "warn" ? " w" : ""}" title="${escQ(tip)}"><ha-icon icon="${QI[k] || QI.ha}"></ha-icon>${lbl ? escQ(lbl) : ""}</span>`;
 const median = (a) => { const s = a.filter((x) => x != null).sort((x, y) => x - y); if (!s.length) return null; const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
-const E = (k) => [`sensor.${k}_heute_hka`, `sensor.${k}_7_tage_hka`, `sensor.${k}_14_tage_hka`, `sensor.${k}_monat_hka`];
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
+const anySet = (a) => (Array.isArray(a) ? a : [a]).some(isSet);
+const E = () => ["", "", "", ""];
 const INV = [
-  { name: "Wechselrichter 4", sub: "Garage", kwp: 2.0, color: "#ff8f00", icon: "mdi:solar-panel", power: "",
-    energy: E("garage_2kw_growatt"), voltage: "", current: "" },
-  { name: "Wechselrichter 3", sub: "Dach 2", kwp: 1.5, color: "#ffc107", icon: "mdi:solar-panel", power: "",
-    energy: E("garagendach_1_5kw_growatt"), voltage: "", current: "" },
-  { name: "Wechselrichter 6", sub: "Nebengebäude", kwp: 1.6, color: "#e91e63", icon: "mdi:greenhouse", power: "",
-    compare: "", temp: "", energy: E("pv_gewaechshaus_hoymiles"),
+  { name: "Wechselrichter 1", sub: "Dach 1", kwp: 2.0, color: "#ff8f00", icon: "mdi:solar-panel", power: "",
+    energy: E(), voltage: "", current: "" },
+  { name: "Wechselrichter 2", sub: "Dach 2", kwp: 1.5, color: "#ffc107", icon: "mdi:solar-panel", power: "",
+    energy: E(), voltage: "", current: "" },
+  { name: "Wechselrichter 3", sub: "Nebengebäude · 4 Eingänge", kwp: 1.6, color: "#e91e63", icon: "mdi:greenhouse", power: "",
+    compare: "", temp: "", energy: E(),
     ports: [{ name: "Modul 1", power: "" }, { name: "Modul 2 · SP3", power: "" },
       { name: "Modul 3", power: "" }, { name: "Modul 4 · SP3", power: "" }] },
-  { name: "Wechselrichter 2", sub: "West", kwp: 0.8, color: "#26a69a", icon: "mdi:solar-panel", power: "",
-    compare: "", temp: "", energy: E("deye_800w_westen"),
+  { name: "Wechselrichter 4", sub: "West", kwp: 0.8, color: "#26a69a", icon: "mdi:solar-panel", power: "",
+    compare: "", temp: "", energy: E(),
     ports: [{ name: "Modul 1", power: "" }, { name: "Modul 2", power: "" }] },
-  { name: "Wechselrichter 1", sub: "mit Speicher SP1/SP2", kwp: 0.6, color: "#2e7d32", icon: "mdi:battery-sync-outline", power: "",
-    compare: "", temp: "", energy: E("deye_600w_sueden") },
-  { name: "Wechselrichter 5", sub: "Süd", kwp: 0.3, color: "#1e88e5", icon: "mdi:solar-panel", power: "", energy: E("envertech_300w_sueden") },
+  { name: "Wechselrichter 5", sub: "Süd · mit Speicher", kwp: 0.6, color: "#2e7d32", icon: "mdi:battery-sync-outline", power: "",
+    compare: "", temp: "", energy: E() },
+  { name: "Wechselrichter 6", sub: "Süd", kwp: 0.3, color: "#1e88e5", icon: "mdi:solar-panel", power: "", energy: E() },
 ];
 const COLS = ["Heute", "7 Tage", "14 Tage", "Monat"];
 
@@ -4252,63 +4285,45 @@ const noteHtml = (notes) => {
 
 const BASE_CSS = `
   :host { display:block; }
-  .glass { color: #000; box-sizing: border-box;
+  .glass { color: var(--ea-text,#000); box-sizing: border-box;
     font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; margin-bottom:10px; }
-  .title ha-icon { --mdc-icon-size: 20px; color:#000080; }
+  .title ha-icon { --mdc-icon-size: 20px; color:var(--ea-akzent,#000080); }
   .sub { font-size:11px; opacity:.6; text-align:center; margin-top:6px; }
-  .inner { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; }
+  .inner { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; }
   .num { font-variant-numeric: tabular-nums; }
   .err { color:#a11a1a; font-size:13px; }
   .load { opacity:.6; font-size:13px; text-align:center; padding:12px; }
   .kl { font-size:12px; opacity:.72; }
   .kv { font-size:18px; font-weight:700; }
-  svg text { fill:#000; font-size:11px; }
+  svg text { fill:var(--ea-text,#000); font-size:11px; }
   .chartw { position:relative; }
-  .tip { position:absolute; pointer-events:none; background: rgba(255,255,255,0.9); border:1px solid rgba(0,0,0,0.1); border-radius:8px;
+  .tip { position:absolute; pointer-events:none; background: rgba(var(--ea-krgb,255,255,255),0.9); border:1px solid var(--ea-tr2,rgba(0,0,0,0.1)); border-radius:8px;
     padding:6px 8px; font-size:12px; white-space:nowrap; display:none; box-shadow:0 4px 14px rgba(0,0,0,0.15); z-index:2; }
   .tip b { display:block; margin-bottom:2px; }
   .tip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
   .legend { display:flex; justify-content:center; gap:12px; flex-wrap:wrap; font-size:12px; margin-top:6px; }
   .legend span { display:inline-flex; align-items:center; gap:6px; }
   .legend i { width:12px; height:6px; border-radius:2px; display:inline-block; }
-  .hb { height:6px; border-radius:3px; background: rgba(0,0,0,0.08); overflow:hidden; }
+  .hb { height:6px; border-radius:3px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; }
   .hb i { display:block; height:100%; border-radius:3px; transition: width .8s; }
   .pills { display:flex; flex-wrap:wrap; gap:6px; }
   .pill { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:12px; font-size:12px; font-weight:600;
-    background: rgba(255,255,255,0.45); border:1px solid rgba(255,255,255,0.45); white-space:nowrap; }
+    background: rgba(var(--ea-krgb,255,255,255),0.45); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.45); white-space:nowrap; }
   .pill ha-icon { --mdc-icon-size:15px; }
   .pill.ok { color:#1b6b1b; } .pill.warn { color:#a35200; } .pill.bad { color:#a11a1a; background: rgba(255,205,205,0.6); }
   .box { padding:8px 10px; display:flex; flex-direction:column; }
   .box .kv { font-size:16px; }
   .g4 { display:grid; grid-template-columns: repeat(4, 1fr); gap:6px; }
-  .qi { display:inline-flex; align-items:center; gap:2px; cursor:help; opacity:.6; flex:none; } .qi ha-icon { --mdc-icon-size:14px; color:#000; }
+  .qi { display:inline-flex; align-items:center; gap:2px; cursor:help; opacity:.6; flex:none; } .qi ha-icon { --mdc-icon-size:14px; color:var(--ea-text,#000); }
   .qi.w, .qi.w ha-icon { color:#a11a1a; opacity:1; }
   .sub.qs { display:flex; justify-content:center; gap:8px; flex-wrap:wrap; opacity:1; }
   .sub.wq { color:#a11a1a; opacity:.9; }
 `;
 
-class WrBase {
-  constructor(c, el, ctx) {
-    this.el = el; this._ds = (ctx && ctx.ds) || {};
-    this._config = JSON.parse(JSON.stringify({ ...(this.constructor.defaults || {}), ...(c || {}) }));
-    this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${BASE_CSS}${this.constructor.css || ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
-    this._dirty = true; this._at = 0;
-    if (window.ResizeObserver) {
-      this._ro = new ResizeObserver((e) => {
-        const w = Math.round(e[0].contentRect.width);
-        if (w > 0 && Math.abs(w - (this._w || 0)) > 12) { this._w = w; this._dirty = true; this._resized = true; this._update(true); }
-      });
-      this._ro.observe(el);
-    }
-  }
-  set hass(h) {
-    if (!this.el.isConnected && this._seen) { if (this._ro) this._ro.disconnect(); return; }
-    if (this.el.isConnected) this._seen = true;
-    this._hass = h; if (!this._last || Date.now() - this._last > (this.constructor.throttle || 3000)) this._update(false);
-  }
-  _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
+class WrBase extends REG.util.GlassBase {
+  static get baseCss() { return BASE_CSS; }
+  static get throttle() { return 3000; }
   /* extern-Werte je Zaehler + Zeitraeume, alle 5 min neu; bis zur ersten Antwort undefined */
   _ext(zaehler, ranges, sid) {
     if (!zaehler) return { st: "nozaehler" };
@@ -4321,20 +4336,6 @@ class WrBase {
         .finally(() => { e.at = Date.now(); e.loading = false; if (this._hass && this.el.isConnected) this._update(true); });
     }
     return e.r;
-  }
-  get box() { return this.shadowRoot.querySelector(".glass"); }
-  $(id) { return this.shadowRoot.getElementById(id); }
-  _update(force) {
-    if (!this._hass || !this.shadowRoot) return;
-    this._last = Date.now();
-    this.box.classList.toggle("compact", this._compact());
-    try { this.update(force); } catch (e) { this.box.innerHTML = `<div class="err">Fehler: ${e.message || e}</div>`; this._dirty = true; }
-  }
-  async _load(fn) {
-    if (this._loading) return; /* laeuft schon: der laufende Abruf liefert frische Daten, kein zweiter */
-    this._loading = true;
-    try { await fn(); this._err = null; } catch (e) { this._err = e.message || String(e); }
-    finally { this._at = Date.now(); this._loading = false; if (this._again) { this._again = false; this._load(fn); } else this._draw(); }
   }
   _today(ids) {
     this._t0 = midnight();
@@ -4377,9 +4378,9 @@ class WrOverview extends WrBase {
     .compact .rk { grid-template-columns: 92px 1fr 82px; }
     .rk .n { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:flex; align-items:center; gap:6px; }
     .rk .n i { width:8px; height:8px; border-radius:50%; flex:none; }
-    .rk .bar { height:14px; border-radius:7px; background: rgba(0,0,0,0.07); overflow:hidden; position:relative; }
+    .rk .bar { height:14px; border-radius:7px; background: var(--ea-tr,rgba(0,0,0,0.07)); overflow:hidden; position:relative; }
     .rk .bar i { position:absolute; left:0; top:0; bottom:0; border-radius:7px; transition: width .8s; }
-    .rk .bar .med { position:absolute; top:-2px; bottom:-2px; width:2px; background:#000080; opacity:.5; }
+    .rk .bar .med { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--ea-akzent,#000080); opacity:.5; }
     .rk .v { text-align:right; font-variant-numeric: tabular-nums; font-weight:700; }
     .rk .v small { font-weight:400; opacity:.65; font-size:11px; }
     `;
@@ -4394,13 +4395,14 @@ class WrOverview extends WrBase {
     tp = tp == null ? rows.reduce((a, r) => a + (r.p || 0), 0) : Math.max(0, tp * (c.total_invert ? -1 : 1));
     const kwp = I.reduce((a, u) => a + (u.kwp || 0), 0);
     const te = srcVals(this, h, c, c.total_energy || [], "total_quelle", "total_zaehler", c.ranges || R4, notes, "Gesamt");
+    const teOn = anySet(c.total_energy) || c.total_quelle === "extern";
     const med = median(rows.map((r) => r.spec));
     const sorted = [...rows].sort((a, b) => (b.spec ?? -1) - (a.spec ?? -1));
     const mx = Math.max(0.01, ...rows.map((r) => r.spec || 0));
     // Auffaellig: spezifischer Ertrag deutlich unter Median (nur wenn genug Ertrag am Tag)
     const odd = med != null && med * Math.max(...I.map((u) => u.kwp || 0)) >= c.min_kwh
       ? rows.filter((r) => r.spec != null && r.spec < med * (c.warn_ratio / 100)) : [];
-    const offline = rows.filter((r) => st(h, r.u.power) == null || ["unavailable", "unknown"].includes(st(h, r.u.power).state));
+    const offline = rows.filter((r) => isSet(r.u.power) && (st(h, r.u.power) == null || ["unavailable", "unknown"].includes(st(h, r.u.power).state)));
     const rk = sorted.map((r) => `<div class="rk">
         <span class="n"><i style="background:${r.u.color}"></i>${r.u.name}</span>
         <span class="bar"><i style="width:${(((r.spec || 0) / mx) * 100).toFixed(1)}%;background:${odd.includes(r) ? C.bad : r.u.color}"></i>${med ? `<span class="med" style="left:${((med / mx) * 100).toFixed(1)}%"></span>` : ""}</span>
@@ -4417,8 +4419,8 @@ class WrOverview extends WrBase {
           <span class="big num">${fmtW(tp)}</span>
           <div class="hb load2"><i style="width:${kwp ? Math.min(100, (tp / (kwp * 1000)) * 100).toFixed(1) : 0}%;background:linear-gradient(90deg,#ffe08a,${C.solar},#e86a1c)"></i></div>
           <span class="kl num">${fmtN(kwp ? (tp / (kwp * 1000)) * 100 : null, 0)} % von ${fmtN(kwp, 1)} kW Nennleistung · ${active} von ${I.length} aktiv</span>
-          <div class="g4" style="margin-top:10px">${COLS.map((l, i) => `<div class="inner box"><span class="kl">${l}</span><span class="kv num">${fmtKwh(te[i])}</span></div>`).join("")}</div>
-          <span class="kl" style="margin-top:4px;text-align:center">kWh PV-Altanlage (Shelly, gefiltert)</span>
+          ${teOn ? `<div class="g4" style="margin-top:10px">${COLS.map((l, i) => `<div class="inner box"><span class="kl">${l}</span><span class="kv num">${fmtKwh(te[i])}</span></div>`).join("")}</div>
+          <span class="kl" style="margin-top:4px;text-align:center">kWh PV-Altanlage (Shelly, gefiltert)</span>` : ""}
         </div>
         <div class="inner rank">
           <div class="kl" style="margin-bottom:4px">Spezifischer Ertrag heute · Strich = Median</div>
@@ -4444,7 +4446,7 @@ class WrDay extends WrBase {
   _draw() {
     if (this._err) { this.box.innerHTML = `<div class="err">Fehler: ${this._err}</div>`; return; }
     if (!this._res) return;
-    const c = this._config, I = c.inverters || [], compact = this._compact(), n = 288, t0 = this._t0.getTime();
+    const c = this._config, I = (c.inverters || []).filter((u) => u && isSet(u.power)), compact = this._compact(), n = 288, t0 = this._t0.getTime();
     const data = I.map((u) => this._series(u.power));
     let acc = new Array(n).fill(0); const stack = [];
     data.forEach((a) => { const top = acc.map((v, i) => v + (a[i] || 0)); stack.push({ lo: acc, hi: top }); acc = top; });
@@ -4456,12 +4458,12 @@ class WrDay extends WrBase {
     let mx = Math.max(500, ...acc); const u = mx > 4000 ? 1000 : mx > 1500 ? 500 : 250; mx = Math.ceil(mx / u) * u;
     const X = (i) => pL + ((i - a0) / span) * pwid, Y = (v) => pT + ((mx - v) / mx) * ph;
     let g = "";
-    for (let v = 0; v <= mx; v += u) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,${v ? 0.1 : 0.35})"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v >= 1000 ? fmtN(v / 1000, 1) + "k" : v}</text>`;
+    for (let v = 0; v <= mx; v += u) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="${v ? 0.1 : 0.35}"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v >= 1000 ? fmtN(v / 1000, 1) + "k" : v}</text>`;
     for (let hh = 0; hh <= 24; hh++) { const i = hh * 12; if (i < a0 || i > a1 || hh % (compact ? 3 : 2)) continue; g += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(hh).padStart(2, "0")}</text>`; }
     /* Abschnitte mit Daten; wo kein WR einen Wert hat, bleibt eine sichtbare Luecke (grau hinterlegt) */
     const segs = []; let sg0 = -1;
     for (let i = a0; i <= Math.min(last, a1) + 1; i++) { const ok = i <= Math.min(last, a1) && has[i]; if (ok && sg0 < 0) sg0 = i; if (!ok && sg0 >= 0) { segs.push([sg0, i - 1]); sg0 = -1; } }
-    for (let i = a0; i < Math.min(last, a1); i++) if (!has[i]) g += `<rect x="${X(i).toFixed(1)}" y="${pT}" width="${Math.max(0.5, X(i + 1) - X(i)).toFixed(2)}" height="${ph}" fill="rgba(0,0,0,0.05)"/>`;
+    for (let i = a0; i < Math.min(last, a1); i++) if (!has[i]) g += `<rect x="${X(i).toFixed(1)}" y="${pT}" width="${Math.max(0.5, X(i + 1) - X(i)).toFixed(2)}" height="${ph}" style="fill:var(--ea-text,#000)" fill-opacity="0.05"/>`;
     if (last >= a0) stack.forEach((sl, k) => {
       let area = "", line = "";
       for (const [s0, s1] of segs) {
@@ -4472,12 +4474,13 @@ class WrDay extends WrBase {
       }
       if (area) g += `<path d="${area}" fill="${I[k].color}" fill-opacity=".6"/><path d="${line}" fill="none" stroke="${I[k].color}" stroke-width="1.2"/>`;
     });
-    g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke="#000080" stroke-dasharray="3,3" style="display:none"/><rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
+    g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/><rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
     const pk = Math.max(...acc), pki = acc.indexOf(pk);
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-areaspline"></ha-icon>Tagesverlauf Wechselrichter</div>
       <div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
       <div class="legend">${I.map((u) => `<span><i style="background:${u.color}"></i>${u.name}</span>`).join("")}</div>
       <div class="sub">Gestapelt · 5-Min-Mittel · Spitze ${fmtW(pk)} um ${hhmm(new Date(t0 + pki * 300e3))} · Zeitachse Sonnenauf- bis -untergang</div>`;
+    if (this.box.__same) return;   /* unveraendert: Listener haengen schon */
     const svg = this.shadowRoot.querySelector("svg"), tip = this.shadowRoot.querySelector(".tip"), cx = this.shadowRoot.querySelector(".cx"), hit = this.shadowRoot.querySelector(".hit");
     const move = (ev) => {
       const r = svg.getBoundingClientRect();
@@ -4505,7 +4508,7 @@ class WrCompare extends WrBase {
     const out = {};
     try {
       const I = this._config.inverters || [], spans = SPANS(this._config.ranges);
-      await Promise.all(I.map(async (u, i) => { if (!u || u.quelle !== "extern") return; out[i] = u.zaehler ? await extSums(this._hass, this._ds, u.zaehler, spans) : { st: "nozaehler" }; }));
+      await Promise.all(I.map(async (u, i) => { if (!u || u.quelle !== "extern") return; out[i] = u.zaehler ? await extSums(this._hass, this._ds, u.zaehler, spans, u.zaehler_statistik) : { st: "nozaehler" }; }));
     } finally {
       this._ext = out; this._xAt = Date.now(); this._xLoading = false;
       if (this._hass && this.el.isConnected) this._update(true);
@@ -4521,10 +4524,11 @@ class WrCompare extends WrBase {
     .tr .n i { width:8px; height:8px; border-radius:50%; flex:none; }
     .cl { text-align:center; border-radius:7px; padding:5px 2px; font-variant-numeric: tabular-nums; font-weight:700; line-height:1.15; }
     .cl small { display:block; font-weight:400; font-size:10px; opacity:.7; }
-    .tr.sum { border-top:1px solid rgba(0,0,0,0.1); margin-top:4px; padding-top:6px; }
+    .tr.sum .cl.gap small { color:#a35200; opacity:1; }
+    .tr.sum { border-top:1px solid var(--ea-tr2,rgba(0,0,0,0.1)); margin-top:4px; padding-top:6px; }
     .seg { display:flex; justify-content:center; gap:6px; margin-bottom:8px; }
-    .seg button { cursor:pointer; border:1px solid rgba(0,0,0,0.15); background: rgba(255,255,255,0.4); border-radius:12px; padding:3px 12px; font-size:12px; color:#000; }
-    .seg button.on { background:#000080; color:#fff; border-color:#000080; }
+    .seg button { cursor:pointer; border:1px solid var(--ea-tr2,rgba(0,0,0,0.15)); background: rgba(var(--ea-krgb,255,255,255),0.4); border-radius:12px; padding:3px 12px; font-size:12px; color:var(--ea-text,#000); }
+    .seg button.on { background:var(--ea-akzent,#000080); color:#fff; border-color:var(--ea-akzent,#000080); }
     .sub.wq { color:#a11a1a; opacity:.9; }
     `;
   }
@@ -4551,16 +4555,27 @@ class WrCompare extends WrBase {
       const v = show(vals[i][j], u);
       return `<span class="cl" style="background:${bg(v, j)}">${fmtN(v, mode === "spec" ? 2 : 1)}<small>${mode === "spec" ? fmtKwh(vals[i][j]) + " kWh" : u.kwp ? fmtN(vals[i][j] != null ? vals[i][j] / u.kwp : null, 2) + "/kWp" : ""}</small></span>`;
     }).join("")}</div>`).join("");
-    const sums = COLS.map((_, j) => vals.reduce((a, v) => a + (v[j] || 0), 0));
-    const kwp = I.reduce((a, u) => a + (u.kwp || 0), 0);
+    /* Summe je Spalte: nur vorhandene Werte; Abdeckung = Anteil der Nennleistung mit Daten (ohne kWp: Anteil der Zeilen) */
+    const sums = COLS.map((_, j) => {
+      let s = 0, n = 0, tot = 0, kA = 0, kH = 0; const miss = [];
+      I.forEach((u, i) => {
+        if (!u || !(u.quelle === "extern" || isSet((u.energy || [])[j]))) return;
+        tot++; kA += u.kwp || 0;
+        const v = vals[i][j];
+        if (v == null) { miss.push(u.name); return; }
+        s += v; n++; kH += u.kwp || 0;
+      });
+      const cov = !tot ? null : kA ? (kH / kA) * 100 : (n / tot) * 100;
+      return { s: n ? s : null, k: kH, cov, gap: miss.length > 0, tip: `ohne Daten: ${miss.join(", ")}` };
+    });
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:table-large"></ha-icon>Erträge im Vergleich</div>
       <div class="seg"><button data-m="spec" class="${mode === "spec" ? "on" : ""}">kWh/kWp</button><button data-m="abs" class="${mode === "abs" ? "on" : ""}">kWh</button></div>
       <div class="inner tbl">
         <div class="tr h"><span></span>${COLS.map((l) => `<span>${l}</span>`).join("")}</div>${rows}
-        <div class="tr sum"><span class="n">Summe</span>${sums.map((s) => `<span class="cl">${fmtKwh(s)}<small>${fmtN(kwp ? s / kwp : null, 2)}/kWp</small></span>`).join("")}</div>
+        <div class="tr sum"><span class="n">Summe</span>${sums.map((x) => `<span class="cl${x.gap ? " gap" : ""}"${x.gap ? ` title="${escQ(x.tip)}"` : ""}>${fmtKwh(x.s)}<small>${x.gap ? fmtN(x.cov, 0) + " % · " : ""}${fmtN(x.s != null && x.k ? x.s / x.k : null, 2)}/kWp</small></span>`).join("")}</div>
       </div>
-      <div class="sub">Farbe je Spalte: grün = bester, rot = schwächster Wert · Summe in kWh</div>`;
-    this.shadowRoot.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => { this._mode = b.dataset.m; this._update(true); }));
+      <div class="sub">Farbe je Spalte: grün = bester, rot = schwächster Wert · Summe in kWh${sums.some((x) => x.gap) ? " · % = Anteil der Nennleistung mit Daten, Summe ohne fehlende WR" : ""}</div>`;
+    if (!this.box.__same) this.shadowRoot.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => { this._mode = b.dataset.m; this._update(true); }));
   }
 }
 
@@ -4595,11 +4610,11 @@ class WrUnit extends WrBase {
     } else if (c.compare) dev = `<span class="pill"><ha-icon icon="mdi:scale-balance"></ha-icon>WR meldet ${cmp == null ? "nichts" : fmtW(Math.abs(cmp))}</span>`;
     const t = num(h, c.temp);
     const tp = c.temp ? `<span class="pill ${t != null && t >= 70 ? "bad" : t != null && t >= 60 ? "warn" : ""}"><ha-icon icon="mdi:thermometer"></ha-icon>${t == null ? "–" : fmtN(t, 0) + " °C"}</span>` : "";
-    const vi = c.voltage || c.current ? `<span class="pill"><ha-icon icon="mdi:sine-wave"></ha-icon>${fmtN(num(h, c.voltage), 0)} V · ${fmtN(num(h, c.current), 1)} A</span>` : "";
+    const vi = isSet(c.voltage) || isSet(c.current) ? `<span class="pill"><ha-icon icon="mdi:sine-wave"></ha-icon>${[isSet(c.voltage) ? fmtN(num(h, c.voltage), 0) + " V" : null, isSet(c.current) ? fmtN(num(h, c.current), 1) + " A" : null].filter(Boolean).join(" · ")}</span>` : "";
     const ports = (c.ports || []).length ? `<div class="ports">${c.ports.map((pt) => { const v = pw(h, pt.power);
       return `<div class="inner"><span class="kl">${pt.name}</span><b class="num">${fmtW(v)}</b><div class="hb" style="margin-top:4px"><i style="width:${c.kwp ? Math.min(100, ((v || 0) / ((c.kwp * 1000) / c.ports.length)) * 100) : 0}%;background:${c.color || C.solar}"></i></div></div>`; }).join("")}</div>` : "";
     if (this._dirty || !this._built) {
-      this.box.innerHTML = `<div id="top"></div><div class="spark" id="sp"><div class="load">…</div></div><div id="bot"></div>`;
+      this.box.innerHTML = `<div id="top"></div><div class="spark" id="sp"${isSet(c.power) ? "" : ' style="display:none"'}><div class="load">…</div></div><div id="bot"></div>`;
       this._built = true; this._dirty = false; if (this._res) this._draw();
     }
     this.$("top").innerHTML = `
@@ -4610,9 +4625,10 @@ class WrUnit extends WrBase {
       </div>
       <div class="hb"><i style="width:${util || 0}%;background:${c.color || C.solar}"></i></div>
       <div class="pills" style="margin-top:8px">${dev}${tp}${vi}</div>${ports}`;
-    this.$("bot").innerHTML = `<div class="g4" style="margin-top:8px">${COLS.map((l, i) => `<div class="inner box"><span class="kl">${l}</span><span class="kv num">${fmtKwh(en[i])}</span><span class="kl num" style="font-size:10px">${c.kwp && en[i] != null ? fmtN(en[i] / c.kwp, 2) + " /kWp" : "kWh"}</span></div>`).join("")}</div>${noteHtml(notes)}`;
+    const enOn = anySet(c.energy) || c.quelle === "extern";
+    this.$("bot").innerHTML = (enOn ? `<div class="g4" style="margin-top:8px">${COLS.map((l, i) => `<div class="inner box"><span class="kl">${l}</span><span class="kv num">${fmtKwh(en[i])}</span><span class="kl num" style="font-size:10px">${c.kwp && en[i] != null ? fmtN(en[i] / c.kwp, 2) + " /kWp" : "kWh"}</span></div>`).join("")}</div>` : "") + noteHtml(notes);
     if (!this._at || Date.now() - this._at > 5 * 60e3 || midnight().getTime() !== (this._t0 && this._t0.getTime())) {
-      this._load(async () => { this._res = await this._today([c.power]); });
+      if (isSet(c.power)) this._load(async () => { this._res = await this._today([c.power]); });
     } else if (force || this._resized) { this._resized = false; this._draw(); }
   }
   _draw() {
@@ -4633,7 +4649,7 @@ class WrUnit extends WrBase {
     const pk = Math.max(0, ...d.filter((v) => v != null));
     box.innerHTML = first < 0 ? `<div class="kl" style="text-align:center">heute noch keine Daten</div>` :
       `<svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="none" style="display:block;height:${H}px">
-        <line x1="0" x2="${W}" y1="${Y(c.kwp ? c.kwp * 1000 : mx)}" y2="${Y(c.kwp ? c.kwp * 1000 : mx)}" stroke="rgba(0,0,0,0.15)" stroke-dasharray="3 3"/>
+        <line x1="0" x2="${W}" y1="${Y(c.kwp ? c.kwp * 1000 : mx)}" y2="${Y(c.kwp ? c.kwp * 1000 : mx)}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.15" stroke-dasharray="3 3"/>
         <path d="${area}" fill="${c.color || C.solar}" fill-opacity=".25"/>
         <path d="${top}" fill="none" stroke="${c.color || C.solar}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
        <div class="kl" style="display:flex;justify-content:space-between"><span>${hhmm(new Date(this._t0.getTime() + a0 * 300e3))}</span><span>Spitze heute ${fmtW(pk)}</span><span>${hhmm(new Date(this._t0.getTime() + a1 * 300e3))}</span></div>`;
@@ -4676,36 +4692,23 @@ for (const [type, K, label] of defs) {
   REG.modules[type] = K;
   REG.editors[type] = { label: label.replace(/ Glas:/, ":"), group: "Wechselrichter", groupIcon: "mdi:solar-power-variant", fields, blank: () => ({ type }) };
 }
+REG.req = REG.req || {};
+REG.req["wr-unit"] = ["power"];
+for (const t of ["wr-overview", "wr-day", "wr-compare"]) REG.req[t] = ["inverters"];
 REG.labels = REG.labels || {};
 for (const t of ["wr-compare", "wr-overview"]) REG.labels[t] = { ...(REG.labels[t] || {}), quelle: "Datenquelle (intern / extern)", zaehler: "Zählerstand für extern (kWh, in ltss)", zaehler_statistik: "Statistik für Fallback (leer = Zählerstand)", ranges: "Zeitraum für extern" };
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const PR = customElements.get("energie-atlas").prototype;
-  if (PR.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(PR, "hass");
-  if (!d || !d.set) return;
-  PR.__regHook = true;
-  Object.defineProperty(PR, "hass", {
-    configurable: true, get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-sigenergy ===== */
 /* energie-atlas-sigenergy – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
 const C = { solar: "#e0a000", sun: "#f5b400", import: "#b22222", export: "#228b22", batt: "#1e6fd9", dis: "#e07000", home: "#000080", soc: "#7b3fb5", ac: "#0f8b8d" };
 const COMPACT_W = 560;
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
+const anySet = (a) => (Array.isArray(a) ? a : [a]).some(isSet);
 
 const st = (h, id) => (h && id && h.states[id]) || null;
 const num = (h, id) => { const s = st(h, id); if (!s) return null; const v = parseFloat(s.state); return isNaN(v) ? null : v; };
@@ -4747,90 +4750,52 @@ const bucket = (rows, t0, bms, n, key = "mean", fn) => {
 
 const BASE_CSS = `
   :host { display:block; }
-  .glass { color: #000; box-sizing: border-box;
+  .glass { color: var(--ea-text,#000); box-sizing: border-box;
     font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; margin-bottom:10px; }
-  .title ha-icon { --mdc-icon-size: 20px; color:#000080; }
+  .title ha-icon { --mdc-icon-size: 20px; color:var(--ea-akzent,#000080); }
   .sub { font-size:11px; opacity:.6; text-align:center; margin-top:6px; }
-  .inner { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; }
+  .inner { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; }
   .num { font-variant-numeric: tabular-nums; }
   .err { color:#a11a1a; font-size:13px; }
   .load { opacity:.6; font-size:13px; text-align:center; padding:12px; }
   .kl { font-size:12px; opacity:.72; }
   .kv { font-size:18px; font-weight:700; }
-  svg text { fill:#000; font-size:11px; }
+  svg text { fill:var(--ea-text,#000); font-size:11px; }
   .chartw { position:relative; }
-  .tip { position:absolute; pointer-events:none; background: rgba(255,255,255,0.9); border:1px solid rgba(0,0,0,0.1);
+  .tip { position:absolute; pointer-events:none; background: rgba(var(--ea-krgb,255,255,255),0.9); border:1px solid var(--ea-tr2,rgba(0,0,0,0.1));
     border-radius:8px; padding:6px 8px; font-size:12px; white-space:nowrap; display:none; box-shadow:0 4px 14px rgba(0,0,0,0.15); z-index:2; }
   .tip b { display:block; margin-bottom:2px; }
   .tip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
   .legend { display:flex; justify-content:center; gap:14px; flex-wrap:wrap; font-size:12px; margin-top:6px; }
   .legend span { display:inline-flex; align-items:center; gap:6px; }
   .legend i { width:12px; height:6px; border-radius:2px; display:inline-block; }
-  .bidi { position:relative; height:6px; border-radius:3px; background: rgba(0,0,0,0.08); overflow:hidden; }
-  .bidi::after { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background: rgba(0,0,0,0.35); }
+  .bidi { position:relative; height:6px; border-radius:3px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; }
+  .bidi::after { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background: var(--ea-text,rgba(0,0,0,0.35)); opacity:.4; }
   .bidi i { position:absolute; top:0; bottom:0; border-radius:3px; transition: all .6s; }
   .pills { display:flex; flex-wrap:wrap; gap:6px; }
   .pill { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:12px; font-size:12px; font-weight:600;
-    background: rgba(255,255,255,0.45); border:1px solid rgba(255,255,255,0.45); white-space:nowrap; }
+    background: rgba(var(--ea-krgb,255,255,255),0.45); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.45); white-space:nowrap; }
   .pill ha-icon { --mdc-icon-size:15px; }
   .pill.ok { color:#1b6b1b; } .pill.warn { color:#a35200; } .pill.bad { color:#a11a1a; background: rgba(255,205,205,0.6); }
   .ring { width:42px; height:42px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center;
-    background: conic-gradient(var(--c) calc(var(--p) * 1%), rgba(0,0,0,0.08) 0); position:relative; transition: all .6s; }
-  .ring::after { content:""; width:32px; height:32px; border-radius:50%; background: rgba(255,255,255,0.75); position:absolute; }
+    background: conic-gradient(var(--c) calc(var(--p) * 1%), var(--ea-tr,rgba(0,0,0,0.08)) 0); position:relative; transition: all .6s; }
+  .ring::after { content:""; width:32px; height:32px; border-radius:50%; background: rgba(var(--ea-krgb,255,255,255),0.75); position:absolute; }
   .ring ha-icon { position:relative; z-index:1; --mdc-icon-size:18px; color: var(--c); }
-  .ico { width:42px; height:42px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center; background: rgba(255,255,255,0.55); }
+  .ico { width:42px; height:42px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center; background: rgba(var(--ea-krgb,255,255,255),0.55); }
   .ico ha-icon { --mdc-icon-size:22px; color: var(--c); }
   .kpis { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
   .kpi { padding:10px 12px; display:flex; align-items:center; gap:10px; }
 `;
 
-class SigBase {
-  constructor(c, el) {
-    this.el = el;
-    this._config = JSON.parse(JSON.stringify({ ...(this.constructor.defaults || {}), ...(c || {}) }));
-    this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${BASE_CSS}${this.constructor.css || ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
-    this._dirty = true; this._at = 0;
-    if (window.ResizeObserver) {
-      this._ro = new ResizeObserver((e) => {
-        const w = Math.round(e[0].contentRect.width);
-        if (w > 0 && Math.abs(w - (this._w || 0)) > 12) { this._w = w; this._dirty = true; this._resized = true; this._update(true); }
-      });
-      this._ro.observe(el);
-    }
-  }
-  set hass(h) {
-    if (!this.el.isConnected && this._seen) { if (this._ro) this._ro.disconnect(); return; }
-    if (this.el.isConnected) this._seen = true;
-    this._hass = h; if (!this._last || Date.now() - this._last > (this.constructor.throttle || 2000)) this._update(false);
-  }
-  _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
-  get box() { return this.shadowRoot.querySelector(".glass"); }
-  $(id) { return this.shadowRoot.getElementById(id); }
-  _update(force) {
-    if (!this._hass || !this.shadowRoot) return;
-    this._last = Date.now();
-    this.box.classList.toggle("compact", this._compact());
-    try { this.update(force); } catch (e) { this.box.innerHTML = `<div class="err">Fehler: ${e.message || e}</div>`; this._dirty = true; }
-  }
+class SigBase extends REG.util.GlassBase {
+  static get baseCss() { return BASE_CSS; }
   _stats(ids, start, period, types, end, units) {
     return this._hass.callWS({
       type: "recorder/statistics_during_period",
       start_time: start.toISOString(), end_time: (end || new Date()).toISOString(),
       statistic_ids: ids.filter(Boolean), period, types, ...(units ? { units } : {}),
     });
-  }
-  // Datenabruf mit Schutz gegen Doppelaufrufe; danach this._draw()
-  async _load(fn) {
-    if (this._loading) return; /* laeuft schon: der laufende Abruf liefert frische Daten, kein zweiter */
-    this._loading = true;
-    try { await fn(); this._at = Date.now(); this._err = null; }
-    catch (e) { this._err = e.message || String(e); this._at = Date.now(); }
-    finally {
-      this._loading = false;
-      if (this._again) { this._again = false; this._load(fn); } else this._draw();
-    }
   }
   // Hover-Tooltip fuer Diagramme
   _hover(wrap, W, pL, pwid, n, X, html) {
@@ -4872,7 +4837,7 @@ const ALARMS = [1, 2, 3, 4, 5, 6, 7].map((i) => `sensor.sigen_plant_general_alar
 class SigHero extends SigBase {
   static get defaults() {
     return {
-      name: "Hausspeicher",
+      name: "SigenStor EC 15",
       strings: [
         { name: "String 1", sub: "Ost", power: "" },
         { name: "String 2", sub: "Ost", power: "" },
@@ -4913,7 +4878,7 @@ class SigHero extends SigBase {
     @keyframes sigflow { to { stroke-dashoffset: -26.2; } }
     .node { --s:62px; position:absolute; transform: translate(-50%, calc(var(--s) / -2)); display:flex; flex-direction:column; align-items:center; gap:1px; text-align:center; }
     .circ { width:var(--s); height:var(--s); border-radius:50%; display:flex; align-items:center; justify-content:center;
-      background: rgba(255,255,255,0.84); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+      background: rgba(var(--ea-krgb,255,255,255),var(--ea-kreis,0.84)); backdrop-filter: var(--ea-kbf,blur(6px)); -webkit-backdrop-filter: var(--ea-kbf,blur(6px));
       border: 3px solid var(--c); box-shadow: 0 0 0 4px rgba(255,255,255,0.15), 0 0 18px -6px var(--c); position:relative; transition: border-color .6s; }
     .compact .node { --s:52px; }
     .circ ha-icon { --mdc-icon-size: 26px; color: var(--c); }
@@ -4923,7 +4888,7 @@ class SigHero extends SigBase {
     .node.big .circ ha-icon { --mdc-icon-size: 32px; }
     .node.off .circ { opacity:.55; }
     .soc { position:absolute; inset:-8px; border-radius:50%;
-      background: conic-gradient(var(--sc) calc(var(--p) * 1%), rgba(0,0,0,0.08) 0);
+      background: conic-gradient(var(--sc) calc(var(--p) * 1%), var(--ea-tr,rgba(0,0,0,0.08)) 0);
       -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px));
               mask: radial-gradient(farthest-side, transparent calc(100% - 5px), #000 calc(100% - 4px)); transition: all .8s; }
     .nv { font-size:15px; font-weight:700; white-space:nowrap; margin-top:3px; }
@@ -4952,6 +4917,7 @@ class SigHero extends SigBase {
   }
   _build() {
     const c = this._config;
+    { const kp = c.kreis_deckkraft; if (kp !== "" && kp != null && !isNaN(Number(kp))) this.box.style.setProperty("--ea-kreis", Math.min(100, Math.max(0, Number(kp))) / 100); else this.box.style.removeProperty("--ea-kreis"); }
     const n = Math.max(1, (c.strings || []).length);
     const SP = (c.strings || []).map((_, i) => [n === 1 ? 50 : 14 + (72 * i) / (n - 1), 13]);
     const INV = [50, 50], BAT = [20, 84], AC = [80, 84];
@@ -5030,6 +4996,11 @@ class SigHero extends SigBase {
   update() {
     if (this._dirty) this._build();
     const h = this._hass, c = this._config, $ = (id) => this.$(id);
+    const vis = (id, sel, on) => { const e = $(id), b = sel ? e && e.closest(sel) : e; if (b) b.style.display = on ? "" : "none"; };
+    vis("p-run", null, isSet(c.running)); vis("p-grid", null, isSet(c.grid_status)); vis("p-ems", null, isSet(c.ems_mode));
+    vis("p-alarm", null, anySet(c.alarms)); vis("p-pcs", null, isSet(c.pcs_temp)); vis("p-cell", null, isSet(c.cell_temp));
+    vis("c-wr", ".cmp", isSet(c.shelly)); vis("n-ac", null, isSet(c.ac_power)); vis("p-ac", null, isSet(c.ac_power));
+    vis("k-pv", ".kpi", isSet(c.pv_today)); vis("k-y", ".kpi", isSet(c.pv_yesterday)); vis("k-c", ".kpi", isSet(c.charge_today)); vis("k-d", ".kpi", isSet(c.discharge_today));
     let sum = 0;
     (c.strings || []).forEach((s, i) => {
       const w = Math.max(0, pw(h, s.power) || 0);
@@ -5058,7 +5029,7 @@ class SigHero extends SigBase {
     $("n-ac").style.setProperty("--c", ac < -15 ? C.export : C.ac);
 
     const run = txt(h, c.running);
-    $("devbox").style.setProperty("--led", ledColor(run));
+    $("devbox").style.setProperty("--led", isSet(c.running) ? ledColor(run) : "#9e9e9e");
     this._pill("p-run", tr(run), /Running/i.test(run || "") ? "ok" : /Fault/i.test(run || "") ? "bad" : "warn");
     const gs = txt(h, c.grid_status);
     this._pill("p-grid", tr(gs), /On Grid/i.test(gs || "") ? "ok" : "warn");
@@ -5067,7 +5038,7 @@ class SigHero extends SigBase {
     const bad = al.filter((v) => v !== (c.alarm_ok || "No Problem"));
     this._pill("p-alarm", bad.length ? `${bad.length} Alarm${bad.length > 1 ? "e" : ""}` : "Keine Alarme", bad.length ? "bad" : "ok",
       bad.length ? "mdi:alert-octagon-outline" : "mdi:shield-check-outline");
-    if (bad.length) $("p-alarm").title = bad.join("\n");
+    $("p-alarm").title = bad.length ? bad.join("\n") : "";
     const pt = num(h, c.pcs_temp), ct = num(h, c.cell_temp);
     this._pill("p-pcs", `WR ${fmtN(pt, 0)} °C`, pt != null && pt >= 70 ? "bad" : pt != null && pt >= 60 ? "warn" : "");
     this._pill("p-cell", `Zellen ${fmtN(ct, 0)} °C`, ct != null && (ct >= 45 || ct <= 3) ? "bad" : ct != null && (ct >= 38 || ct <= 8) ? "warn" : "");
@@ -5110,8 +5081,8 @@ class SigHero extends SigBase {
 const STR = (i, sub, color) => ({
   name: `String ${i}`, sub, color,
   power: `sensor.sigen_inverter_pv${i}_power`, voltage: `sensor.sigen_inverter_pv${i}_voltage`, current: `sensor.sigen_inverter_pv${i}_current`,
-  today: `sensor.sigen_inverter_pv${i}_daily_energy`, week: `sensor.sigen_pv${i}_energie_7_tage_hka`,
-  two_weeks: `sensor.sigen_pv${i}_energie_14_tage_hka`, month: `sensor.sigen_pv${i}_energie_monat_hka`,
+  today: `sensor.sigen_inverter_pv${i}_daily_energy`, week: "",
+  two_weeks: "", month: "",
 });
 class SigStrings extends SigBase {
   static get defaults() {
@@ -5132,7 +5103,8 @@ class SigStrings extends SigBase {
     .tp { font-size:24px; font-weight:800; margin:4px 0 0; }
     .compact .tp { font-size:20px; }
     .tui { font-size:12px; opacity:.78; display:flex; gap:12px; }
-    .share { height:6px; border-radius:3px; background: rgba(0,0,0,0.08); overflow:hidden; margin:8px 0 6px; }
+    .tiles > .tile { border-top-color: var(--c) !important; }
+    .share { height:6px; border-radius:3px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; margin:8px 0 6px; }
     .share i { display:block; height:100%; background: var(--c); border-radius:3px; transition: width .6s; }
     .per { display:grid; grid-template-columns: 1fr 1fr; gap:3px 12px; font-size:12px; }
     .per span { display:flex; justify-content:space-between; gap:4px; }
@@ -5159,15 +5131,15 @@ class SigStrings extends SigBase {
       t: kwh(h, s.today), w: kwh(h, s.week), w2: kwh(h, s.two_weeks), m: kwh(h, s.month) }));
     const sumT = vals.reduce((a, v) => a + (v.t || 0), 0) || 0;
     const sumP = vals.reduce((a, v) => a + v.p, 0);
-    const per = (lbl, v) => `<span><em>${lbl}</em><b>${fmtKwh(v)}</b></span>`;
+    const per = (lbl, v, id) => (isSet(id) ? `<span><em>${lbl}</em><b>${fmtKwh(v)}</b></span>` : "");
     this.$("tiles").innerHTML = S.map((s, k) => {
       const v = vals[k], share = sumT ? ((v.t || 0) / sumT) * 100 : 0;
       return `<div class="inner tile" style="--c:${s.color || C.solar}">
         <div class="tn"><i></i>${s.name}<small>${s.sub ? "· " + s.sub : ""}</small></div>
         <div class="tp num">${fmtW(v.p)}</div>
-        <div class="tui num"><span>${fmtN(v.u, 0)} V</span><span>${fmtN(v.i, 2)} A</span><span>${fmtN(share, 0)} % v. Tag</span></div>
+        <div class="tui num">${isSet(s.voltage) ? `<span>${fmtN(v.u, 0)} V</span>` : ""}${isSet(s.current) ? `<span>${fmtN(v.i, 2)} A</span>` : ""}<span>${fmtN(share, 0)} % v. Tag</span></div>
         <div class="share"><i style="width:${share.toFixed(1)}%"></i></div>
-        <div class="per">${per("heute", v.t)}${per("7 T", v.w)}${per("14 T", v.w2)}${per("Monat", v.m)}</div>
+        <div class="per">${per("heute", v.t, s.today)}${per("7 T", v.w, s.week)}${per("14 T", v.w2, s.two_weeks)}${per("Monat", v.m, s.month)}</div>
       </div>`;
     }).join("");
     // Verteilung nach Ausrichtung (Untertitel)
@@ -5207,7 +5179,7 @@ class SigStrings extends SigBase {
     const X = (i) => pL + (i / (n - 1)) * pwid, Y = (v) => pT + ((mx - v) / mx) * ph;
     let g = this._nightRects(X, pL, pT, ph, W - pR, n);
     for (let v = 0; v <= mx + 1; v += u) {
-      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,${v === 0 ? 0.35 : 0.1})"/>`;
+      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="${v === 0 ? 0.35 : 0.1}"/>`;
       g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v >= 1000 ? fmtN(v / 1000, 0) + "k" : fmtN(v, 0)}</text>`;
     }
     for (let hh = 0; hh <= 24; hh += compact ? 6 : 3) g += `<text x="${X(Math.min(n - 1, hh * 12))}" y="${H - 6}" text-anchor="middle">${String(hh).padStart(2, "0")}</text>`;
@@ -5215,7 +5187,7 @@ class SigStrings extends SigBase {
     /* Abschnitte mit Daten; wo kein String einen Wert hat, bleibt eine Luecke */
     const segs = []; let s0 = -1;
     for (let i = 0; i <= last + 1; i++) { const ok = i <= last && has[i]; if (ok && s0 < 0) s0 = i; if (!ok && s0 >= 0) { segs.push([s0, i - 1]); s0 = -1; } }
-    for (let i = 0; i < last; i++) if (!has[i]) g += `<rect x="${X(i).toFixed(1)}" y="${pT}" width="${Math.max(0.5, X(i + 1) - X(i)).toFixed(2)}" height="${ph}" fill="rgba(0,0,0,0.06)"/>`;
+    for (let i = 0; i < last; i++) if (!has[i]) g += `<rect x="${X(i).toFixed(1)}" y="${pT}" width="${Math.max(0.5, X(i + 1) - X(i)).toFixed(2)}" height="${ph}" style="fill:var(--ea-text,#000)" fill-opacity="0.06"/>`;
     stack.forEach((sl, k) => {
       if (last < 0) return;
       let area = "", line = "";
@@ -5229,8 +5201,8 @@ class SigStrings extends SigBase {
       if (area) g += `<path d="${area}" fill="${col}" fill-opacity=".55"/><path d="${line}" fill="none" stroke="${col}" stroke-width="1.4"/>`;
     });
     const nowI = (Date.now() - t0) / bms;
-    if (nowI < n) g += `<line x1="${X(nowI)}" x2="${X(nowI)}" y1="${pT}" y2="${pT + ph}" stroke="#000080" stroke-opacity=".5"/>`;
-    g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke="#000080" stroke-dasharray="3,3" style="display:none"/>`;
+    if (nowI < n) g += `<line x1="${X(nowI)}" x2="${X(nowI)}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-akzent,#000080)" stroke-opacity=".5"/>`;
+    g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/>`;
     g += `<rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
     const legend = S.map((s) => `<span><i style="background:${s.color || C.solar}"></i>${s.name}${s.sub ? " · " + s.sub : ""}</span>`).join("");
     box.innerHTML = `<div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
@@ -5271,8 +5243,8 @@ class SigBattery extends SigBase {
   static get css() {
     return `
     .btop { display:grid; grid-template-columns: 90px 1fr; gap:14px; align-items:center; }
-    .bcell { position:relative; width:72px; height:134px; border:3px solid rgba(0,0,0,0.6); border-radius:12px; padding:4px; box-sizing:border-box; margin:10px auto 0; background: rgba(255,255,255,0.35); }
-    .bcell::before { content:""; position:absolute; top:-10px; left:23px; width:20px; height:7px; border-radius:3px 3px 0 0; background: rgba(0,0,0,0.6); }
+    .bcell { position:relative; width:72px; height:134px; border:3px solid var(--ea-text,rgba(0,0,0,0.6)); border-radius:12px; padding:4px; box-sizing:border-box; margin:10px auto 0; background: rgba(var(--ea-krgb,255,255,255),0.35); }
+    .bcell::before { content:""; position:absolute; top:-10px; left:23px; width:20px; height:7px; border-radius:3px 3px 0 0; background: var(--ea-text,rgba(0,0,0,0.6)); }
     .liq { position:absolute; left:4px; right:4px; bottom:4px; border-radius:7px; transition: height .8s, background .8s; overflow:hidden; }
     .liq::after { content:""; position:absolute; inset:0; background: linear-gradient(90deg, rgba(255,255,255,0.35), rgba(255,255,255,0) 45%, rgba(255,255,255,0.18)); }
     .liq.chg::before, .liq.dis::before { content:""; position:absolute; left:0; right:0; height:40%;
@@ -5290,7 +5262,7 @@ class SigBattery extends SigBase {
     .chip .kv { font-size:15px; }
     .tbl { margin-top:8px; padding:6px 12px; }
     .tr { display:grid; grid-template-columns: 88px repeat(4, 1fr); gap:6px; align-items:center; padding:4px 0; font-size:13px; }
-    .tr + .tr { border-top:1px solid rgba(0,0,0,0.06); }
+    .tr + .tr { border-top:1px solid var(--ea-tr,rgba(0,0,0,0.06)); }
     .tr.h { font-size:11px; opacity:.6; }
     .tr.h span, .tr b { text-align:right; }
     .tr b { font-variant-numeric: tabular-nums; }
@@ -5316,7 +5288,7 @@ class SigBattery extends SigBase {
     const e = soc != null && cap != null ? (soc / 100) * cap : null;
     const rc = pw(h, c.rated_charge), rd = pw(h, c.rated_discharge);
     const cls = p > 15 ? "chg" : p < -15 ? "dis" : "";
-    const col = p > 15 ? C.batt : p < -15 ? C.dis : "#555";
+    const col = p > 15 ? C.batt : p < -15 ? C.dis : "var(--ea-text,#555)";
     let rest = "";
     if (soc != null && cap && p != null && Math.abs(p) > 50) {
       if (p > 0) rest = `voll in ≈ ${hm((((100 - soc) / 100) * cap) / (p / 1000))}`;
@@ -5339,18 +5311,18 @@ class SigBattery extends SigBase {
           <div class="bs">${p > 15 ? "lädt" : p < -15 ? "entlädt" : "Ruhe"}${rest ? " · " + rest : ""}</div>
           <div class="kl num">${fmtKwh(e)} von ${fmtKwh(cap)} kWh gespeichert</div>
           <div class="bidi" style="margin-top:8px">${bidi}</div>
-          <div class="kl" style="display:flex;justify-content:space-between;margin-top:3px"><span>− ${fmtW(rd)}</span><span>+ ${fmtW(rc)}</span></div>`;
+          ${anySet([c.rated_charge, c.rated_discharge]) ? `<div class="kl" style="display:flex;justify-content:space-between;margin-top:3px"><span>− ${fmtW(rd)}</span><span>+ ${fmtW(rc)}</span></div>` : ""}`;
     this.$("rest").innerHTML = `
       <div class="chips">
-        <div class="inner chip"><span class="kl">Gesundheit</span><span class="kv num">${fmtN(num(h, c.soh), 0)} %</span></div>
-        <div class="inner chip"><span class="kl">Zelltemperatur</span><span class="kv num">${fmtN(num(h, c.cell_temp), 1)} °C</span></div>
-        <div class="inner chip"><span class="kl">Zyklen (äquiv.)</span><span class="kv num">${fmtN(cyc, 0)}</span></div>
-        <div class="inner chip"><span class="kl">Wirkungsgrad</span><span class="kv num">${fmtN(eff, 1)} %</span></div>
+        ${isSet(c.soh) ? `<div class="inner chip"><span class="kl">Gesundheit</span><span class="kv num">${fmtN(num(h, c.soh), 0)} %</span></div>` : ""}
+        ${isSet(c.cell_temp) ? `<div class="inner chip"><span class="kl">Zelltemperatur</span><span class="kv num">${fmtN(num(h, c.cell_temp), 1)} °C</span></div>` : ""}
+        ${isSet(c.total_discharge) && isSet(c.capacity) ? `<div class="inner chip"><span class="kl">Zyklen (äquiv.)</span><span class="kv num">${fmtN(cyc, 0)}</span></div>` : ""}
+        ${isSet(c.total_charge) && isSet(c.total_discharge) ? `<div class="inner chip"><span class="kl">Wirkungsgrad</span><span class="kv num">${fmtN(eff, 1)} %</span></div>` : ""}
       </div>
-      <div class="inner tbl">
+      ${anySet(c.charge) || anySet(c.discharge) ? `<div class="inner tbl">
         <div class="tr h"><span></span>${(c.cols || []).map((x) => `<span>${x}</span>`).join("")}</div>
-        ${row("Geladen", C.batt, c.charge)}${row("Entladen", C.dis, c.discharge)}
-      </div>
+        ${anySet(c.charge) ? row("Geladen", C.batt, c.charge) : ""}${anySet(c.discharge) ? row("Entladen", C.dis, c.discharge) : ""}
+      </div>` : ""}
       <div class="sub">Zyklen = Σ entladen ÷ Kapazität · Wirkungsgrad = Σ entladen ÷ Σ geladen (Lebenszeit) · Durchsatz ${fmtE(td)}</div>`;
     if (!this._at || Date.now() - this._at > 5 * 60e3) {
       this._load(async () => {
@@ -5376,14 +5348,14 @@ class SigBattery extends SigBase {
     const X = (i) => pL + (i / (n - 1)) * pwid, Y = (v) => pT + ((mx - v) / (mx - mn)) * ph, YS = (p) => pT + ((100 - p) / 100) * ph;
     let g = "";
     for (let v = mn; v <= mx + 1; v += u) {
-      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,${v === 0 ? 0.35 : 0.1})"/>`;
+      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="${v === 0 ? 0.35 : 0.1}"/>`;
       g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${Math.abs(v) >= 1000 ? fmtN(v / 1000, 0) + "k" : fmtN(v, 0)}</text>`;
     }
     for (const p of [0, 50, 100]) g += `<text x="${W - pR + 4}" y="${YS(p) + 4}" style="fill:${C.soc}">${p}%</text>`;
     for (let i = 0; i < n; i++) {
       const d = new Date(t0 + i * bms);
       if (d.getMinutes() === 0 && d.getHours() % (compact ? 6 : 3) === 0) {
-        g += `<line x1="${X(i)}" x2="${X(i)}" y1="${pT}" y2="${pT + ph}" stroke="rgba(0,0,0,0.06)"/>`;
+        g += `<line x1="${X(i)}" x2="${X(i)}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.06"/>`;
         g += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(d.getHours()).padStart(2, "0")}:00</text>`;
       }
     }
@@ -5397,7 +5369,7 @@ class SigBattery extends SigBase {
     let d = "", on = false;
     S.forEach((v, i) => { if (v == null) { on = false; return; } d += `${on ? "L" : "M"}${X(i).toFixed(1)},${YS(v).toFixed(1)} `; on = true; });
     g += `<path d="${d}" fill="none" stroke="${C.soc}" stroke-width="2" stroke-dasharray="4 3"/>`;
-    g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke="#000080" stroke-dasharray="3,3" style="display:none"/>`;
+    g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/>`;
     g += `<rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
     box.innerHTML = `<div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
       <div class="legend"><span><i style="background:${C.batt}"></i>Laden</span><span><i style="background:${C.dis}"></i>Entladen</span><span><i style="background:${C.soc}"></i>SoC</span></div>
@@ -5529,7 +5501,8 @@ class SigHistory extends SigBase {
     const best = Math.max(0, ...pv.filter((v) => v != null));
     const bestI = pv.indexOf(best);
     const sumPv = pv.reduce((a, v) => a + (v || 0), 0);
-    const sumDis = (data[2] || []).reduce((a, v) => a + (v || 0), 0);
+    const dx = S.findIndex((s) => s.durchsatz), di = dx >= 0 ? dx : S.findIndex((s) => /entlad|discharg/i.test(s.name || ""));
+    const sumDis = di >= 0 ? (data[di] || []).reduce((a, v) => a + (v || 0), 0) : null;
     const all = data.flat().filter((v) => v != null);
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = compact ? 190 : 210;
     const pL = 34, pR = 4, pT = 16, pB = 22, pwid = W - pL - pR, ph = H - pT - pB;
@@ -5538,7 +5511,7 @@ class SigHistory extends SigBase {
     const Y = (v) => pT + ph - (v / tmax) * ph;
     const step = pwid / c.days, gw = step * 0.8, bw = gw / Math.max(1, S.length);
     let g = "";
-    for (let v = 0; v <= tmax; v += u) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,0.1)"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+    for (let v = 0; v <= tmax; v += u) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.1"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
     days.forEach((d, i) => {
       const x0 = pL + step * i + (step - gw) / 2, today = i === c.days - 1;
       S.forEach((s, k) => {
@@ -5550,14 +5523,14 @@ class SigHistory extends SigBase {
       if (pv[i] != null && (!compact || i === bestI || today)) g += `<text x="${(x0 + bw / 2).toFixed(1)}" y="${(Y(pv[i]) - 4).toFixed(1)}" text-anchor="middle" style="font-size:10px;font-weight:600">${fmtN(pv[i], 0)}</text>`;
       if (!compact || i % 2 === (c.days - 1) % 2) g += `<text x="${(x0 + gw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" style="font-size:10px${today ? ";font-weight:700" : ""}">${today ? "Heute" : compact ? d.getDate() : WD[d.getDay()] + " " + d.getDate()}</text>`;
     });
-    if (avg != null) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(avg)}" y2="${Y(avg)}" stroke="#000080" stroke-dasharray="5 4" stroke-opacity=".7"/>`;
+    if (avg != null) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(avg)}" y2="${Y(avg)}" style="stroke:var(--ea-akzent,#000080)" stroke-dasharray="5 4" stroke-opacity=".7"/>`;
     const legend = S.map((s) => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-bar"></ha-icon>Letzte ${c.days} Tage</div>
       <div class="stats">
         <div class="inner"><span class="kl">Ø PV pro Tag</span><span class="kv num">${fmtKwh(avg)} kWh</span></div>
         <div class="inner"><span class="kl">Bester Tag</span><span class="kv num" style="color:#e86a1c">${fmtKwh(best)} kWh</span></div>
         <div class="inner"><span class="kl">PV ${c.days} Tage</span><span class="kv num">${fmtN(sumPv, 0)} kWh</span></div>
-        <div class="inner"><span class="kl">Akku-Durchsatz</span><span class="kv num">${fmtN(sumDis, 0)} kWh</span></div>
+        ${di >= 0 ? `<div class="inner"><span class="kl">Akku-Durchsatz</span><span class="kv num">${fmtN(sumDis, 0)} kWh</span></div>` : ""}
       </div>
       <svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg>
       <div class="legend">${legend}</div>
@@ -5596,13 +5569,13 @@ class SigSystem extends SigBase {
     .cols { display:grid; grid-template-columns: 1fr 1fr; gap:12px; }
     .compact .cols { grid-template-columns: 1fr; }
     .h2 { font-size:12px; font-weight:700; opacity:.7; margin:0 2px 6px; display:flex; align-items:center; gap:6px; }
-    .h2 ha-icon { --mdc-icon-size:16px; color:#000080; }
+    .h2 ha-icon { --mdc-icon-size:16px; color:var(--ea-akzent,#000080); }
     .lt { display:grid; grid-template-columns: 1fr 1fr; gap:6px; }
     .lt > div { padding:9px 11px; display:flex; flex-direction:column; }
     .lt small { font-size:11px; opacity:.6; }
     .list { padding:4px 12px; }
     .it { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0; font-size:13px; }
-    .it + .it { border-top:1px solid rgba(0,0,0,0.06); }
+    .it + .it { border-top:1px solid var(--ea-tr,rgba(0,0,0,0.06)); }
     .it span:first-child { opacity:.75; }
     .it b { text-align:right; font-variant-numeric: tabular-nums; }
     .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; vertical-align:middle; }
@@ -5620,48 +5593,42 @@ class SigSystem extends SigBase {
     const run = txt(h, c.running), prun = txt(h, c.plant_running), gs = txt(h, c.grid_status);
     const pt = num(h, c.pcs_temp), ct = num(h, c.cell_temp);
     const dot = (col) => `<span class="dot" style="background:${col}"></span>`;
-    const it = (l, v) => `<div class="it"><span>${l}</span><b>${v}</b></div>`;
+    const it = (l, v, on = true) => (on ? `<div class="it"><span>${l}</span><b>${v}</b></div>` : "");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:information-outline"></ha-icon>System &amp; Lebenszeit</div>
       <div class="cols">
         <div>
           <div class="h2"><ha-icon icon="mdi:infinity"></ha-icon>Seit Inbetriebnahme</div>
           <div class="lt">
-            <div class="inner"><span class="kl">PV erzeugt</span><span class="kv num" style="color:${C.solar}">${fmtE(pv)}</span><small>Sigenergy-WR</small></div>
-            <div class="inner"><span class="kl">Volllaststunden</span><span class="kv num">${fmtN(flh, 0)} h</span><small>bezogen auf ${fmtN(c.kwp, 1)} kWp</small></div>
-            <div class="inner"><span class="kl">Einspeisung</span><span class="kv num" style="color:${C.export}">${fmtE(ex)}</span><small>ganzes Haus · Sigen-Netzzähler</small></div>
-            <div class="inner"><span class="kl">Netzbezug</span><span class="kv num" style="color:${C.import}">${fmtE(im)}</span><small>ganzes Haus · Sigen-Netzzähler</small></div>
+            ${isSet(c.pv_total) ? `<div class="inner"><span class="kl">PV erzeugt</span><span class="kv num" style="color:${C.solar}">${fmtE(pv)}</span><small>Sigenergy-WR</small></div>` : ""}
+            ${isSet(c.pv_total) ? `<div class="inner"><span class="kl">Volllaststunden</span><span class="kv num">${fmtN(flh, 0)} h</span><small>bezogen auf ${fmtN(c.kwp, 1)} kWp</small></div>` : ""}
+            ${isSet(c.export_total) ? `<div class="inner"><span class="kl">Einspeisung</span><span class="kv num" style="color:${C.export}">${fmtE(ex)}</span><small>ganzes Haus · Sigen-Netzzähler</small></div>` : ""}
+            ${isSet(c.import_total) ? `<div class="inner"><span class="kl">Netzbezug</span><span class="kv num" style="color:${C.import}">${fmtE(im)}</span><small>ganzes Haus · Sigen-Netzzähler</small></div>` : ""}
           </div>
         </div>
         <div>
           <div class="h2"><ha-icon icon="mdi:cog-outline"></ha-icon>Systemzustand</div>
           <div class="inner list">
-            ${it("Wechselrichter", dot(ledColor(run)) + tr(run))}
-            ${it("Anlage", dot(ledColor(prun)) + tr(prun))}
-            ${it("Netz", dot(/On Grid/i.test(gs || "") ? "#2e9d3a" : "#e0a000") + tr(gs))}
-            ${it("EMS-Modus", tr(txt(h, c.ems_mode)))}
-            ${it("Temperatur WR / Zellen", `${fmtN(pt, 1)} °C / ${fmtN(ct, 1)} °C`)}
-            ${it("Max. Wirkleistung", fmtW(pw(h, c.max_power)))}
-            ${it("Modell · Firmware", `${txt(h, c.model) || "–"} · ${txt(h, c.firmware) || "–"}`)}
-            ${it("Modbus max. Abrufzeit", `${fmtN(num(h, c.fetch_time), 1)} s`)}
-            ${it("Alarme", bad.length ? `<span style="color:#a11a1a">${bad.map((a) => a.s).join(", ")}</span>` : `<span style="color:#1b6b1b">keine</span>${na ? ` <span class="kl">(${na} n. v.)</span>` : ""}`)}
+            ${it("Wechselrichter", dot(ledColor(run)) + tr(run), isSet(c.running))}
+            ${it("Anlage", dot(ledColor(prun)) + tr(prun), isSet(c.plant_running))}
+            ${it("Netz", dot(/On Grid/i.test(gs || "") ? "#2e9d3a" : "#e0a000") + tr(gs), isSet(c.grid_status))}
+            ${it("EMS-Modus", tr(txt(h, c.ems_mode)), isSet(c.ems_mode))}
+            ${it("Temperatur WR / Zellen", `${fmtN(pt, 1)} °C / ${fmtN(ct, 1)} °C`, isSet(c.pcs_temp) || isSet(c.cell_temp))}
+            ${it("Max. Wirkleistung", fmtW(pw(h, c.max_power)), isSet(c.max_power))}
+            ${it("Modell · Firmware", `${txt(h, c.model) || "–"} · ${txt(h, c.firmware) || "–"}`, isSet(c.model) || isSet(c.firmware))}
+            ${it("Modbus max. Abrufzeit", `${fmtN(num(h, c.fetch_time), 1)} s`, isSet(c.fetch_time))}
+            ${it("Alarme", bad.length ? `<span style="color:#a11a1a">${bad.map((a) => a.s).join(", ")}</span>` : `<span style="color:#1b6b1b">keine</span>${na ? ` <span class="kl">(${na} n. v.)</span>` : ""}`, anySet(c.alarms))}
           </div>
-          <div class="alm" title="Alarmregister">${al.map((a) => `<i title="${a.id}: ${a.s ?? "–"}" style="background:${a.s == null || a.s === "unavailable" || a.s === "unknown" ? "rgba(0,0,0,0.15)" : a.s === (c.alarm_ok || "No Problem") ? "#2e9d3a" : "#c0392b"}"></i>`).join("")}</div>
+          <div class="alm" title="Alarmregister">${al.map((a) => `<i title="${a.id}: ${a.s ?? "–"}" style="background:${a.s == null || a.s === "unavailable" || a.s === "unknown" ? "var(--ea-tr2,rgba(0,0,0,0.15))" : a.s === (c.alarm_ok || "No Problem") ? "#2e9d3a" : "#c0392b"}"></i>`).join("")}</div>
         </div>
       </div>`;
   }
   getCardSize() { return 5; }
 }
 
-const ENT = { entity: {} }, ENTS = { entity: { multiple: true } }, TXT = { text: {} }, ICON = { icon: {} };
+const ENT = { entity: {} }, ENTS = { entity: { multiple: true } }, TXT = { text: {} };
 const COLOR = { text: { type: "color" } }, BOOL = { boolean: {} };
 const NUM = (min, max, step = 1) => ({ number: { min, max, step, mode: "box" } });
 const f = (name, label, selector) => ({ name, label, selector });
-const flatArr = (key, n) => ({
-  to: (o, d) => { const a = o[key] || []; for (let i = 0; i < n; i++) d[`${key}__${i}`] = a[i] ?? ""; delete d[key]; },
-  from: (d, o) => { o[key] = Array.from({ length: n }, (_, i) => d[`${key}__${i}`] ?? ""); for (let i = 0; i < n; i++) delete o[`${key}__${i}`]; },
-});
-const toForm = (obj, xf) => { const d = { ...obj }; for (const x of xf || []) x.to(obj, d); return d; };
-const fromForm = (data, xf) => { const o = { ...data }; for (const x of xf || []) x.from(data, o); return o; };
 const P4 = (key, lbl) => [0, 1, 2, 3].map((i) => f(`${key}__${i}`, `${lbl} Spalte ${i + 1}`, ENT));
 
 const SCHEMA = {
@@ -5674,6 +5641,7 @@ const SCHEMA = {
       f("pcs_temp", "Temperatur Wechselrichter", ENT), f("cell_temp", "Temperatur Zellen", ENT),
       f("alarms", "Alarm-Entitäten", ENTS), f("alarm_ok", "Zustand „kein Alarm“", TXT),
       f("pv_today", "PV heute", ENT), f("pv_yesterday", "PV gestern", ENT), f("charge_today", "Geladen heute", ENT), f("discharge_today", "Entladen heute", ENT),
+      f("kreis_deckkraft", "Deckkraft der Fluss-Kreise (%, leer = 84)", NUM(0, 100)),
     ],
     lists: [{ key: "strings", title: "Strings", add: "String hinzufügen",
       fields: [f("name", "Name", TXT), f("sub", "Ausrichtung", TXT), f("power", "Leistung", ENT)],
@@ -5696,7 +5664,6 @@ const SCHEMA = {
       ...[0, 1, 2, 3].map((i) => f(`cols__${i}`, `Spaltentitel ${i + 1}`, TXT)),
       ...P4("charge", "Geladen"), ...P4("discharge", "Entladen"),
     ],
-    xf: [flatArr("cols", 4), flatArr("charge", 4), flatArr("discharge", 4)],
   },
   "sig-flow": {
     fields: [f("pv", "PV heute", ENT), f("discharge", "Akku entladen heute", ENT), f("import", "Netzbezug heute", ENT),
@@ -5748,33 +5715,18 @@ for (const [type, K, label] of defs) {
   REG.modules[type] = K;
   REG.editors[type] = { label: label.replace(/ Glas:/, ":"), group: "Sigenergy", groupIcon: "mdi:home-battery", fields, blank: () => ({ type }) };
 }
+REG.req = REG.req || {};
+REG.req["sig-hero"] = ["battery_power", "soc"]; REG.req["sig-strings"] = ["strings"]; REG.req["sig-battery"] = ["soc", "power"];
+REG.req["sig-flow"] = ["pv", "load"]; REG.req["sig-history"] = ["series"];
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const PR = customElements.get("energie-atlas").prototype;
-  if (PR.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(PR, "hass");
-  if (!d || !d.set) return;
-  PR.__regHook = true;
-  Object.defineProperty(PR, "hass", {
-    configurable: true, get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-marstek ===== */
 /* energie-atlas-marstek – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
-const C = { solar: "#e0a000", import: "#b22222", export: "#228b22", batt: "#1e6fd9", dis: "#e07000", home: "#000080", soc: "#7b3fb5" };
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
+const C = { solar: "#e0a000", import: "#b22222", export: "#228b22", batt: "#1e6fd9", dis: "#e07000", home: "var(--ea-akzent,#000080)", soc: "#7b3fb5" };
 const COMPACT_W = 560;
 const st = (h, id) => (h && id && h.states[id]) || null;
 const num = (h, id) => { const s = st(h, id); if (!s) return null; const v = parseFloat(s.state); return isNaN(v) ? null : v; };
@@ -5792,14 +5744,17 @@ const fmtKwh = (v) => (v == null ? "–" : fmtN(v, v < 10 ? 2 : v < 100 ? 1 : 0)
 const hhmm = (d) => (d ? d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : "–");
 const hm = (h) => { const m = Math.max(0, Math.round(h * 60)); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")} h`; };
 const socColor = (p) => (p == null ? "#888" : p >= 60 ? "#2e9d3a" : p >= 30 ? "#e0a000" : "#c0392b");
-const pcol = (p) => (p > 15 ? C.batt : p < -15 ? C.dis : "#555");
+const pcol = (p) => (p > 15 ? C.batt : p < -15 ? C.dis : "var(--ea-text,#555)");
 const pstate = (p) => (p == null ? "–" : p > 15 ? "lädt" : p < -15 ? "entlädt" : "Ruhe");
 const TR = { manual: "Manuell", auto: "Automatik", Idle: "Ruhe", idle: "Ruhe", Standby: "Standby", no_slots: "kein Fenster", collecting_data: "sammelt Daten",
   None: "keine", green: "gut", yellow: "mittel", red: "schlecht", on: "an", off: "aus", unavailable: "nicht erreichbar", unknown: "unbekannt", custom: "Benutzerdefiniert" };
 const tr = (s) => (s == null ? "–" : TR[s] || s);
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
+const anySet = (a) => (Array.isArray(a) ? a : [a]).some(isSet);
+const tiles = (a, sty = "") => { a = a.filter(Boolean); return a.length ? `<div class="g4" style="--n:${a.length};${sty}">${a.join("")}</div>` : ""; };
 // Leistung einer Einheit: eigene Entitaet (+ laden) oder PV-Eingaenge minus Ausgang
 const unitPower = (h, u) => {
-  if (u.power) { const p = pw(h, u.power); return p == null ? null : p * (u.power_invert ? -1 : 1); }
+  if (isSet(u.power)) { const p = pw(h, u.power); return p == null ? null : p * (u.power_invert ? -1 : 1); }
   const pv = (u.pv || []).map((id) => pw(h, id)).filter((v) => v != null);
   const out = pw(h, u.output);
   if (!pv.length && out == null) return null;
@@ -5815,44 +5770,44 @@ const unitEnergy = (h, u) => {
 
 const BASE_CSS = `
   :host { display:block; }
-  .glass { color: #000; box-sizing: border-box;
+  .glass { color: var(--ea-text,#000); box-sizing: border-box;
     font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; margin-bottom:10px; }
-  .title ha-icon { --mdc-icon-size: 20px; color:#000080; }
+  .title ha-icon { --mdc-icon-size: 20px; color:var(--ea-akzent,#000080); }
   .sub { font-size:11px; opacity:.6; text-align:center; margin-top:6px; }
-  .inner { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; }
+  .inner { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; }
   .num { font-variant-numeric: tabular-nums; }
   .err { color:#a11a1a; font-size:13px; }
   .load { opacity:.6; font-size:13px; text-align:center; padding:12px; }
   .kl { font-size:12px; opacity:.72; }
   .kv { font-size:18px; font-weight:700; }
-  svg text { fill:#000; font-size:11px; }
+  svg text { fill:var(--ea-text,#000); font-size:11px; }
   .chartw { position:relative; }
-  .tip { position:absolute; pointer-events:none; background: rgba(255,255,255,0.9); border:1px solid rgba(0,0,0,0.1); border-radius:8px;
+  .tip { position:absolute; pointer-events:none; background: rgba(var(--ea-krgb,255,255,255),0.9); border:1px solid var(--ea-tr2,rgba(0,0,0,0.1)); border-radius:8px;
     padding:6px 8px; font-size:12px; white-space:nowrap; display:none; box-shadow:0 4px 14px rgba(0,0,0,0.15); z-index:2; }
   .tip b { display:block; margin-bottom:2px; }
   .tip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
   .legend { display:flex; justify-content:center; gap:14px; flex-wrap:wrap; font-size:12px; margin-top:6px; }
   .legend span { display:inline-flex; align-items:center; gap:6px; }
   .legend i { width:12px; height:6px; border-radius:2px; display:inline-block; }
-  .bidi { position:relative; height:6px; border-radius:3px; background: rgba(0,0,0,0.08); overflow:hidden; }
-  .bidi::after { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background: rgba(0,0,0,0.35); }
+  .bidi { position:relative; height:6px; border-radius:3px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; }
+  .bidi::after { content:""; position:absolute; left:50%; top:-2px; bottom:-2px; width:1px; background: var(--ea-text,rgba(0,0,0,0.35)); opacity:.4; }
   .bidi i { position:absolute; top:0; bottom:0; border-radius:3px; transition: all .6s; }
-  .hb { height:8px; border-radius:4px; background: rgba(0,0,0,0.08); overflow:hidden; }
+  .hb { height:8px; border-radius:4px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; }
   .hb i { display:block; height:100%; border-radius:4px; transition: width .8s; }
   .pills { display:flex; flex-wrap:wrap; gap:6px; }
   .pill { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:12px; font-size:12px; font-weight:600;
-    background: rgba(255,255,255,0.45); border:1px solid rgba(255,255,255,0.45); white-space:nowrap; }
+    background: rgba(var(--ea-krgb,255,255,255),0.45); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.45); white-space:nowrap; }
   .pill ha-icon { --mdc-icon-size:15px; }
   .pill.ok { color:#1b6b1b; } .pill.warn { color:#a35200; } .pill.bad { color:#a11a1a; background: rgba(255,205,205,0.6); }
   .list { padding:4px 12px; }
   .it { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:6px 0; font-size:13px; }
-  .it + .it { border-top:1px solid rgba(0,0,0,0.06); }
+  .it + .it { border-top:1px solid var(--ea-tr,rgba(0,0,0,0.06)); }
   .it span:first-child { opacity:.75; }
   .it b { text-align:right; font-variant-numeric: tabular-nums; }
   .g2 { display:grid; grid-template-columns: 1fr 1fr; gap:8px; }
   .g3 { display:grid; grid-template-columns: repeat(3, 1fr); gap:6px; }
-  .g4 { display:grid; grid-template-columns: repeat(4, 1fr); gap:6px; }
+  .g4 { display:grid; grid-template-columns: repeat(var(--n,4), 1fr); gap:6px; }
   .compact .g4 { grid-template-columns: 1fr 1fr; }
   .compact .g2.st { grid-template-columns: 1fr; }
   .box { padding:8px 10px; display:flex; flex-direction:column; }
@@ -5863,46 +5818,11 @@ const bidi = (p, max) => {
   return (p || 0) >= 0 ? `<i style="left:50%;width:${w}%;background:${C.batt}"></i>` : `<i style="left:${50 - w}%;width:${w}%;background:${C.dis}"></i>`;
 };
 
-class MstBase {
-  constructor(c, el) {
-    this.el = el;
-    this._config = JSON.parse(JSON.stringify({ ...(this.constructor.defaults || {}), ...(c || {}) }));
-    this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${BASE_CSS}${this.constructor.css || ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
-    this.shadowRoot.addEventListener("click", (e) => this._click(e));
-    this._dirty = true; this._at = 0;
-    if (window.ResizeObserver) {
-      this._ro = new ResizeObserver((e) => {
-        const w = Math.round(e[0].contentRect.width);
-        if (w > 0 && Math.abs(w - (this._w || 0)) > 12) { this._w = w; this._dirty = true; this._resized = true; this._update(true); }
-      });
-      this._ro.observe(el);
-    }
-  }
-  set hass(h) {
-    if (!this.el.isConnected && this._seen) { if (this._ro) this._ro.disconnect(); return; }
-    if (this.el.isConnected) this._seen = true;
-    this._hass = h; if (!this._last || Date.now() - this._last > (this.constructor.throttle || 2000)) this._update(false);
-  }
-  _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
-  get box() { return this.shadowRoot.querySelector(".glass"); }
-  $(id) { return this.shadowRoot.getElementById(id); }
-  _click() {}
-  _update(force) {
-    if (!this._hass || !this.shadowRoot) return;
-    this._last = Date.now();
-    this.box.classList.toggle("compact", this._compact());
-    try { this.update(force); } catch (e) { this.box.innerHTML = `<div class="err">Fehler: ${e.message || e}</div>`; this._dirty = true; }
-  }
+class MstBase extends REG.util.GlassBase {
+  static get baseCss() { return BASE_CSS; }
   _stats(ids, start, end) {
     return this._hass.callWS({ type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
       statistic_ids: ids.filter(Boolean), period: "5minute", types: ["mean"], units: { power: "W" } });
-  }
-  async _load(fn) {
-    if (this._loading) return; /* laeuft schon: der laufende Abruf liefert frische Daten, kein zweiter */
-    this._loading = true;
-    try { await fn(); this._err = null; } catch (e) { this._err = e.message || String(e); }
-    finally { this._at = Date.now(); this._loading = false; if (this._again) { this._again = false; this._load(fn); } else this._draw(); }
   }
   // Liniendiagramm 0..100 % bzw. Leistung; series: [{name,color,data,pct,bars}]
   _chart(box, t0, bms, n, series, opt = {}) {
@@ -5917,17 +5837,17 @@ class MstBase {
     const X = (i) => pL + (i / (n - 1)) * pwid, Y = (v) => pT + ((mx - v) / (mx - mn)) * ph, YS = (p) => pT + ((100 - p) / 100) * ph;
     let g = "";
     if (hasP) for (let v = mn; v <= mx + 1; v += u) {
-      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,${v === 0 ? 0.35 : 0.1})"/>`;
+      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="${v === 0 ? 0.35 : 0.1}"/>`;
       g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${Math.abs(v) >= 1000 ? fmtN(v / 1000, 1) + "k" : fmtN(v, 0)}</text>`;
     }
     if (hasS) for (const p of [0, 25, 50, 75, 100]) {
-      if (!hasP) g += `<line x1="${pL}" x2="${W - pR}" y1="${YS(p)}" y2="${YS(p)}" stroke="rgba(0,0,0,0.1)"/>`;
-      if (hasP ? p % 50 === 0 : true) g += `<text x="${hasP ? W - pR + 4 : pL - 4}" y="${YS(p) + 4}" text-anchor="${hasP ? "start" : "end"}" style="fill:${hasP ? C.soc : "#000"}">${p}%</text>`;
+      if (!hasP) g += `<line x1="${pL}" x2="${W - pR}" y1="${YS(p)}" y2="${YS(p)}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.1"/>`;
+      if (hasP ? p % 50 === 0 : true) g += `<text x="${hasP ? W - pR + 4 : pL - 4}" y="${YS(p) + 4}" text-anchor="${hasP ? "start" : "end"}" style="fill:${hasP ? C.soc : "var(--ea-text,#000)"}">${p}%</text>`;
     }
     for (let i = 0; i < n; i++) {
       const d = new Date(t0 + i * bms);
       if (d.getMinutes() === 0 && d.getHours() % (compact ? 6 : 3) === 0) {
-        g += `<line x1="${X(i)}" x2="${X(i)}" y1="${pT}" y2="${pT + ph}" stroke="rgba(0,0,0,0.06)"/><text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(d.getHours()).padStart(2, "0")}:00</text>`;
+        g += `<line x1="${X(i)}" x2="${X(i)}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.06"/><text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(d.getHours()).padStart(2, "0")}:00</text>`;
       }
     }
     const bw = Math.max(1, pwid / n);
@@ -5938,7 +5858,7 @@ class MstBase {
       s.data.forEach((v, i) => { if (v == null) { on = false; return; } d += `${on ? "L" : "M"}${X(i).toFixed(1)},${yf(v).toFixed(1)} `; on = true; });
       g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="${s.w || 2}" ${s.dash ? 'stroke-dasharray="4 3"' : ""} stroke-linejoin="round"/>`;
     });
-    g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke="#000080" stroke-dasharray="3,3" style="display:none"/><rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
+    g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/><rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
     box.innerHTML = `<div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
       <div class="legend">${series.map((s) => `<span><i style="background:${s.bars ? `linear-gradient(90deg,${C.batt} 50%,${C.dis} 50%)` : s.color}"></i>${s.name}</span>`).join("")}</div>${opt.sub ? `<div class="sub">${opt.sub}</div>` : ""}`;
     const svg = box.querySelector("svg"), tip = box.querySelector(".tip"), cx = box.querySelector(".cx"), hit = box.querySelector(".hit");
@@ -5962,9 +5882,9 @@ const grid5 = (rows, t0, bms, n) => {
   return out;
 };
 
-/* Einheiten (Reihenfolge wie im alten Marstek-Tab; SP1/SP2-Entitaeten bewusst ueberkreuz) */
+/* Einheiten */
 const UNITS = [
-  { name: "Speicher 2", color: "#d63384", soc: "", energy: "",
+  { name: "Venus A", color: "#d63384", soc: "", energy: "",
     capacity: "", power: "" },
   { name: "SP1", color: "#1e88e5", soc: "", energy: "", capacity_kwh: 2.24,
     pv: ["", ""], output: "" },
@@ -5985,7 +5905,7 @@ class MstFleet extends MstBase {
     .compact .top { grid-template-columns: 1fr; }
     .big { font-size:38px; font-weight:800; line-height:1.05; letter-spacing:-.5px; }
     .compact .big { font-size:30px; }
-    .stack { display:flex; height:34px; border-radius:10px; overflow:hidden; background: rgba(0,0,0,0.08); margin:8px 0 4px; box-shadow: inset 0 0 0 1px rgba(0,0,0,0.08); }
+    .stack { display:flex; height:34px; border-radius:10px; overflow:hidden; background: var(--ea-tr,rgba(0,0,0,0.08)); margin:8px 0 4px; box-shadow: inset 0 0 0 1px var(--ea-tr,rgba(0,0,0,0.08)); }
     .stack i { display:block; height:100%; transition: width .8s; position:relative; }
     .stack i + i { box-shadow: inset 1px 0 0 rgba(255,255,255,0.7); }
     .stack i span { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; color:#fff; text-shadow:0 0 3px rgba(0,0,0,0.5); white-space:nowrap; overflow:hidden; }
@@ -5998,7 +5918,7 @@ class MstFleet extends MstBase {
     `;
   }
   update() {
-    const h = this._hass, c = this._config, U = c.units || [];
+    const h = this._hass, c = this._config, U = (c.units || []).filter(Boolean);
     const rows = U.map((u) => ({ u, ...unitEnergy(h, u), p: unitPower(h, u) }));
     const E = rows.reduce((a, r) => a + (r.e || 0), 0), CAP = rows.reduce((a, r) => a + (r.cap || 0), 0);
     const P = rows.reduce((a, r) => a + (r.p || 0), 0);
@@ -6010,12 +5930,15 @@ class MstFleet extends MstBase {
       const w = CAP ? ((r.e || 0) / CAP) * 100 : 0;
       return `<i style="width:${w.toFixed(2)}%;background:${r.u.color || C.batt}" title="${r.u.name}: ${fmtKwh(r.e)} kWh"><span>${w > 9 ? r.u.name : ""}</span></i>`;
     }).join("");
-    const units = rows.map((r) => `<div class="inner u" style="--c:${r.u.color || C.batt}">
-        <div class="un"><span>${r.u.name}</span><b class="num" style="color:${socColor(r.soc)}">${fmtN(r.soc, 0)} %</b></div>
-        <div class="up num" style="color:${pcol(r.p)}">${fmtW(r.p, true)}</div>
-        <div class="kl num">${pstate(r.p)} · ${fmtKwh(r.e)} / ${fmtKwh(r.cap)} kWh</div>
-        <div class="hb" style="margin-top:6px"><i style="width:${r.soc || 0}%;background:${socColor(r.soc)}"></i></div>
-      </div>`).join("");
+    const units = rows.map((r) => {
+      const u = r.u, sOn = isSet(u.soc), pOn = isSet(u.power) || anySet(u.pv) || isSet(u.output), eOn = isSet(u.energy) || isSet(u.capacity) || !!u.capacity_kwh;
+      const kl = [pOn ? pstate(r.p) : "", eOn ? `${fmtKwh(r.e)} / ${fmtKwh(r.cap)} kWh` : ""].filter(Boolean).join(" · ");
+      return `<div class="inner u" style="--c:${u.color || C.batt}">
+        <div class="un"><span>${u.name}</span>${sOn ? `<b class="num" style="color:${socColor(r.soc)}">${fmtN(r.soc, 0)} %</b>` : ""}</div>
+        ${pOn ? `<div class="up num" style="color:${pcol(r.p)}">${fmtW(r.p, true)}</div>` : ""}
+        ${kl ? `<div class="kl num">${kl}</div>` : ""}
+        ${sOn ? `<div class="hb" style="margin-top:6px"><i style="width:${r.soc || 0}%;background:${socColor(r.soc)}"></i></div>` : ""}
+      </div>`; }).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:battery-charging-high"></ha-icon>Marstek Speicherpark</div>
       <div class="top">
         <div>
@@ -6044,7 +5967,7 @@ const V = (s) => `sensor.marstek_venus_a_${s}`;
 class MstVenus extends MstBase {
   static get defaults() {
     return {
-      name: "Speicher 2", soc: V("batterie_soc"), power: V("batterieleistung"), ac_power: V("ac_leistung"),
+      name: "Venus A", soc: V("batterie_soc"), power: V("batterieleistung"), ac_power: V("ac_leistung"),
       stored: V("gespeicherte_energie"), capacity: V("batteriegesamtenergie"), voltage: V("batteriespannung"),
       cell_max: V("maximale_zellenspannung"), cell_min: V("minimale_zellenspannung"), temp: V("innentemperatur"),
       cycles: V("batteriezyklen"), cycles_calc: V("batteriezyklen_berechnet"), efficiency: V("gesamtwirkungsgrad"),
@@ -6060,9 +5983,9 @@ class MstVenus extends MstBase {
   static get css() {
     return `
     .vt { display:grid; grid-template-columns: 90px 1fr; gap:14px; align-items:center; }
-    .cell { position:relative; width:72px; height:130px; border:3px solid rgba(0,0,0,0.6); border-radius:12px; padding:4px; box-sizing:border-box; margin:10px auto 0; background: rgba(255,255,255,0.35); }
-    .cell::before { content:""; position:absolute; top:-10px; left:23px; width:20px; height:7px; border-radius:3px 3px 0 0; background: rgba(0,0,0,0.6); }
-    .lim { position:absolute; left:-6px; right:-6px; height:0; border-top:2px dashed rgba(0,0,0,0.55); }
+    .cell { position:relative; width:72px; height:130px; border:3px solid var(--ea-text,rgba(0,0,0,0.6)); border-radius:12px; padding:4px; box-sizing:border-box; margin:10px auto 0; background: rgba(var(--ea-krgb,255,255,255),0.35); }
+    .cell::before { content:""; position:absolute; top:-10px; left:23px; width:20px; height:7px; border-radius:3px 3px 0 0; background: var(--ea-text,rgba(0,0,0,0.6)); }
+    .lim { position:absolute; left:-6px; right:-6px; height:0; border-top:2px dashed var(--ea-text,rgba(0,0,0,0.55)); }
     .liq { position:absolute; left:4px; right:4px; bottom:4px; border-radius:7px; transition: height .8s, background .8s; overflow:hidden; }
     .liq::after { content:""; position:absolute; inset:0; background: linear-gradient(90deg, rgba(255,255,255,0.35), rgba(255,255,255,0) 45%, rgba(255,255,255,0.18)); }
     .liq.chg::before, .liq.dis::before { content:""; position:absolute; left:0; right:0; height:40%; background: linear-gradient(0deg, rgba(255,255,255,0), rgba(255,255,255,0.45), rgba(255,255,255,0)); }
@@ -6071,7 +5994,7 @@ class MstVenus extends MstBase {
     .pct { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:800; text-shadow: 0 0 5px rgba(255,255,255,0.95); }
     .bp { font-size:28px; font-weight:800; line-height:1.1; }
     .bs { font-size:13px; opacity:.8; margin:2px 0 6px; }
-    .mp { display:grid; grid-template-columns: repeat(4,1fr); gap:6px; }
+    .mp { display:grid; grid-template-columns: repeat(var(--n,4),1fr); gap:6px; }
     .mp div { padding:6px 8px; text-align:center; } .mp b { display:block; font-size:14px; }
     .h2 { font-size:12px; font-weight:700; opacity:.7; margin:10px 2px 6px; }
     `;
@@ -6086,7 +6009,7 @@ class MstVenus extends MstBase {
   update(force) {
     if (this._dirty) this._build();
     const h = this._hass, c = this._config, $ = (id) => this.$(id);
-    $("nm").textContent = c.name || "Speicher 2";
+    $("nm").textContent = c.name || "Venus A";
     const soc = num(h, c.soc), p = pw(h, c.power), ac = pw(h, c.ac_power), e = kwh(h, c.stored), cap = kwh(h, c.capacity);
     const smin = num(h, c.soc_min), smax = num(h, c.soc_max), mc = num(h, c.max_charge), md = num(h, c.max_discharge);
     const cls = p > 15 ? "chg" : p < -15 ? "dis" : "";
@@ -6098,39 +6021,42 @@ class MstVenus extends MstBase {
     lim($("lmin"), smin); lim($("lmax"), smax);
     let rest = "";
     if (soc != null && cap && p != null && Math.abs(p) > 30) {
-      if (p > 0) rest = `bis ${fmtN(smax ?? 100, 0)} % ≈ ${hm(((((smax ?? 100) - soc) / 100) * cap) / (p / 1000))}`;
+      if (p > 0) { if (soc < (smax ?? 100)) rest = `bis ${fmtN(smax ?? 100, 0)} % ≈ ${hm(((((smax ?? 100) - soc) / 100) * cap) / (p / 1000))}`; }
       else if (soc > (smin || 0)) rest = `bis ${fmtN(smin || 0, 0)} % ≈ ${hm((((soc - (smin || 0)) / 100) * cap) / (-p / 1000))}`;
     }
     const cmax = num(h, c.cell_max), cmin = num(h, c.cell_min), dmv = cmax != null && cmin != null ? (cmax - cmin) * 1000 : null;
+    const pOn = isSet(c.power), eOn = isSet(c.stored) || isSet(c.capacity), limOn = isSet(c.max_charge) || isSet(c.max_discharge);
+    const kl = [eOn ? `${fmtKwh(e)} von ${fmtKwh(cap)} kWh` : "", isSet(c.ac_power) ? `AC ${fmtW(ac)}` : ""].filter(Boolean).join(" · ");
+    const pl = [isSet(c.status) ? `<span class="pill">${tr(txt(h, c.status))}</span>` : "", isSet(c.mode) ? `<span class="pill">${tr(txt(h, c.mode))}</span>` : "",
+      isSet(c.soc_min) || isSet(c.soc_max) ? `<span class="pill">SoC ${fmtN(smin, 0)}–${fmtN(smax, 0)} %</span>` : ""].join("");
     $("info").innerHTML = `
-      <div class="bp num" style="color:${pcol(p)}">${fmtW(p, true)}</div>
-      <div class="bs">${pstate(p)}${rest ? " · " + rest : ""}</div>
-      <div class="kl num">${fmtKwh(e)} von ${fmtKwh(cap)} kWh · AC ${fmtW(ac)}</div>
-      <div class="bidi" style="margin-top:8px">${bidi(p, p >= 0 ? mc : md)}</div>
-      <div class="kl" style="display:flex;justify-content:space-between;margin-top:3px"><span>− ${fmtW(md)}</span><span>+ ${fmtW(mc)}</span></div>
-      <div class="pills" style="margin-top:8px">
-        <span class="pill">${tr(txt(h, c.status))}</span><span class="pill">${tr(txt(h, c.mode))}</span>
-        <span class="pill">SoC ${fmtN(smin, 0)}–${fmtN(smax, 0)} %</span>
-      </div>`;
-    const ms = (c.mppt || []).map((id, i) => `<div class="inner"><span class="kl">MPPT ${i + 1}</span><b class="num">${fmtW(pw(h, id))}</b></div>`).join("");
-    const bal = txt(h, c.balance);
-    $("rest").innerHTML = `
-      <div class="g4" style="margin-top:10px">
-        <div class="inner box"><span class="kl">Zellspannung</span><span class="kv num">${fmtN(cmin, 3)}–${fmtN(cmax, 3)} V</span></div>
-        <div class="inner box"><span class="kl">Zelldrift</span><span class="kv num" style="color:${dmv == null ? "" : dmv > 30 ? "#a11a1a" : dmv > 15 ? "#a35200" : "#1b6b1b"}">${fmtN(dmv, 0)} mV</span></div>
-        <div class="inner box"><span class="kl">Spannung · Temp.</span><span class="kv num">${fmtN(num(h, c.voltage), 1)} V · ${fmtN(num(h, c.temp), 0)} °C</span></div>
-        <div class="inner box"><span class="kl">Balance</span><span class="kv">${tr(bal)}</span></div>
-      </div>
-      <div class="h2">Solar direkt · ${fmtW(pw(h, c.solar))}</div>
-      <div class="mp">${ms}</div>
-      <div class="h2">Energie</div>
-      <div class="g4">
-        <div class="inner box"><span class="kl">Geladen heute</span><span class="kv num" style="color:${C.batt}">${fmtKwh(kwh(h, c.charge_today))} kWh</span></div>
-        <div class="inner box"><span class="kl">Entladen heute</span><span class="kv num" style="color:${C.dis}">${fmtKwh(kwh(h, c.discharge_today))} kWh</span></div>
-        <div class="inner box"><span class="kl">Zyklen (Gerät / ber.)</span><span class="kv num">${fmtN(num(h, c.cycles), 0)} / ${fmtN(num(h, c.cycles_calc), 1)}</span></div>
-        <div class="inner box"><span class="kl">Wirkungsgrad</span><span class="kv num">${fmtN(num(h, c.efficiency), 1)} %</span></div>
-      </div>
-      <div class="sub">Σ geladen ${fmtKwh(kwh(h, c.total_charge))} kWh · Σ entladen ${fmtKwh(kwh(h, c.total_discharge))} kWh · gestrichelt in der Zelle: SoC-Grenzen</div>`;
+      ${pOn ? `<div class="bp num" style="color:${pcol(p)}">${fmtW(p, true)}</div>
+      <div class="bs">${pstate(p)}${rest ? " · " + rest : ""}</div>` : ""}
+      ${kl ? `<div class="kl num">${kl}</div>` : ""}
+      ${pOn ? `<div class="bidi" style="margin-top:8px">${bidi(p, p >= 0 ? mc : md)}</div>` : ""}
+      ${pOn && limOn ? `<div class="kl" style="display:flex;justify-content:space-between;margin-top:3px"><span>${isSet(c.max_discharge) ? "− " + fmtW(md) : ""}</span><span>${isSet(c.max_charge) ? "+ " + fmtW(mc) : ""}</span></div>` : ""}
+      ${pl ? `<div class="pills" style="margin-top:8px">${pl}</div>` : ""}`;
+    const ms = (c.mppt || []).map((id, i) => (isSet(id) ? `<div class="inner"><span class="kl">MPPT ${i + 1}</span><b class="num">${fmtW(pw(h, id))}</b></div>` : "")).filter(Boolean);
+    const bal = txt(h, c.balance), vOn = isSet(c.voltage), tOn = isSet(c.temp), cyD = isSet(c.cycles), cyC = isSet(c.cycles_calc);
+    const t1 = tiles([
+      isSet(c.cell_min) || isSet(c.cell_max) ? `<div class="inner box"><span class="kl">Zellspannung</span><span class="kv num">${fmtN(cmin, 3)}–${fmtN(cmax, 3)} V</span></div>` : "",
+      isSet(c.cell_min) && isSet(c.cell_max) ? `<div class="inner box"><span class="kl">Zelldrift</span><span class="kv num" style="color:${dmv == null ? "" : dmv > 30 ? "#a11a1a" : dmv > 15 ? "#a35200" : "#1b6b1b"}">${fmtN(dmv, 0)} mV</span></div>` : "",
+      vOn || tOn ? `<div class="inner box"><span class="kl">${[vOn ? "Spannung" : "", tOn ? "Temp." : ""].filter(Boolean).join(" · ")}</span><span class="kv num">${[vOn ? fmtN(num(h, c.voltage), 1) + " V" : "", tOn ? fmtN(num(h, c.temp), 0) + " °C" : ""].filter(Boolean).join(" · ")}</span></div>` : "",
+      isSet(c.balance) ? `<div class="inner box"><span class="kl">Balance</span><span class="kv">${tr(bal)}</span></div>` : "",
+    ], "margin-top:10px");
+    const t2 = tiles([
+      isSet(c.charge_today) ? `<div class="inner box"><span class="kl">Geladen heute</span><span class="kv num" style="color:${C.batt}">${fmtKwh(kwh(h, c.charge_today))} kWh</span></div>` : "",
+      isSet(c.discharge_today) ? `<div class="inner box"><span class="kl">Entladen heute</span><span class="kv num" style="color:${C.dis}">${fmtKwh(kwh(h, c.discharge_today))} kWh</span></div>` : "",
+      cyD || cyC ? `<div class="inner box"><span class="kl">Zyklen (${[cyD ? "Gerät" : "", cyC ? "ber." : ""].filter(Boolean).join(" / ")})</span><span class="kv num">${[cyD ? fmtN(num(h, c.cycles), 0) : "", cyC ? fmtN(num(h, c.cycles_calc), 1) : ""].filter(Boolean).join(" / ")}</span></div>` : "",
+      isSet(c.efficiency) ? `<div class="inner box"><span class="kl">Wirkungsgrad</span><span class="kv num">${fmtN(num(h, c.efficiency), 1)} %</span></div>` : "",
+    ]);
+    const sm = [isSet(c.total_charge) ? `Σ geladen ${fmtKwh(kwh(h, c.total_charge))} kWh` : "", isSet(c.total_discharge) ? `Σ entladen ${fmtKwh(kwh(h, c.total_discharge))} kWh` : "",
+      isSet(c.soc_min) || isSet(c.soc_max) ? "gestrichelt in der Zelle: SoC-Grenzen" : ""].filter(Boolean).join(" · ");
+    $("rest").innerHTML = `${t1}
+      ${isSet(c.solar) || ms.length ? `<div class="h2">Solar direkt${isSet(c.solar) ? " · " + fmtW(pw(h, c.solar)) : ""}</div>` : ""}
+      ${ms.length ? `<div class="mp" style="--n:${ms.length}">${ms.join("")}</div>` : ""}
+      ${t2 ? `<div class="h2">Energie</div>${t2}` : ""}
+      ${sm ? `<div class="sub">${sm}</div>` : ""}`;
     if (!this._at || Date.now() - this._at > 5 * 60e3) {
       this._load(async () => {
         const end = new Date(); this._t0 = new Date(Math.floor((end.getTime() - c.hours * 3600e3) / 300e3) * 300e3);
@@ -6143,10 +6069,12 @@ class MstVenus extends MstBase {
     if (this._err) { box.innerHTML = `<div class="err">Fehler: ${this._err}</div>`; return; }
     if (!this._res) return;
     const c = this._config, bms = 300e3, t0 = this._t0.getTime(), n = Math.round((c.hours * 3600e3) / bms) + 1;
-    this._chart(box, t0, bms, n, [
-      { name: "Leistung", bars: true, data: grid5(this._res[c.power], t0, bms, n) },
-      { name: "SoC", pct: true, color: C.soc, dash: true, data: grid5(this._res[c.soc], t0, bms, n) },
-    ], { h: this._compact() ? 160 : 180, sub: `Letzte ${c.hours} h · 5-Min-Mittel` });
+    const ser = [
+      isSet(c.power) ? { name: "Leistung", bars: true, data: grid5(this._res[c.power], t0, bms, n) } : null,
+      isSet(c.soc) ? { name: "SoC", pct: true, color: C.soc, dash: true, data: grid5(this._res[c.soc], t0, bms, n) } : null,
+    ].filter(Boolean);
+    if (!ser.length) { box.innerHTML = ""; return; }
+    this._chart(box, t0, bms, n, ser, { h: this._compact() ? 160 : 180, sub: `Letzte ${c.hours} h · 5-Min-Mittel` });
   }
   getCardSize() { return 9; }
 }
@@ -6181,16 +6109,16 @@ class MstB2500 extends MstBase {
     .bu + .bu { margin-top:8px; }
     .bh { display:grid; grid-template-columns: 1fr auto; align-items:center; gap:8px; }
     .bh .n { font-size:15px; font-weight:800; display:flex; align-items:center; gap:6px; }
-    .bh .n ha-icon { --mdc-icon-size:18px; color:#000080; }
+    .bh .n ha-icon { --mdc-icon-size:18px; color:var(--ea-akzent,#000080); }
     .bh .s { font-size:20px; font-weight:800; }
-    .flow { display:grid; grid-template-columns: 1fr auto 1fr auto 1fr; align-items:center; gap:4px; margin:8px 0 6px; text-align:center; }
-    .flow > div { display:flex; flex-direction:column; }
+    .flow { display:flex; align-items:center; gap:4px; margin:8px 0 6px; text-align:center; }
+    .flow > div { display:flex; flex-direction:column; flex:1; }
     .flow b { font-size:15px; } .flow ha-icon { --mdc-icon-size:18px; opacity:.5; }
-    .days { display:grid; grid-template-columns: repeat(4,1fr); gap:4px; font-size:12px; margin-top:6px; }
+    .days { display:grid; grid-template-columns: repeat(var(--n,4),1fr); gap:4px; font-size:12px; margin-top:6px; }
     .days span { display:flex; flex-direction:column; text-align:center; } .days b { font-size:13px; }
-    .tm { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; padding-top:8px; border-top:1px solid rgba(0,0,0,0.06); font-size:13px; }
+    .tm { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px; padding-top:8px; border-top:1px solid var(--ea-tr,rgba(0,0,0,0.06)); font-size:13px; }
     .tm .ctl { display:flex; align-items:center; gap:6px; }
-    .tm button { cursor:pointer; width:30px; height:30px; border-radius:50%; border:1px solid rgba(0,0,0,0.15); background: rgba(255,255,255,0.6); display:flex; align-items:center; justify-content:center; padding:0; color:#000080; }
+    .tm button { cursor:pointer; width:30px; height:30px; border-radius:50%; border:1px solid var(--ea-tr2,rgba(0,0,0,0.15)); background: rgba(var(--ea-krgb,255,255,255),0.6); display:flex; align-items:center; justify-content:center; padding:0; color:var(--ea-akzent,#000080); }
     .tm button:active { transform: scale(.92); }
     .tm button ha-icon { --mdc-icon-size:18px; }
     .tm .tv { min-width:62px; text-align:center; font-weight:800; font-size:15px; }
@@ -6209,30 +6137,30 @@ class MstB2500 extends MstBase {
   }
   update() {
     const h = this._hass, c = this._config;
-    const units = (c.units || []).map((u) => {
+    const units = (c.units || []).filter(Boolean).map((u) => {
       const { soc, e, cap } = unitEnergy(h, u);
       const pvs = (u.pv || []).map((id) => pw(h, id)).filter((v) => v != null), pvin = pvs.reduce((a, v) => a + v, 0);
       const out = pw(h, u.output), net = unitPower(h, u);
       const sum = (ids) => { const v = (ids || []).map((id) => kwh(h, id)).filter((x) => x != null); return v.length ? v.reduce((a, x) => a + x, 0) : null; };
       const tp = num(h, u.timer_power), tsw = txt(h, u.timer_switch), dod = num(h, u.dod);
+      const sOn = isSet(u.soc), eOn = isSet(u.energy) || isSet(u.capacity) || !!u.capacity_kwh;
+      const hd = [eOn ? `${fmtKwh(e)} / ${fmtKwh(cap)} kWh` : "", isSet(u.temp) ? fmtN(num(h, u.temp), 0) + " °C" : ""].filter(Boolean).join(" · ");
+      const fl = [anySet(u.pv) ? `<div><span class="kl">PV ein</span><b class="num" style="color:${C.solar}">${fmtW(pvs.length ? pvin : null)}</b></div>` : "",
+        isSet(u.power) || anySet(u.pv) || isSet(u.output) ? `<div><span class="kl">Akku</span><b class="num" style="color:${pcol(net)}">${fmtW(net, true)}</b></div>` : "",
+        isSet(u.output) ? `<div><span class="kl">Ausgang</span><b class="num" style="color:${C.home}">${fmtW(out)}</b></div>` : ""].filter(Boolean).join(`<ha-icon icon="mdi:chevron-right"></ha-icon>`);
+      const dy = [anySet(u.today_pv) ? `<span><em class="kl">PV heute</em><b class="num">${fmtKwh(sum(u.today_pv))}</b></span>` : "",
+        isSet(u.today_out) ? `<span><em class="kl">Ausgang</em><b class="num">${fmtKwh(kwh(h, u.today_out))}</b></span>` : "",
+        isSet(u.today_charge) ? `<span><em class="kl">Geladen</em><b class="num">${fmtKwh(kwh(h, u.today_charge))}</b></span>` : "",
+        isSet(u.today_discharge) ? `<span><em class="kl">Entladen</em><b class="num">${fmtKwh(kwh(h, u.today_discharge))}</b></span>` : ""].filter(Boolean);
       return `<div class="inner bu">
-        <div class="bh"><span class="n"><ha-icon icon="mdi:battery-sync-outline"></ha-icon>${u.name}<span class="kl" style="font-weight:400">${fmtKwh(e)} / ${fmtKwh(cap)} kWh${u.temp ? " · " + fmtN(num(h, u.temp), 0) + " °C" : ""}</span></span>
-          <span class="s num" style="color:${socColor(soc)}">${fmtN(soc, 0)} %</span></div>
-        <div class="hb"><i style="width:${soc || 0}%;background:${socColor(soc)}"></i></div>
-        <div class="flow">
-          <div><span class="kl">PV ein</span><b class="num" style="color:${C.solar}">${fmtW(pvin)}</b></div><ha-icon icon="mdi:chevron-right"></ha-icon>
-          <div><span class="kl">Akku</span><b class="num" style="color:${pcol(net)}">${fmtW(net, true)}</b></div><ha-icon icon="mdi:chevron-right"></ha-icon>
-          <div><span class="kl">Ausgang</span><b class="num" style="color:${C.home}">${fmtW(out)}</b></div>
-        </div>
-        <div class="days">
-          <span><em class="kl">PV heute</em><b class="num">${fmtKwh(sum(u.today_pv))}</b></span>
-          <span><em class="kl">Ausgang</em><b class="num">${fmtKwh(kwh(h, u.today_out))}</b></span>
-          <span><em class="kl">Geladen</em><b class="num">${fmtKwh(kwh(h, u.today_charge))}</b></span>
-          <span><em class="kl">Entladen</em><b class="num">${fmtKwh(kwh(h, u.today_discharge))}</b></span>
-        </div>
-        ${u.timer_power ? `<div class="tm">
-          <span class="sw" data-act="toggle" data-id="${u.timer_switch || ""}" title="Timer 1 ein/aus"><span class="pill ${tsw === "on" ? "ok" : "warn"}"><ha-icon icon="mdi:timer-outline"></ha-icon>Timer 1 ${tr(tsw)}</span></span>
-          <span class="kl">${dod != null ? "Entladetiefe " + fmtN(dod, 0) + " %" : ""}</span>
+        <div class="bh"><span class="n"><ha-icon icon="mdi:battery-sync-outline"></ha-icon>${u.name}${hd ? `<span class="kl" style="font-weight:400">${hd}</span>` : ""}</span>
+          ${sOn ? `<span class="s num" style="color:${socColor(soc)}">${fmtN(soc, 0)} %</span>` : ""}</div>
+        ${sOn ? `<div class="hb"><i style="width:${soc || 0}%;background:${socColor(soc)}"></i></div>` : ""}
+        ${fl ? `<div class="flow">${fl}</div>` : ""}
+        ${dy.length ? `<div class="days" style="--n:${dy.length}">${dy.join("")}</div>` : ""}
+        ${isSet(u.timer_power) ? `<div class="tm">
+          ${isSet(u.timer_switch) ? `<span class="sw" data-act="toggle" data-id="${u.timer_switch}" title="Timer 1 ein/aus"><span class="pill ${tsw === "on" ? "ok" : "warn"}"><ha-icon icon="mdi:timer-outline"></ha-icon>Timer 1 ${tr(tsw)}</span></span>` : "<span></span>"}
+          <span class="kl">${isSet(u.dod) ? "Entladetiefe " + fmtN(dod, 0) + " %" : ""}</span>
           <span class="ctl"><button data-act="dec" data-id="${u.timer_power}" title="− ${c.step} W"><ha-icon icon="mdi:minus"></ha-icon></button>
             <span class="tv num">${fmtN(tp, 0)} W</span>
             <button data-act="inc" data-id="${u.timer_power}" title="+ ${c.step} W"><ha-icon icon="mdi:plus"></ha-icon></button></span>
@@ -6256,7 +6184,7 @@ class MstDay extends MstBase {
       const c = this._config;
       this._load(async () => {
         const end = new Date(); this._t0 = new Date(Math.floor((end.getTime() - c.hours * 3600e3) / 300e3) * 300e3);
-        this._res = await this._stats((c.units || []).map((u) => u.soc), this._t0, end);
+        this._res = await this._stats((c.units || []).filter(Boolean).map((u) => u.soc), this._t0, end);
       });
     } else if (force || this._resized) { this._resized = false; this._draw(); }
   }
@@ -6265,7 +6193,7 @@ class MstDay extends MstBase {
     if (!this._res) return;
     const c = this._config, bms = 300e3, t0 = this._t0.getTime(), n = Math.round((c.hours * 3600e3) / bms) + 1;
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-line"></ha-icon>Ladestand ${c.hours} h</div><div id="ch"></div>`;
-    this._chart(this.$("ch"), t0, bms, n, (c.units || []).map((u) => ({ name: u.name, color: u.color, pct: true, data: grid5(this._res[u.soc], t0, bms, n) })),
+    this._chart(this.$("ch"), t0, bms, n, (c.units || []).filter((u) => u && isSet(u.soc)).map((u) => ({ name: u.name, color: u.color, pct: true, data: grid5(this._res[u.soc], t0, bms, n) })),
       { h: this._compact() ? 200 : 230, sub: "5-Min-Mittel" });
   }
   getCardSize() { return 5; }
@@ -6294,29 +6222,34 @@ class MstControl extends MstBase {
     const h = this._hass, c = this._config;
     const it = (l, v) => `<div class="it"><span>${l}</span><b>${v}</b></div>`;
     const kw = (id) => fmtKwh(kwh(h, id)) + " kWh";
-    const pk = txt(h, c.peak_switch), pka = txt(h, c.peak_active), un = txt(h, c.unresponsive), rs = txt(h, c.rs485);
+    const pk = txt(h, c.peak_switch), pka = txt(h, c.peak_active), rs = txt(h, c.rs485);
+    let un = txt(h, c.unresponsive); if (un === "unavailable" || un === "unknown") un = null;
+    const hn = isSet(c.home_now), sn = isSet(c.solar_now), cg = isSet(c.charge_today), dc = isSet(c.discharge_today), tg = isSet(c.target), db = isSet(c.deadband);
+    const g = [
+      isSet(c.solar_today) ? `<div class="inner box"><span class="kl">Solar heute</span><span class="kv num" style="color:${C.solar}">${kw(c.solar_today)}</span></div>` : "",
+      isSet(c.home_today) ? `<div class="inner box"><span class="kl">Haus heute</span><span class="kv num" style="color:${C.home}">${kw(c.home_today)}</span></div>` : "",
+      cg || dc ? `<div class="inner box"><span class="kl">Speicher ${cg && dc ? "±" : cg ? "+" : "−"} heute</span><span class="kv num">${[cg ? `<span style="color:${C.batt}">${fmtKwh(kwh(h, c.charge_today))}</span>` : "", dc ? `<span style="color:${C.dis}">${fmtKwh(kwh(h, c.discharge_today))}</span>` : ""].filter(Boolean).join(" / ")}</span></div>` : "",
+      isSet(c.import_today) ? `<div class="inner box"><span class="kl">Netzbezug heute</span><span class="kv num" style="color:${C.import}">${kw(c.import_today)}</span></div>` : "",
+      isSet(c.export_today) ? `<div class="inner box"><span class="kl">Einspeisung heute</span><span class="kv num" style="color:${C.export}">${kw(c.export_today)}</span></div>` : "",
+      hn || sn ? `<div class="inner box"><span class="kl">Jetzt ${[hn ? "Haus" : "", sn ? "Solar" : ""].filter(Boolean).join(" / ")}</span><span class="kv num">${[hn ? fmtW(pw(h, c.home_now)) : "", sn ? fmtW(pw(h, c.solar_now)) : ""].filter(Boolean).join(" / ")}</span></div>` : "",
+    ].filter(Boolean);
+    const pl = [
+      isSet(c.peak_switch) || isSet(c.peak_limit) ? `<span class="pill ${pk === "on" ? "ok" : ""}"><ha-icon icon="mdi:chart-bell-curve"></ha-icon>Spitzenlast${isSet(c.peak_switch) ? " " + tr(pk) : ""}${pka === "on" ? " · greift" : ""}${isSet(c.peak_limit) ? " · " + fmtW(num(h, c.peak_limit)) : ""}</span>` : "",
+      isSet(c.unresponsive) ? `<span class="pill ${un && un !== "None" ? "bad" : un == null ? "" : "ok"}"><ha-icon icon="mdi:lan-connect"></ha-icon>${un == null ? "Reaktion: –" : un !== "None" ? "reagiert nicht: " + un : "alle reagieren"}</span>` : "",
+      isSet(c.rs485) ? `<span class="pill ${rs === "on" ? "warn" : ""}"><ha-icon icon="mdi:serial-port"></ha-icon>RS485 ${tr(rs)}</span>` : "",
+    ].join("");
+    const li = [
+      isSet(c.status) ? it("Integrationsstatus", tr(txt(h, c.status))) : "",
+      isSet(c.active) ? it("Aktive Batterien", tr(txt(h, c.active))) : "",
+      isSet(c.delay) ? it("Ladeverzögerung", tr(txt(h, c.delay))) : "",
+      isSet(c.window) ? it("Entladefenster", tr(txt(h, c.window))) : "",
+      tg || db ? it([tg ? "Ziel-Netzleistung" : "", db ? "Totband" : ""].filter(Boolean).join(" · "), [tg ? fmtW(num(h, c.target)) : "", db ? fmtW(num(h, c.deadband)) : ""].filter(Boolean).join(" · ")) : "",
+      isSet(c.quality) ? it("Regelqualität", tr(txt(h, c.quality))) : "",
+    ].join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:tune-variant"></ha-icon>Omnibattery-Steuerung</div>
-      <div class="g3">
-        <div class="inner box"><span class="kl">Solar heute</span><span class="kv num" style="color:${C.solar}">${kw(c.solar_today)}</span></div>
-        <div class="inner box"><span class="kl">Haus heute</span><span class="kv num" style="color:${C.home}">${kw(c.home_today)}</span></div>
-        <div class="inner box"><span class="kl">Speicher ± heute</span><span class="kv num"><span style="color:${C.batt}">${fmtKwh(kwh(h, c.charge_today))}</span> / <span style="color:${C.dis}">${fmtKwh(kwh(h, c.discharge_today))}</span></span></div>
-        <div class="inner box"><span class="kl">Netzbezug heute</span><span class="kv num" style="color:${C.import}">${kw(c.import_today)}</span></div>
-        <div class="inner box"><span class="kl">Einspeisung heute</span><span class="kv num" style="color:${C.export}">${kw(c.export_today)}</span></div>
-        <div class="inner box"><span class="kl">Jetzt Haus / Solar</span><span class="kv num">${fmtW(pw(h, c.home_now))} / ${fmtW(pw(h, c.solar_now))}</span></div>
-      </div>
-      <div class="pills" style="margin:10px 0">
-        <span class="pill ${pk === "on" ? "ok" : ""}"><ha-icon icon="mdi:chart-bell-curve"></ha-icon>Spitzenlast ${tr(pk)}${pka === "on" ? " · greift" : ""} · ${fmtW(num(h, c.peak_limit))}</span>
-        <span class="pill ${un && un !== "None" ? "bad" : "ok"}"><ha-icon icon="mdi:lan-connect"></ha-icon>${un && un !== "None" ? "reagiert nicht: " + un : "alle reagieren"}</span>
-        <span class="pill ${rs === "on" ? "warn" : ""}"><ha-icon icon="mdi:serial-port"></ha-icon>RS485 ${tr(rs)}</span>
-      </div>
-      <div class="inner list">
-        ${it("Integrationsstatus", tr(txt(h, c.status)))}
-        ${it("Aktive Batterien", tr(txt(h, c.active)))}
-        ${it("Ladeverzögerung", tr(txt(h, c.delay)))}
-        ${it("Entladefenster", tr(txt(h, c.window)))}
-        ${it("Ziel-Netzleistung · Totband", `${fmtW(num(h, c.target))} · ${fmtW(num(h, c.deadband))}`)}
-        ${it("Regelqualität", tr(txt(h, c.quality)))}
-      </div>
+      ${g.length ? `<div class="g3">${g.join("")}</div>` : ""}
+      ${pl ? `<div class="pills" style="margin:10px 0">${pl}</div>` : ""}
+      ${li ? `<div class="inner list">${li}</div>` : ""}
       <div class="sub">Werte der Omnibattery-Integration (Venus-System)</div>`;
   }
   getCardSize() { return 6; }
@@ -6366,32 +6299,18 @@ for (const [type, K, label] of defs) {
   REG.modules[type] = K;
   REG.editors[type] = { label: label.replace(/ Glas:/, ":"), group: "Marstek", groupIcon: "mdi:home-battery", fields, blank: () => ({ type }) };
 }
+REG.req = REG.req || {};
+for (const t of ["mst-fleet", "mst-b2500", "mst-day"]) REG.req[t] = ["units"];
+REG.req["mst-venus"] = ["soc"];
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const PR = customElements.get("energie-atlas").prototype;
-  if (PR.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(PR, "hass");
-  if (!d || !d.set) return;
-  PR.__regHook = true;
-  Object.defineProperty(PR, "hass", {
-    configurable: true, get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-zaehler ===== */
 /* energie-atlas-zaehler – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
+const guardHTML = REG.util.guardHTML;
 const MON = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
 const REFETCH_MS = 30 * 60 * 1000, LIVE_MS = 10 * 1000, COMPACT_W = 560, DAY = 86400000;
 const CACHE = {};
@@ -6402,7 +6321,8 @@ const PRESET = {
     name: "Gas", icon: "mdi:fire", farben: ["#9a2a00", "#cc5a1e", "#e08f55", "#efbb92", "#f6d9c2"], rate_faktor: 1, rate_einheit: "m³/Tag", rate_dez: 2 },
 };
 const fmt = (v, d = 0) => (v == null || isNaN(v) ? "–" : v.toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const { esc } = REG.util;
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
 
 function series(rows, liveState) {
   const pts = (rows || []).filter((r) => r.sum != null).map((r) => ({ t: new Date(r.end).getTime(), s: r.sum, st: r.state })).sort((a, b) => a.t - b.t);
@@ -6463,12 +6383,12 @@ function model(pts, nPrev) {
 
 const STYLE = `
   :host { display:block; }
-  .glass { color:#000; box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
+  .glass { color:var(--ea-text,#000); box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size: 15px; font-weight: 600; margin-bottom: 10px; }
   .title ha-icon { --mdc-icon-size: 20px; color: var(--wjc-c0,#000080); }
   .sub { font-size: 11px; opacity: .6; text-align:center; margin-top: 6px; }
   .tiles { display:grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
-  .tile { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius: 12px; padding: 10px 12px; min-width:0; }
+  .tile { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius: 12px; padding: 10px 12px; min-width:0; }
   .tile[data-e] { cursor:pointer; }
   .tile h4 { margin:0 0 6px 0; font-size: 13px; font-weight: 600; display:flex; align-items:center; gap:6px; }
   .tile h4 ha-icon { --mdc-icon-size: 18px; color:var(--wjc-c0,#000080); flex:none; }
@@ -6476,21 +6396,21 @@ const STYLE = `
   .val small { font-size: 11px; font-weight: 400; opacity:.7; margin-left:3px; }
   .cmp { font-size: 11px; opacity:.85; font-variant-numeric: tabular-nums; margin-top:2px; }
   .good { color: #1b7a1b; } .bad { color: #a11a1a; } .neutral { opacity:.6; }
-  .bar { height: 6px; border-radius: 3px; background: rgba(0,0,0,0.08); overflow:hidden; margin-top:8px; }
+  .bar { height: 6px; border-radius: 3px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; margin-top:8px; }
   .bar > div { height:100%; background:var(--wjc-c0,#000080); border-radius:3px; }
   .legend { display:flex; justify-content:center; gap:14px; font-size:12px; margin-top:6px; flex-wrap:wrap; }
   .legend span { display:inline-flex; align-items:center; gap:6px; }
   .legend i { width:14px; height:3px; border-radius:2px; display:inline-block; }
   .legend i.dash { background: repeating-linear-gradient(90deg,var(--wjc-c0,#000080) 0 4px,transparent 4px 7px) !important; }
   svg { display:block; }
-  svg text { fill:#000; font-size:11px; }
+  svg text { fill:var(--ea-text,#000); font-size:11px; }
   table { width:100%; border-collapse:collapse; font-variant-numeric: tabular-nums; }
   th, td { padding: 8px 6px; font-size: 13px; text-align:right; white-space:nowrap; }
-  th { font-weight:600; font-size:12px; opacity:.7; border-bottom:1px solid rgba(0,0,0,0.15); }
+  th { font-weight:600; font-size:12px; opacity:.7; border-bottom:1px solid var(--ea-tr2,rgba(0,0,0,0.15)); }
   th i { display:inline-block; width:10px; height:3px; border-radius:2px; margin-right:5px; vertical-align:middle; }
   td:first-child, th:first-child { text-align:left; }
-  tr + tr td { border-top: 1px solid rgba(0,0,0,0.06); }
-  tr.sum td { border-top: 2px solid rgba(0,0,0,0.18); font-weight:600; }
+  tr + tr td { border-top: 1px solid var(--ea-tr,rgba(0,0,0,0.06)); }
+  tr.sum td { border-top: 2px solid var(--ea-tr2,rgba(0,0,0,0.18)); font-weight:600; }
   td .d { display:block; font-size:10px; font-weight:400; opacity:.65; }
   td.cur { font-weight:600; }
   .err { color:#a11a1a; font-size:13px; }
@@ -6508,14 +6428,14 @@ const STYLE = `
   /* Eingabe */
   .rows { display:flex; flex-direction:column; gap:2px; }
   .er { display:grid; grid-template-columns: 28px minmax(0,1fr) auto; align-items:center; gap:10px; padding:7px 6px; border-radius:10px; }
-  .er:nth-child(odd) { background: rgba(255,255,255,0.10); }
-  .er ha-icon { --mdc-icon-size:22px; color:#000080; justify-self:center; }
+  .er:nth-child(odd) { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.10)); }
+  .er ha-icon { --mdc-icon-size:22px; color:var(--ea-akzent,#000080); justify-self:center; }
   .en { font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; }
   .ev { display:flex; align-items:center; gap:6px; font-size:14px; font-weight:600; font-variant-numeric: tabular-nums; white-space:nowrap; }
   .ev small { font-size:12px; font-weight:400; opacity:.7; }
-  .ev input { width:120px; box-sizing:border-box; padding:6px 8px; border-radius:8px; border:1px solid rgba(0,0,0,0.25);
-    background: rgba(255,255,255,0.55); font: inherit; font-weight:600; text-align:right; color:#000; }
-  .ev input:focus { outline:2px solid #000080; outline-offset:0; }
+  .ev input { width:120px; box-sizing:border-box; padding:6px 8px; border-radius:8px; border:1px solid var(--ea-tr2,rgba(0,0,0,0.25));
+    background: rgba(var(--ea-krgb,255,255,255),0.55); font: inherit; font-weight:600; text-align:right; color:var(--ea-text,#000); }
+  .ev input:focus { outline:2px solid var(--ea-akzent,#000080); outline-offset:0; }
   .ev input.bad { border-color:#a11a1a; outline-color:#a11a1a; }
   .ev input.ok { border-color:#1b7a1b; }
   .sec { font-size:12px; font-weight:600; opacity:.65; margin:10px 6px 2px; }
@@ -6527,12 +6447,17 @@ class JahrMod {
   constructor(c, el) {
     const p = PRESET[c && c.medium === "gas" ? "gas" : "wasser"];
     this._config = { jahre: 3, ...p, ...(c || {}), part: this.constructor.part };
+    { const ft = String(this._config.farben_text || "").split(/[,;\s]+/).filter((x) => /^#?[0-9a-f]{3,8}$/i.test(x)).map((x) => (x[0] === "#" ? x : "#" + x));
+      if (ft.length) this._config.farben = ft; }
     if (!Array.isArray(this._config.farben) || !this._config.farben.length) this._config.farben = p.farben;
+    for (const k of ["entity", "name", "icon", "rate_einheit"]) if (!isSet(this._config[k])) this._config[k] = p[k];   /* leer = Voreinstellung */
+    if (!isSet(this._config.jahre)) this._config.jahre = 3;
     const f = this._config.farben;
     this._col = (y, yy) => f[Math.min(y - yy, f.length - 1)];
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="glass"><div class="load">Lade…</div></div>`;
+    guardHTML(this.shadowRoot.querySelector(".glass"));
     this._lastRender = 0;
     if (window.ResizeObserver) {
       this._ro = new ResizeObserver((e) => { const w = Math.round(e[0].contentRect.width); if (w > 0 && Math.abs(w - (this._w || 0)) > 16) { this._w = w; this._render(); } });
@@ -6585,6 +6510,8 @@ class JahrMod {
     const m = model(pts, Number(this._config.jahre) || 3), part = this._config.part;
     try {
       box.innerHTML = part === "kurve" ? this._renderKurve(m, compact) : part === "quartale" ? this._renderQuartale(pts, m, compact) : this._renderKpi(pts, m, compact);
+      const lag = Date.now() - m.last.t;   /* Statistik steht: sichtbar machen statt stumm alten Stand zeigen */
+      if (lag > 2 * DAY) box.insertAdjacentHTML("beforeend", `<div class="sub bad" style="opacity:.9">Datenstand ${new Date(m.last.t).toLocaleDateString("de-DE")} – seit ${Math.floor(lag / DAY)} Tagen keine neue Statistik, alle Werte enden dort</div>`);
     } catch (e) { box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
   }
   _pct(cur, prev) {
@@ -6621,7 +6548,7 @@ class JahrMod {
           proj ? `${this._pct(proj.value, prevY && prevY.total)} vs. ${y - 1} (${fmt(prevY && prevY.total, 0)})${compact ? "" : ` · linear ${fmt(proj.linear, 1)}`}` : "zu wenig Daten")}
         ${tile("mdi:calendar-start", compact ? "Seit 1.1." : `Seit 1. Januar ${y}`, fmt(ytd, 1), "m³", `${this._pct(ytd, ytdP)} vs. ${y - 1} (${fmt(ytdP, 1)})`, c.entity)}
         ${tile("mdi:speedometer", compact ? "Ø 90 Tage" : "Ø letzte 90 Tage", fmt(lpd(r90), c.rate_dez), esc(c.rate_einheit), `${this._pct(r90, r90P)} vs. Vorjahr (${fmt(lpd(r90P), c.rate_dez)})`)}
-        ${tile("mdi:counter", "Letzte Ablesung", zs ? fmt(parseFloat(zs.state), 3) : "–", "m³", `${readTxt}${age != null ? ` · vor ${age} ${age === 1 ? "Tag" : "Tagen"}` : ""}`, c.zaehler)}
+        ${!isSet(c.zaehler) ? "" : tile("mdi:counter", "Letzte Ablesung", zs ? fmt(parseFloat(zs.state), 3) : "–", "m³", `${readTxt}${age != null ? ` · vor ${age} ${age === 1 ? "Tag" : "Tagen"}` : ""}`, c.zaehler)}
       </div>
       <div class="bar"><div style="width:${yearPct.toFixed(1)}%"></div></div>
       <div class="sub">${compact ? `Hochrechnung aus ${proj ? proj.n : 0} Vorjahresverläufen`
@@ -6647,13 +6574,13 @@ class JahrMod {
       g += `<text x="${X(q / 4 + 0.125)}" y="${pT - 5}" text-anchor="middle" style="font-size:${fsz}px;font-weight:700;opacity:.55">Q${q + 1}</text>`;
     }
     for (let v = 0; v <= tmax + 1e-9; v += step) {
-      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,0.10)"/>`;
+      g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.10"/>`;
       g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:${fsz}px">${fmt(v, 0)}</text>`;
     }
     const mf = (i) => (new Date(2025, i, 1) - new Date(2025, 0, 1)) / (365 * DAY);
     MON.forEach((mn, i) => {
       const a = mf(i), b = mf(i + 1);
-      if (i % 3 === 0 && i) g += `<line x1="${X(a)}" x2="${X(a)}" y1="${pT}" y2="${pT + plotH}" stroke="rgba(0,0,0,0.18)"/>`;
+      if (i % 3 === 0 && i) g += `<line x1="${X(a)}" x2="${X(a)}" y1="${pT}" y2="${pT + plotH}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.18"/>`;
       g += `<text x="${(X(a) + X(b)) / 2}" y="${H - 6}" text-anchor="middle" style="font-size:${fsz}px">${compact ? mn.charAt(0) : mn}</text>`;
     });
     const path = (c) => c.map((p, i) => `${i ? "L" : "M"}${X(p.f).toFixed(1)},${Y(p.v).toFixed(1)}`).join("");
@@ -6755,7 +6682,7 @@ class ZEingabe {
     const box = this.shadowRoot.querySelector(".glass"), c = this._config, rows = c.rows || [];
     if (!this._built) {
       box.innerHTML = `<div class="title"><ha-icon icon="${esc(c.icon)}"></ha-icon>${esc(c.name)}</div><div class="rows">${rows.map((r, i) => {
-        if (!r || (!r.entity && r.label)) return `<div class="sec">${esc(r && r.label)}</div>`;
+        if (!r || !isSet(r.entity)) return r && r.label ? `<div class="sec">${esc(r.label)}</div>` : "";
         const s = h.states[r.entity], dom = String(r.entity).split(".")[0];
         const icon = r.icon || (s && s.attributes.icon) || DOMICON[dom] || "mdi:information-outline";
         const name = r.name || (s && s.attributes.friendly_name) || r.entity;
@@ -6809,7 +6736,8 @@ const NUM = (min, max) => ({ number: { min, max, step: 1, mode: "box" } });
 const f = (name, label, selector) => ({ name, label, selector });
 const MEDIUM = f("medium", "Medium (Voreinstellung)", { select: { mode: "dropdown", options: [{ value: "wasser", label: "Wasser" }, { value: "gas", label: "Gas" }] } });
 const JF = [MEDIUM, f("entity", "Kumulierter Sensor (leer = Voreinstellung)", ENT), f("zaehler", "Zählerstand Original", ENT), f("gueltig", "Letzter gültiger Stand", ENT),
-  f("jahre", "Vorjahre", NUM(1, 5)), f("name", "Name", TXT), f("icon", "Icon", ICON), f("rate_einheit", "Einheit Tagesverbrauch", TXT)];
+  f("jahre", "Vorjahre", NUM(1, 5)), f("name", "Name", TXT), f("icon", "Icon", ICON), f("rate_einheit", "Einheit Tagesverbrauch", TXT),
+  f("farben_text", "Jahresfarben, neuestes Jahr zuerst (z. B. #000080, #2a6fb5, #6aa5d8; leer = Voreinstellung)", TXT)];
 const LIST = [
   ["zaehler-kpi", ZKpi, "Zähler: Kennzahlen", JF, () => ({ type: "zaehler-kpi", medium: "wasser" })],
   ["zaehler-kurve", ZKurve, "Zähler: Jahreskurven", JF, () => ({ type: "zaehler-kurve", medium: "wasser" })],
@@ -6819,37 +6747,20 @@ const LIST = [
     () => ({ type: "zaehler-eingabe", name: "Ablesung eintragen", icon: "mdi:counter", rows: [] })],
 ];
 for (const [type, K, label, fields, blank] of LIST) { REG.modules[type] = K; REG.editors[type] = { label, fields, blank }; }
+REG.req = REG.req || {};
+REG.req["zaehler-eingabe"] = ["rows"];
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const P = customElements.get("energie-atlas").prototype;
-  if (P.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(P, "hass");
-  if (!d || !d.set) return;
-  P.__regHook = true;
-  Object.defineProperty(P, "hass", {
-    configurable: true,
-    get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-heizung ===== */
 /* energie-atlas-heizung – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
 const DEF = { soll: "", aussen: "", roh: "",
   tage: 14, fenster_min: 30, norm_aussen: -10, wp_gut: 55, wp_grenz: 65 };
 const fmt = (v, d = 1) => (v == null || !isFinite(v) ? "–" : Number(v).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const { esc, has } = REG.util;
 const poly = (d) => 1.4347 + 0.021 * d + 247.9e-6 * d * d;
 const kurve = (at, n, niv, rs) => { const d = at - rs; return rs + niv - n * d * poly(d); };
 const neigungFuer = (ziel, at, niv, rs) => { const d = at - rs; return (ziel - rs - niv) / (-d * poly(d)); };
@@ -6861,19 +6772,20 @@ const sy = (y) => MT + (1 - (Math.min(Y1, Math.max(Y0, y)) - Y0) / (Y1 - Y0)) * 
 
 const STYLE = `
   :host { display:block; }
-  .box { color:#000; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
+  .box { color:var(--ea-text,#000); font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   svg { width:100%; height:auto; display:block; }
-  .gl { stroke:rgba(0,0,0,0.08); stroke-width:1; }
-  .ax { font-size:11px; fill:rgba(0,0,0,0.6); }
+  .gl { stroke:var(--ea-text,#000); stroke-opacity:.08; stroke-width:1; }
+  .ax { font-size:11px; fill:var(--ea-text,#000); fill-opacity:.6; }
   .zl { font-size:10px; font-weight:700; }
-  .kn { fill:none; stroke:#000080; stroke-width:1.8; }
-  .kr { fill:none; stroke:#000080; stroke-width:1.4; stroke-dasharray:5 4; opacity:.45; }
+  .zl.good { fill:#1b7a1b; } .zl.warn { fill:#a35200; } .zl.bad { fill:#a11a1a; }
+  .kn { fill:none; stroke:var(--ea-akzent,#000080); stroke-width:1.8; }
+  .kr { fill:none; stroke:var(--ea-akzent,#000080); stroke-width:1.4; stroke-dasharray:5 4; opacity:.45; }
   .fit { stroke:#d84315; stroke-width:1.8; stroke-dasharray:6 4; }
   .pn { fill:#ff7043; } .pr { fill:#616161; } .px { fill:none; stroke:#9e9e9e; stroke-width:1; }
-  .nm { stroke:rgba(0,0,0,0.45); stroke-width:1; stroke-dasharray:2 3; }
+  .nm { stroke:var(--ea-text,#000); stroke-opacity:.45; stroke-width:1; stroke-dasharray:2 3; }
   .jetzt { stroke:#42a5f5; stroke-width:1.5; }
   .facts { display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:8px; margin-top:10px; }
-  .f { background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.18); border-radius:10px; padding:8px 10px; text-align:center; }
+  .f { background:rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.08)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.18)); border-radius:10px; padding:8px 10px; text-align:center; }
   .f .k { display:block; font-size:11px; opacity:.75; }
   .f b { font-size:18px; font-variant-numeric: tabular-nums; }
   .verdict { display:flex; align-items:flex-start; gap:8px; border-radius:10px; padding:8px 12px; margin-top:10px; font-size:13px; font-weight:600; }
@@ -6907,8 +6819,10 @@ class HeizKurve {
   }
   _par() {
     const c = this._c, r = this._hass && this._hass.states[c.roh], a = (r && r.attributes) || {};
-    const pick = (k, ak, d) => (c[k] != null && c[k] !== "" && isFinite(+c[k]) ? +c[k] : a[ak] != null && isFinite(+a[ak]) ? +a[ak] : d);
-    return { n: pick("neigung", "neigung", 1.4), niv: pick("niveau", "niveau", 0), rs: pick("raum_soll", "raum_soll", 21), rr: pick("raum_red", "raum_red", null) };
+    let def = false;   /* Standardwert benutzt = Einstellung unbekannt, sichtbar machen */
+    const pick = (k, ak, d) => (c[k] != null && c[k] !== "" && isFinite(+c[k]) ? +c[k] : a[ak] != null && isFinite(+a[ak]) ? +a[ak] : (d != null && (def = true), d));
+    const P = { n: pick("neigung", "neigung", 1.4), niv: pick("niveau", "niveau", 0), rs: pick("raum_soll", "raum_soll", 21), rr: pick("raum_red", "raum_red", null) };
+    P.def = def; return P;
   }
   async _load() {
     if (this._seen && !this.el.isConnected) { this.onDisconnect(); return; }
@@ -6999,9 +6913,9 @@ class HeizKurve {
     g += red.map((p) => dot(p, "pr")).join("") + sonst.map((p) => dot(p, "px")).join("") + norm.map((p) => dot(p, "pn")).join("");
     if (fit) g += `<line x1="${sx(NA)}" y1="${sy(fit.f(NA))}" x2="${sx(fit.xmax)}" y2="${sy(fit.f(fit.xmax))}" class="fit"/>`;
     g += `<line x1="${sx(NA)}" y1="${MT}" x2="${sx(NA)}" y2="${H - MB}" class="nm"/>`;
-    g += `<circle cx="${sx(NA)}" cy="${sy(vForm)}" r="4.5" fill="none" stroke="#000080" stroke-width="2"/>`;
+    g += `<circle cx="${sx(NA)}" cy="${sy(vForm)}" r="4.5" fill="none" style="stroke:var(--ea-akzent,#000080)" stroke-width="2"/>`;
     if (vFit != null) g += `<circle cx="${sx(NA)}" cy="${sy(vFit)}" r="4.5" fill="#d84315"/>`;
-    g += `<text x="${sx(NA) + 7}" y="${sy(vRef) - 7}" class="ax" style="font-weight:700;fill:#000">${fmt(vRef, 0)} °C</text>`;
+    g += `<text x="${sx(NA) + 7}" y="${sy(vRef) - 7}" class="ax" style="font-weight:700;fill:var(--ea-text,#000)">${fmt(vRef, 0)} °C</text>`;
     const au = this._hass.states[c.aussen], atNow = au ? parseFloat(au.state) : NaN;
     if (isFinite(atNow)) g += `<line x1="${sx(atNow)}" y1="${H - MB - 6}" x2="${sx(atNow)}" y2="${H - MB}" class="jetzt"/><text x="${sx(atNow)}" y="${H - MB - 9}" class="ax" text-anchor="middle" style="fill:#1e88e5">jetzt</text>`;
 
@@ -7014,13 +6928,13 @@ class HeizKurve {
         <div class="f"><span class="k">bei ${NA} °C aus Messpunkten</span><b>${vFit != null ? fmt(vFit, 0) + " °C" : "noch zu wenig"}</b></div>
         <div class="f"><span class="k">für ≤ ${gut} °C bei ${NA} °C nötig</span><b>Neigung ≈ ${fmt(nZiel, 1)}</b></div>
       </div>
-      <div class="verdict ${zone[0]}"><ha-icon icon="${zone[1]}"></ha-icon><div>${zone[2]}${vFit == null ? " (Hochrechnung aus der Einstellung – Messpunkte reichen noch nicht)" : ""}</div></div>
+      <div class="verdict ${zone[0]}"><ha-icon icon="${zone[1]}"></ha-icon><div>${zone[2]}${vFit == null ? " (Hochrechnung aus der Einstellung – Messpunkte reichen noch nicht)" : ""}${vFit == null && P.def ? " Einstellung der Therme gerade nicht lesbar – Standardwerte angenommen." : ""}</div></div>
       <div class="legend">
         <span>${sw('<circle cx="11" cy="5" r="3.5" fill="#ff7043"/>')}Normalbetrieb (${norm.length})</span>
         <span>${sw('<circle cx="11" cy="5" r="3.5" fill="#616161"/>')}Absenkung (${red.length})</span>
         <span>${sw('<circle cx="11" cy="5" r="3.2" fill="none" stroke="#9e9e9e"/>')}Sonderfälle (${sonst.length})</span>
-        <span>${sw('<line x1="0" y1="5" x2="22" y2="5" stroke="#000080" stroke-width="2"/>')}Kurve Neigung ${fmt(P.n, 1)} · Niveau ${fmt(P.niv, 0)} · ${fmt(P.rs, 0)} °C</span>
-        ${P.rr != null ? `<span>${sw('<line x1="0" y1="5" x2="22" y2="5" stroke="#000080" stroke-width="2" stroke-dasharray="5 3" opacity=".5"/>')}Absenkung ${fmt(P.rr, 0)} °C</span>` : ""}
+        <span>${sw('<line x1="0" y1="5" x2="22" y2="5" style="stroke:var(--ea-akzent,#000080)" stroke-width="2"/>')}Kurve Neigung ${fmt(P.n, 1)} · Niveau ${fmt(P.niv, 0)} · ${fmt(P.rs, 0)} °C${P.def ? ' <b class="warn">(Standardwerte – Rohdaten fehlen)</b>' : ""}</span>
+        ${P.rr != null ? `<span>${sw('<line x1="0" y1="5" x2="22" y2="5" style="stroke:var(--ea-akzent,#000080)" stroke-width="2" stroke-dasharray="5 3" opacity=".5"/>')}Absenkung ${fmt(P.rr, 0)} °C</span>` : ""}
         ${fit ? `<span>${sw('<line x1="0" y1="5" x2="22" y2="5" stroke="#d84315" stroke-width="2" stroke-dasharray="5 3"/>')}Trend aus Messpunkten</span>` : ""}
       </div>
       <div class="sub">Letzte ${fmt(+c.tage, 0)} Tage · Außen gemessen ${rng} · je ${fmt(+c.fenster_min, 0)} min zählt der höchste Kessel-Soll (Takten, Warmwasser, Anfahren gefiltert) · Punkte verblassen mit dem Alter${this._err ? " · letzte Aktualisierung fehlgeschlagen" : ""} · Stand ${this._stand ? new Date(this._stand).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : "–"}</div>`;
@@ -7038,32 +6952,286 @@ REG.editors["heiz-kurve"] = {
     N("neigung", "Neigung überschreiben (leer = aus Rohdaten)", 0.2, 3.5, 0.1), N("niveau", "Niveau überschreiben (leer = aus Rohdaten)", -13, 40, 1)],
   blank: () => ({ type: "heiz-kurve" }),
 };
+/* ---------- heiz-schema ---------- */
+const SDEF = { vorlauf: "", ruecklauf: "", spreizung: "",
+  warmwasser: "", zirkulation: "", kaltwasser: "",
+  speicher: "", speicher_soll: "", kessel: "",
+  leistung: "", aussen: "", brenner: "",
+  pumpe: "", ventil: "", zirk_pumpe: "", zapfung: "", gas: "", innen: "",
+  roh: "", verbindung: "" };
+const tcol = (t) => { if (t == null || !isFinite(t)) return "#9e9e9e"; const x = Math.min(1, Math.max(0, (t - 10) / 55));
+  return `hsl(${(210 - 210 * x).toFixed(0)},78%,${(50 - 6 * x).toFixed(0)}%)`; };
+const SSTYLE = `
+  :host { display:block; }
+  .box { color:var(--ea-text,#000); font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
+  svg { width:100%; height:auto; display:block; }
+  text { font-variant-numeric: tabular-nums; }
+  .dev { fill:rgba(var(--ea-krgb,255,255,255),calc(var(--ea-kachel,0.1) + 0.18)); stroke:var(--ea-text,#000); stroke-opacity:.25; stroke-width:1.5; }
+  .tank, .rad { stroke:rgba(0,0,0,0.35); stroke-width:1.5; }
+  .fin { stroke:rgba(0,0,0,0.16); stroke-width:7; stroke-linecap:round; }
+  .badge { fill:rgba(var(--ea-krgb,255,255,255),0.55); stroke:var(--ea-text,#000); stroke-opacity:.15; }
+  .pipe { fill:none; stroke:#9e9e9e; stroke-width:9; stroke-linecap:round; stroke-linejoin:round; transition: stroke 1.5s; }
+  .pipe.thin { stroke-width:6; }
+  .pipe.na { stroke:#bdbdbd !important; stroke-dasharray:6 7; }
+  .fl { fill:none; stroke:rgba(255,255,255,0.9); stroke-width:3; stroke-linecap:round; stroke-dasharray:2 16; opacity:0; }
+  .fl.on { opacity:1; animation: mv 1.1s linear infinite; }
+  @keyframes mv { to { stroke-dashoffset:-18; } }
+  .flame { fill:#bdbdbd; }
+  .flame.on { fill:#ff7043; animation: fz 0.9s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center bottom; }
+  @keyframes fz { to { transform: scale(1.08, 0.9); } }
+  .pmp circle { fill:#fff; stroke:rgba(0,0,0,0.5); stroke-width:1.5; }
+  .pmp path { fill:#9e9e9e; } .pmp.on path { fill:#1b7a1b; }
+  #pmpZ circle, #pmpH circle { stroke-width:3; transition: stroke 1s; }
+  #pmpZ.st-on circle, #pmpH.st-on circle { stroke:#1b7a1b; } #pmpZ.st-off circle, #pmpH.st-off circle { stroke:#c62828; }
+  .head { fill:#607d8b; }
+  .drop { stroke:#42a5f5; stroke-width:2.5; stroke-linecap:round; opacity:0; }
+  .drop.on { animation: dr 0.8s linear infinite; }
+  .drop.d2 { animation-delay:.27s; } .drop.d3 { animation-delay:.54s; }
+  @keyframes dr { 0% { transform:translateY(-6px); opacity:0; } 30% { opacity:1; } 100% { transform:translateY(12px); opacity:0; } }
+  .smc { fill:#bdbdbd; stroke:rgba(0,0,0,0.4); stroke-width:1; transition: fill 1s; } .sme { fill:#000; }
+  .smm { fill:none; stroke:#000; stroke-width:2; stroke-linecap:round; }
+  .gasbox { fill:rgba(255,213,79,0.30); stroke:rgba(0,0,0,0.3); stroke-width:1.5; }
+  .disp { fill:#263238; }
+  .dtxt { font-size:16px; font-weight:700; fill:#fff; font-family: monospace; letter-spacing:1px; }
+  .wh { fill:#fff; stroke:rgba(0,0,0,0.45); stroke-width:1.5; } .sp { stroke:rgba(0,0,0,0.55); stroke-width:3; stroke-linecap:round; } .hub { fill:#616161; }
+  .wheel { transform-box: fill-box; transform-origin: center; }
+  .wheel.on { animation: rot 2s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  .gp { fill:none; stroke:#bdbdbd; stroke-width:6; stroke-linecap:round; stroke-linejoin:round; transition: stroke 1s; } .gp.on { stroke:#fbc02d; }
+  .pc { fill:#e0e0e0; stroke:rgba(0,0,0,0.3); stroke-width:1; transition: fill 1s; }
+  .pi { stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+  .dvl { stroke:rgba(0,0,0,0.15); stroke-width:1; }
+  .pl { font-size:11px; fill:var(--ea-text,#000); fill-opacity:.7; }
+  @media (prefers-reduced-motion: reduce) { .fl.on, .flame.on, .drop.on, .wheel.on { animation:none; } .drop.on { opacity:1; } }
+  .t { font-size:17px; fill:var(--ea-text,#000); } .tb { font-weight:700; } .ts { font-size:14px; fill:var(--ea-text,#000); fill-opacity:.65; } .big { font-size:26px; font-weight:700; fill:var(--ea-text,#000); }
+  .sub { font-size:12px; opacity:.65; text-align:center; margin-top:6px; }
+`;
+const FIN = [490, 510, 530, 550, 570, 590].map((x) => `<line x1="${x}" y1="54" x2="${x}" y2="151" class="fin"/>`).join("");
+const SSVG = `<svg viewBox="-122 0 762 360" preserveAspectRatio="xMidYMid meet">
+  <defs>
+    <linearGradient id="gT" x1="0" y1="0" x2="0" y2="1"><stop id="gT1" offset="0" stop-color="#9e9e9e"/><stop id="gT2" offset="1" stop-color="#9e9e9e"/></linearGradient>
+    <linearGradient id="gR" x1="0" y1="0" x2="0" y2="1"><stop id="gR1" offset="0" stop-color="#9e9e9e"/><stop id="gR2" offset="1" stop-color="#9e9e9e"/></linearGradient>
+  </defs>
+  <g id="gasG"><rect x="-112" y="22" width="116" height="148" rx="10" class="gasbox"/>
+  <text x="-54" y="42" text-anchor="middle" class="ts">Gasuhr m³</text>
+  <rect x="-106" y="50" width="104" height="28" rx="4" class="disp"/>
+  <text id="gzT" x="-54" y="70" text-anchor="middle" class="dtxt">–</text>
+  <g transform="translate(-54,111)"><g id="gw" class="wheel"><circle r="17" class="wh"/><path d="M-13,0 H13 M0,-13 V13" class="sp"/><circle r="3" class="hub"/></g></g>
+  <text id="ghT" x="-54" y="156" text-anchor="middle" class="ts tb" style="fill:var(--ea-text,#000);fill-opacity:1">–</text></g>
+  <g id="iaG"><rect x="-112" y="184" width="116" height="122" rx="10" class="dev"/>
+  <text x="-54" y="204" text-anchor="middle" class="ts">Innen / Außen</text>
+  <text id="inT" x="-54" y="242" text-anchor="middle" class="ts tb" style="fill:var(--ea-text,#000);fill-opacity:1">–</text>
+  <text id="auT" x="-54" y="276" text-anchor="middle" class="ts tb" style="fill:var(--ea-text,#000);fill-opacity:1">–</text></g>
+  <g id="prG"><rect x="-112" y="314" width="116" height="40" rx="10" class="dev"/>
+  <line x1="-54" y1="320" x2="-54" y2="348" class="dvl"/>
+  <g id="hzG"><g transform="translate(-83,328)"><title id="hzTi">–</title><circle r="9" id="hzC" class="pc"/><path id="hzI" class="pi" d=""/></g>
+  <text x="-83" y="349" text-anchor="middle" class="pl">Heizung</text></g>
+  <g id="wwG"><g transform="translate(-25,328)"><title id="wwTi">–</title><circle r="9" id="wwC" class="pc"/><path id="wwI" class="pi" d=""/></g>
+  <text x="-25" y="349" text-anchor="middle" class="pl">Wasser</text></g></g>
+  <rect x="20" y="16" width="170" height="290" rx="14" class="dev"/>
+  <text x="105" y="40" text-anchor="middle" class="t tb">Therme</text>
+  <g id="smG" transform="translate(168,34)"><title id="smTi">–</title><circle r="11" id="smC" class="smc"/><circle cx="-4" cy="-3" r="1.6" class="sme"/><circle cx="4" cy="-3" r="1.6" class="sme"/><path id="smM" class="smm" d="M-6,5 H6"/></g>
+  <path id="gpB" class="gp" d="M4,111 H46 V90"/><path id="gpF" class="fl" d="M4,111 H46 V90"/>
+  <g transform="translate(34,52)"><path id="flame" class="flame" d="M14 0 C18 8 26 12 24 22 C23 30 16 34 12 34 C5 34 0 28 1 21 C2 15 7 12 8 6 C11 10 12 14 11 18 C15 14 15 6 14 0 Z"/></g>
+  <text id="brT" x="66" y="68" class="ts">–</text>
+  <text id="keT" x="66" y="88" class="ts">–</text>
+  <text id="veT" x="105" y="120" text-anchor="middle" class="ts">–</text>
+  <path id="ldB" class="pipe thin" d="M105,130 V158"/><path id="ldF" class="fl" d="M105,130 V158"/>
+  <rect x="45" y="160" width="120" height="128" rx="18" fill="url(#gT)" fill-opacity="0.55" class="tank"/>
+  <text x="105" y="186" text-anchor="middle" class="ts">Speicher</text>
+  <text id="spT" x="105" y="224" text-anchor="middle" class="big">–</text>
+  <text id="ssT" x="105" y="250" text-anchor="middle" class="ts"></text>
+  <path id="vlB" class="pipe" d="M190,60 H470"/><path id="vlF" class="fl" d="M190,60 H470"/>
+  <path id="rlB" class="pipe" d="M470,150 H190"/><path id="rlF" class="fl" d="M470,150 H190"/>
+  <g id="pmpH" class="pmp" transform="translate(236,150)"><circle r="12"/><path d="M-5,0 L4,-6 L4,6 Z"/></g>
+  <rect x="470" y="40" width="140" height="125" rx="10" fill="url(#gR)" fill-opacity="0.5" class="rad"/>${FIN}
+  <text x="540" y="186" text-anchor="middle" class="ts">Heizkörper</text>
+  <text id="vlT" x="330" y="46" text-anchor="middle" class="t tb">–</text>
+  <text id="rlT" x="330" y="178" text-anchor="middle" class="t tb">–</text>
+  <rect id="spzR" x="275" y="84" width="110" height="38" rx="19" class="badge"/>
+  <text id="spzT" x="330" y="109" text-anchor="middle" class="t tb">–</text>
+  <text id="spzL" x="330" y="138" text-anchor="middle" class="ts">Spreizung</text>
+  <path id="wwB" class="pipe" d="M165,212 H520"/><path id="wwF" class="fl" d="M165,212 H520"/>
+  <path id="shB" class="pipe thin" d="M520,212 H566 V218"/><path id="shF" class="fl" d="M520,212 H566 V218"/>
+  <path class="head" d="M548,218 h36 l-6,10 h-24 z"/>
+  <line class="drop" x1="557" y1="236" x2="555" y2="244"/><line class="drop d2" x1="566" y1="236" x2="566" y2="244"/><line class="drop d3" x1="575" y1="236" x2="577" y2="244"/>
+  <text x="566" y="282" text-anchor="middle" class="ts">Dusche / Bad</text>
+  <path id="zkB" class="pipe thin" d="M520,218 V268 H165"/><path id="zkF" class="fl" d="M520,218 V268 H165"/>
+  <g id="pmpZ" class="pmp" transform="translate(345,268)"><circle r="11"/><path d="M-5,0 L4,-6 L4,6 Z"/></g>
+  <text id="wwT" x="340" y="244" text-anchor="middle" class="t tb">–</text>
+  <text id="zkT" x="345" y="298" text-anchor="middle" class="t">–</text>
+  <path id="kwB" class="pipe" d="M612,324 H105 V288"/><path id="kwF" class="fl" d="M612,324 H105 V288"/>
+  <text id="kwT" x="360" y="346" text-anchor="middle" class="t tb">–</text>
+  <text x="612" y="314" text-anchor="end" class="ts">Hausanschluss</text>
+</svg>`;
+
+const progAn = (txt, d) => {
+  const m = [...String(txt || "").matchAll(/(\d{1,2}):(\d{2})\s*[-–]\s*(\d{1,2}):(\d{2})/g)];
+  if (!m.length) return null;
+  const now = d.getHours() * 60 + d.getMinutes();
+  const w = m.map((x) => [+x[1] * 60 + +x[2], +x[3] * 60 + +x[4]]);
+  const inW = ([a, b]) => (a <= b ? now >= a && now < b : now >= a || now < b);
+  const hm = (v) => String(Math.floor(v / 60) % 24).padStart(2, "0") + ":" + String(v % 60).padStart(2, "0");
+  const cur = w.find(inW);
+  if (cur) return { on: true, next: hm(cur[1]) };
+  const st = w.map((x) => x[0]), later = st.filter((a) => a > now);
+  return { on: false, next: hm(later.length ? Math.min(...later) : Math.min(...st)) };
+};
+class HeizSchema {
+  constructor(c, el) {
+    this._c = { ...SDEF, ...(c || {}) };
+    this.el = el;
+    this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
+    this.shadowRoot.innerHTML = `<style>${SSTYLE}</style><div class="box">${SSVG}<div class="sub" id="sub"></div></div>`;
+    this._kw = [];
+    this._hide();
+  }
+  /* v1.14: leeres optionales Feld -> Element ausblenden; gesetzt, aber ohne Daten -> bleibt mit "–" */
+  _hide() {
+    const c = this._c, h = (k) => has(c[k]), off = (ids, on) => { for (const id of ids) { const e = this._q(id); if (e) e.style.display = on ? "" : "none"; } };
+    off(["vlT"], h("vorlauf")); off(["rlT"], h("ruecklauf"));
+    off(["spzR", "spzT", "spzL"], h("spreizung") || (h("vorlauf") && h("ruecklauf")));
+    off(["wwT"], h("warmwasser")); off(["zkT"], h("zirkulation")); off(["zkB", "zkF", "pmpZ"], h("zirkulation") || h("zirk_pumpe"));
+    off(["kwT"], h("kaltwasser")); off(["spT"], h("speicher")); off(["ssT"], h("speicher_soll")); off(["keT"], h("kessel"));
+    off(["flame", "brT"], h("brenner")); off(["pmpH"], h("pumpe")); off(["veT"], h("ventil")); off(["gasG"], h("gas"));
+    off(["inT"], h("innen")); off(["auT"], h("aussen")); off(["iaG"], h("innen") || h("aussen")); off(["smG"], h("roh"));
+    const ph = h("roh") || has(c.prog_heiz), pw = h("roh") || has(c.prog_ww);
+    off(["hzG"], ph); off(["wwG"], pw); off(["prG"], ph || pw);
+  }
+  onDisconnect() {}
+  _q(id) { return this.shadowRoot.getElementById(id); }
+  _num(id) { const s = id && this._hass.states[id]; const v = s ? parseFloat(s.state) : NaN; return isFinite(v) ? v : null; }
+  _on(id) { const s = id && this._hass.states[id]; return !!s && s.state === "on"; }
+  set hass(h) {
+    this._hass = h;
+    this._gasStart();
+    const c = this._c, keys = Object.keys(SDEF).map((k) => c[k]).filter(Boolean);
+    const now = Date.now(), kw = this._num(c.kaltwasser);
+    if (kw != null && (!this._kw.length || this._kw[this._kw.length - 1].v !== kw)) this._kw.push({ t: now, v: kw });
+    this._kw = this._kw.filter((p) => now - p.t < 300e3);
+    const sig = keys.map((i) => (h.states[i] ? h.states[i].state : "x")).join("|") + "|" + Math.floor(now / 60e3);
+    if (sig === this._sig) return;
+    this._sig = sig;
+    try { this._upd(); } catch (e) { const s = this._q("sub"); if (s) s.textContent = "Fehler: " + (e.message || e); }
+  }
+  async _gasStart() {
+    const c = this._c;
+    if (!c.gas || this._gBusy || !this._hass) return;
+    const d = new Date(); d.setHours(0, 0, 0, 0); const day = d.getTime();
+    if (this._g0 && this._g0.day === day) return;
+    this._gBusy = true;
+    let v = null;
+    try {
+      const r = await this._hass.callWS({ type: "history/history_during_period", start_time: d.toISOString(), end_time: new Date(day + 60e3).toISOString(),
+        entity_ids: [c.gas], minimal_response: true, no_attributes: true, include_start_time_state: true, significant_changes_only: false });
+      for (const x of r[c.gas] || []) { const f = parseFloat(x.s); if (isFinite(f)) { v = f; break; } }
+    } catch (e) { v = null; }
+    this._g0 = { day, v };
+    this._gBusy = false;
+    try { this._upd(); } catch (e) { /* naechstes Update */ }
+  }
+  _set(id, txt) { const e = this._q(id); if (e && e.textContent !== txt) e.textContent = txt; }
+  _pipe(k, t, flow, key) {
+    const b = this._q(k + "B"), f = this._q(k + "F"), hv = !key || has(this._c[key]);
+    if (b) { b.style.stroke = hv ? tcol(t) : "#9e9e9e"; b.classList.toggle("na", hv && t == null); }
+    if (f) f.classList.toggle("on", !!flow && (t != null || !hv));
+  }
+  _sym(k, p, tOn, tOff, prog) {
+    const cc = this._q(k + "C"), ic = this._q(k + "I");
+    if (!cc || !ic) return;
+    if (!p) { cc.style.fill = "#e0e0e0"; ic.setAttribute("d", "M-4,0 H4"); ic.style.fill = "none"; ic.style.stroke = "#757575"; this._set(k + "Ti", "Zeitprogramm nicht lesbar"); return; }
+    if (p.on) { cc.style.fill = "#66bb6a"; ic.setAttribute("d", "M-3,-5 L5,0 L-3,5 Z"); ic.style.fill = "#fff"; ic.style.stroke = "none"; }
+    else { cc.style.fill = "rgba(255,255,255,0.75)"; ic.setAttribute("d", "M-3.5,-3.5 L3.5,3.5 M3.5,-3.5 L-3.5,3.5"); ic.style.fill = "none"; ic.style.stroke = "#c62828"; }
+    this._set(k + "Ti", `${p.on ? tOn : tOff} bis ${p.next} (Programm: ${prog})`);
+  }
+  _upd() {
+    const c = this._c, n = (k) => this._num(c[k]);
+    const vl = n("vorlauf"), rl = n("ruecklauf"), ww = n("warmwasser"), zk = n("zirkulation"), kw = n("kaltwasser");
+    const sp = n("speicher"), ss = n("speicher_soll"), ke = n("kessel"), le = n("leistung"), au = n("aussen");
+    let spz = n("spreizung"); if (spz == null && vl != null && rl != null) spz = vl - rl;
+    const vs = c.ventil && this._hass.states[c.ventil], vtxt = vs && !["unknown", "unavailable"].includes(vs.state) ? vs.state : null;
+    const wwMode = !!vtxt && /warm/i.test(vtxt);
+    const brenner = this._on(c.brenner), pumpe = this._on(c.pumpe);
+    const brS = c.brenner && this._hass.states[c.brenner], brOk = !!brS && ["on", "off"].includes(brS.state);
+    const heizFlow = pumpe && !wwMode, ladung = wwMode && pumpe;
+    const phS = c.pumpe && this._hass.states[c.pumpe], phOk = !!phS && ["on", "off"].includes(phS.state);
+    const zpS = c.zirk_pumpe && this._hass.states[c.zirk_pumpe], zpOk = !!zpS && ["on", "off"].includes(zpS.state);
+    const zirkEst = !c.zirk_pumpe, zirkFlow = c.zirk_pumpe ? zpOk && zpS.state === "on" : zk != null && zk >= 30;
+    const rec = this._kw.filter((p) => Date.now() - p.t < 180e3);
+    const zsS = c.zapfung && this._hass.states[c.zapfung], zsOk = !!zsS && ["on", "off"].includes(zsS.state);
+    const zapfen = zsOk ? zsS.state === "on" : kw != null && rec.length > 1 && Math.max(...rec.map((p) => p.v)) - kw >= 0.4;
+    const T = (v) => (v == null ? "– °C" : fmt(v, 1) + " °C");
+    this._pipe("vl", vl, heizFlow, "vorlauf"); this._pipe("rl", rl, heizFlow, "ruecklauf");
+    this._pipe("ww", ww, zapfen || zirkFlow, "warmwasser"); this._pipe("sh", ww, zapfen, "warmwasser");
+    this._pipe("zk", zk, zirkFlow, "zirkulation"); this._pipe("kw", kw, zapfen, "kaltwasser");
+    const ld = this._q("ldB"); if (ld) ld.style.stroke = tcol(ke);
+    this._q("ldF").classList.toggle("on", ladung);
+    this._q("gT1").setAttribute("stop-color", tcol(sp)); this._q("gT2").setAttribute("stop-color", tcol(kw != null ? kw : sp));
+    this._q("gR1").setAttribute("stop-color", tcol(vl)); this._q("gR2").setAttribute("stop-color", tcol(rl));
+    this._q("flame").classList.toggle("on", brenner);
+    const ph = this._q("pmpH"); ph.classList.toggle("on", heizFlow);
+    ph.classList.toggle("st-on", phOk && pumpe); ph.classList.toggle("st-off", phOk && !pumpe);
+    const pz = this._q("pmpZ"); pz.classList.toggle("on", zirkFlow);
+    pz.classList.toggle("st-on", zpOk && zirkFlow); pz.classList.toggle("st-off", zpOk && !zirkFlow);
+    this.shadowRoot.querySelectorAll(".drop").forEach((d) => d.classList.toggle("on", zapfen));
+    this._set("brT", brenner ? `Brenner ${le != null ? fmt(le, 0) + " %" : "an"}` : brOk ? "Brenner aus" : "Brenner –");
+    this._set("keT", `Kessel ${T(ke)}`);
+    this._set("veT", vtxt ? (wwMode ? "Ventil → Speicher" : "Ventil → Heizkreis") : "Ventil –");
+    this._set("spT", T(sp)); this._set("ssT", ss != null ? `Soll ${fmt(ss, 0)} °C` : "Soll – °C");
+    this._set("vlT", `Vorlauf ${T(vl)}`); this._set("rlT", `Rücklauf ${T(rl)}`);
+    this._set("spzT", spz != null ? `Δ ${fmt(spz, 1)} K` : "Δ –");
+    this._set("wwT", `Warmwasser ${T(ww)}`); this._set("zkT", `Zirkulation ${T(zk)}`); this._set("kwT", `Kaltwasser ${T(kw)}`);
+    const gz = n("gas"), g0 = this._g0 ? this._g0.v : null, gh = gz != null && g0 != null ? Math.max(0, gz - g0) : null;
+    this._set("gzT", gz != null ? fmt(gz, 2) : "–");
+    this._set("ghT", gh != null ? `heute ${fmt(gh, 2)} m³` : "heute –");
+    const rs = c.roh && this._hass.states[c.roh], stc = rs && rs.attributes ? rs.attributes.stoerung : undefined;
+    const vb = c.verbindung && this._hass.states[c.verbindung];
+    const offl = (vb && vb.state === "off") || !rs || ["unknown", "unavailable"].includes(rs.state);
+    if (stc != null && stc !== "") { this._lastMood = Number(stc) === 0 ? "h" : "s"; this._lastStc = stc; }
+    const mood = this._lastMood || "n";
+    this._q("smC").style.fill = { h: "#66bb6a", s: "#ef5350", n: "#bdbdbd" }[mood];
+    this._q("smM").setAttribute("d", { h: "M-6,3 Q0,9 6,3", s: "M-6,7 Q0,1 6,7", n: "M-6,5 H6" }[mood]);
+    this._set("smTi", (mood === "h" ? "Therme: keine Störung" : mood === "s" ? `Therme: Störung ${this._lastStc}` : "Therme: noch keine Daten (Optolink?)")
+      + (offl && mood !== "n" ? " · letzter Stand, Optolink gerade getrennt" : ""));
+    const ti = n("innen");
+    this._set("inT", `Innen ${T(ti)}`); this._set("auT", `Außen ${T(au)}`);
+    const pa = (rs && rs.attributes) || {}, jetzt = new Date();
+    const phz = c.prog_heiz || pa.prog_hz, pww = c.prog_ww || pa.prog_ww;
+    this._sym("hz", progAn(phz, jetzt), "Heizung: Normalbetrieb", `Heizung: Absenkung${pa.raum_red != null ? " (" + pa.raum_red + " °C)" : ""}`, phz);
+    this._sym("ww", progAn(pww, jetzt), "Warmwasser: freigegeben", "Warmwasser: aus", pww);
+    this._q("gpB").classList.toggle("on", brenner);
+    this._q("gpF").classList.toggle("on", brenner);
+    const gw = this._q("gw"); gw.classList.toggle("on", brenner);
+    if (brenner) gw.style.animationDuration = (3.2 - 2.4 * Math.min(1, Math.max(0, (le != null ? le : 30) / 100))).toFixed(2) + "s";
+    const st = heizFlow ? "Heizkreis läuft" : ladung ? "Speicher wird geladen" : brenner ? "Brenner an" : !phOk && has(c.pumpe) ? "Pumpenstatus unbekannt" : "Heizkreis steht";
+    this._set("sub", [mood === "s" ? `Störung ${this._lastStc}` : null, st, zapfen ? "Zapfung erkannt (Kaltwasser fällt)" : null,
+      zirkEst ? "Zirkulation aus Temperatur geschätzt" : null].filter(Boolean).join(" · "));
+  }
+}
+const EA = (name, label) => ({ name, label, selector: { entity: {} } });
+REG.modules["heiz-schema"] = HeizSchema;
+REG.req = REG.req || {}; REG.req["heiz-schema"] = ["vorlauf", "ruecklauf"]; REG.req["heiz-kurve"] = ["soll", "aussen"];
+REG.editors["heiz-schema"] = {
+  label: "Heizung: Anlagen-Schema (Heizkreis & Trinkwasser)", group: "Heizung", groupIcon: "mdi:radiator",
+  fields: [E("vorlauf", "Vorlauf"), E("ruecklauf", "Rücklauf"), E("spreizung", "Spreizung (leer = Vorlauf − Rücklauf)"),
+    E("warmwasser", "Warmwasser-Rohr"), E("zirkulation", "Zirkulation"), E("kaltwasser", "Kaltwasser"),
+    E("speicher", "Speichertemperatur"), E("speicher_soll", "Speicher-Soll"), E("kessel", "Kesseltemperatur"),
+    E("leistung", "Brennerleistung %"), E("aussen", "Außentemperatur"), EA("brenner", "Brenner (an/aus)"),
+    EA("pumpe", "Heizkreispumpe (an/aus)"), EA("ventil", "Umschaltventil (Text)"),
+    EA("zirk_pumpe", "Zirkulationspumpe (optional – leer = aus Temperatur geschätzt)"), EA("zapfung", "Warmwasser-Zapfung (an/aus, optional – leer = aus Kaltwasser-Abfall im Browser)"), E("gas", "Gaszähler (kumuliert, m³)"), E("innen", "Innentemperatur (Ø beheizte Räume)"),
+    E("roh", "Rohdaten (Attribut stoerung, 0 = keine)"), EA("verbindung", "Optolink-Verbindung (an/aus)"),
+    { name: "prog_heiz", label: "Heiz-Zeitprogramm überschreiben (leer = aus Rohdaten, z. B. 08:00-22:00)", selector: { text: {} } },
+    { name: "prog_ww", label: "WW-Zeitprogramm überschreiben (leer = aus Rohdaten, z. B. 07:00-21:00)", selector: { text: {} } }],
+  blank: () => ({ type: "heiz-schema" }),
+};
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const P = customElements.get("energie-atlas").prototype;
-  if (P.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(P, "hass");
-  if (!d || !d.set) return;
-  P.__regHook = true;
-  Object.defineProperty(P, "hass", {
-    configurable: true, get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-klima ===== */
 /* energie-atlas-klima – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
 const COMPACT_W = 560;
 const st = (h, id) => (h && id && h.states[id]) || null;
 const num = (h, id) => { const s = st(h, id); if (!s) return null; const v = parseFloat(s.state); return isNaN(v) ? null : v; };
@@ -7086,6 +7254,7 @@ const ramp = (stops, v) => {
 const IN = [[14, "#2f5fd0"], [17, "#4aa3e0"], [19, "#46b8b0"], [20.5, "#3fae5a"], [22.5, "#3fae5a"], [24, "#e3b02f"], [26, "#e0702a"], [28, "#c0392b"]];
 const OUT = [[-10, "#5a3fd8"], [0, "#2f5fd0"], [8, "#4aa3e0"], [15, "#46b8b0"], [20, "#3fae5a"], [25, "#e3b02f"], [30, "#e0702a"], [35, "#c0392b"]];
 const tCol = (v, out) => ramp(out ? OUT : IN, v);
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
 
 const roomInfo = (h, r, fl, c) => {
   const sT = st(h, r.temp), t = num(h, r.temp), rh = num(h, r.hum), bat = r.bat ? num(h, r.bat) : null;
@@ -7104,32 +7273,32 @@ const roomInfo = (h, r, fl, c) => {
 const HUMTXT = { ok: "ok", warn: "erhöht", bad: "Schimmel!", dry: "trocken", na: "–" };
 const HC = { ok: "#2e9d3a", warn: "#e0a000", bad: "#c0392b", dry: "#e07000", na: "#9e9e9e" };
 
-const R = (name, icon, id, bat = true) => ({ name, icon, temp: `sensor.${id}_temperatur`, hum: `sensor.${id}_luftfeuchtigkeit`, bat: bat ? `sensor.${id}_batterie` : "" });
+const R = (name, icon) => ({ name, icon, temp: "", hum: "", bat: "" });
 const FLOORS = [
   { name: "Obergeschoss", short: "OG", icon: "mdi:home-floor-1", rooms: [
-    R("Kind Schlaf", "mdi:bed-single", "kind_schlaf"), R("Kind EDV", "mdi:desktop-tower-monitor", "kind_edv"), R("Umkleide", "mdi:hanger", "umkleide"),
-    R("Schlafzimmer", "mdi:bed-king", "schlaf_eltern"), R("Flur Oben", "mdi:stairs", "flur_oben")] },
+    R("Kinderzimmer", "mdi:bed-single"), R("Arbeitszimmer", "mdi:desktop-tower-monitor"), R("Umkleide", "mdi:hanger"),
+    R("Schlafzimmer", "mdi:bed-king"), R("Flur Oben", "mdi:stairs")] },
   { name: "Erdgeschoss", short: "EG", icon: "mdi:home-floor-0", rooms: [
-    R("Küche", "mdi:silverware-fork-knife", "kuche"), R("Wohnzimmer", "mdi:sofa", "wohnzimmer"), R("HWR", "mdi:washing-machine", "hwk"),
-    R("Flur", "mdi:door-open", "flur_eg"), R("Aquarium", "mdi:fishbowl", "aquarium")] },
+    R("Küche", "mdi:silverware-fork-knife"), R("Wohnzimmer", "mdi:sofa"), R("HWR", "mdi:washing-machine"),
+    R("Flur", "mdi:door-open"), R("Aquarium", "mdi:fishbowl")] },
   { name: "Keller", short: "KG", icon: "mdi:home-floor-negative-1", basement: true, rooms: [
-    R("Flur Keller", "mdi:stairs-down", "flur_keller"), R("Heizung", "mdi:radiator", "heizung"), R("Party Keller", "mdi:party-popper", "party_keller"),
-    R("Werkzeug", "mdi:hammer-wrench", "venus_temperatur"), R("Technik", "mdi:server", "tz3000_xr3htd96_ts0201")] },
+    R("Flur Keller", "mdi:stairs-down"), R("Heizung", "mdi:radiator"), R("Party Keller", "mdi:party-popper"),
+    R("Werkstatt", "mdi:hammer-wrench"), R("Technik", "mdi:server")] },
   { name: "Draußen", short: "AUSSEN", icon: "mdi:tree", outdoor: true, rooms: [
-    R("Pavillon", "mdi:umbrella-outline", "pavilion"), R("Schuppen", "mdi:warehouse", "schuppen"), R("Nebengebäude", "mdi:greenhouse", "gewachshaus"),
-    R("Garage", "mdi:garage", "garage"), R("Carport", "mdi:car", "carport")] },
+    R("Pavillon", "mdi:umbrella-outline"), R("Schuppen", "mdi:warehouse"), R("Nebengebäude", "mdi:greenhouse"),
+    R("Garage", "mdi:garage"), R("Carport", "mdi:car")] },
 ];
 const OUTREF = { outdoor_temp: "", outdoor_hum: "", outdoor_dew: "" };
 const LIMITS = { hum_warn: 60, hum_bad: 70, hum_dry: 35, bat_warn: 30, stale_h: 12 };
 
 const BASE_CSS = `
   :host { display:block; }
-  .glass { color:#000; box-sizing:border-box; height:100%;
+  .glass { color:var(--ea-text,#000); box-sizing:border-box; height:100%;
     font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; margin-bottom:10px; }
-  .title ha-icon { --mdc-icon-size: 20px; color:#000080; }
+  .title ha-icon { --mdc-icon-size: 20px; color:var(--ea-akzent,#000080); }
   .sub { font-size:11px; opacity:.6; text-align:center; margin-top:6px; }
-  .inner { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; }
+  .inner { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; }
   .num { font-variant-numeric: tabular-nums; }
   .err { color:#a11a1a; font-size:13px; }
   .load { opacity:.6; font-size:13px; text-align:center; padding:12px; }
@@ -7137,47 +7306,19 @@ const BASE_CSS = `
   .kv { font-size:18px; font-weight:700; }
   .pills { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; }
   .pill { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:12px; font-size:12px; font-weight:600;
-    background: rgba(255,255,255,0.45); border:1px solid rgba(255,255,255,0.45); white-space:nowrap; }
+    background: rgba(var(--ea-krgb,255,255,255),0.45); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.45); white-space:nowrap; }
   .pill ha-icon { --mdc-icon-size:15px; }
   .pill.ok { color:#1b6b1b; } .pill.warn { color:#a35200; } .pill.bad { color:#a11a1a; background: rgba(255,205,205,0.6); } .pill.dry { color:#a35200; }
   .box { padding:8px 10px; display:flex; flex-direction:column; min-width:0; }
   .box .kv { font-size:16px; }
-  .kpis { display:grid; grid-template-columns: repeat(6, 1fr); gap:8px; margin-bottom:12px; }
+  .kpis { display:grid; grid-template-columns: repeat(var(--k,6), 1fr); gap:8px; margin-bottom:12px; }
   .compact .kpis { grid-template-columns: repeat(2, 1fr); }
 `;
 
 /* ---------- Modul-Basis (Atlas-Schnittstelle) ---------- */
-class KlBase {
-  constructor(c, el) {
-    const K = this.constructor;
-    this._config = JSON.parse(JSON.stringify({ ...(K.defaults || {}), ...(c || {}) }));
-    this.el = el;
-    this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${BASE_CSS}${K.css || ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
-    this._dirty = true;
-    if (window.ResizeObserver) {
-      this._ro = new ResizeObserver((e) => {
-        const w = Math.round(e[0].contentRect.width);
-        if (w > 0 && Math.abs(w - (this._w || 0)) > 12) { const wasC = this._compact(); this._w = w; if (wasC !== this._compact()) this._dirty = true; this._update(true); }
-      });
-      this._ro.observe(el);
-    }
-  }
-  set hass(h) { this._hass = h; if (!this._last || Date.now() - this._last > (this.constructor.throttle || 5000)) this._update(false); }
-  _alive() {
-    if (this.el.isConnected) { this._seen = true; return true; }
-    if (this._seen && !this._gone) { this._gone = true; if (this._ro) this._ro.disconnect(); }
-    return !this._seen;
-  }
-  _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
-  get box() { return this.shadowRoot.querySelector(".glass"); }
-  $(id) { return this.shadowRoot.getElementById(id); }
-  _update(force) {
-    if (!this._hass || !this._alive()) return;
-    this._last = Date.now();
-    this.box.classList.toggle("compact", this._compact());
-    try { this.update(force); } catch (e) { this.box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; this._dirty = true; }
-  }
+class KlBase extends REG.util.GlassBase {
+  static get baseCss() { return BASE_CSS; }
+  static get throttle() { return 5000; }
   /* Stundenwerte (Statistik, Fallback: Verlauf). Punkte aus der Statistik tragen s:true (fuer Lueckenerkennung) */
   async _history(ids, hours = 24) {
     const end = new Date(), start = new Date(end.getTime() - hours * 3600e3);
@@ -7199,20 +7340,15 @@ class KlBase {
         const hs = await this._hass.callWS({ type: "history/history_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
           entity_ids: miss, minimal_response: true, no_attributes: true, significant_changes_only: false });
         for (const id of miss) {
-          const pts = (hs[id] || []).map((p) => ({ t: (p.lu || p.lc || 0) * 1000, v: parseFloat(p.s) })).filter((p) => !isNaN(p.v));
-          if (pts.length) out[id] = pts.map((p) => ({ ...p, lo: p.v, hi: p.v }));
+          /* unavailable/unknown nicht ueberbruecken: der naechste echte Punkt beginnt ein neues Segment (b:true) */
+          const pts = []; let br = false;
+          for (const p of hs[id] || []) { const v = parseFloat(p.s); if (isNaN(v)) { br = true; continue; } pts.push({ t: (p.lu || p.lc || 0) * 1000, v, lo: v, hi: v, b: br }); br = false; }
+          if (pts.length) out[id] = pts;
         }
       } catch (e) { /* ohne Verlauf */ }
     }
     return out;
   }
-  async _load(fn) {
-    if (this._loading) { this._again = true; return; }
-    this._loading = true;
-    try { await fn(); this._err = null; } catch (e) { this._err = e.message || String(e); }
-    finally { this._at = Date.now(); this._loading = false; if (this._again) { this._again = false; this._load(fn); } else this._draw(); }
-  }
-  _draw() {}
 }
 
 /* ===================================================================== */
@@ -7247,8 +7383,10 @@ class KlHouse extends KlBase {
       background: linear-gradient(160deg, color-mix(in srgb, var(--c) 42%, rgba(255,255,255,.55)), color-mix(in srgb, var(--c) 22%, rgba(255,255,255,.25)));
       border:1px solid rgba(255,255,255,.55); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 30%, transparent); transition: transform .15s; }
     .tile:hover { transform: translateY(-2px); }
+    .rooms > .tile { background: linear-gradient(160deg, color-mix(in srgb, var(--c) 42%, rgba(255,255,255,.55)), color-mix(in srgb, var(--c) 22%, rgba(255,255,255,.25))) !important;
+      border-color: rgba(255,255,255,.55) !important; backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
     .tile .nm { display:flex; align-items:center; gap:4px; font-size:11px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .tile .nm ha-icon { --mdc-icon-size:14px; flex:none; color:#000080; }
+    .tile .nm ha-icon { --mdc-icon-size:14px; flex:none; color:var(--ea-akzent,#000080); }
     .tile .t { font-size:20px; font-weight:800; line-height:1.15; } .tile .t small { font-size:11px; font-weight:600; opacity:.7; }
     .tile .h { font-size:11px; display:flex; align-items:center; gap:4px; }
     .tile .h i { width:7px; height:7px; border-radius:50%; display:inline-block; }
@@ -7260,7 +7398,7 @@ class KlHouse extends KlBase {
     .yard { border-radius:12px; overflow:hidden; border:1px solid rgba(255,255,255,.35);
       background: linear-gradient(180deg, rgba(120,180,240,.30), rgba(160,210,250,.14) 60%, rgba(76,140,60,.25)); }
     .yard .yh { display:flex; align-items:center; gap:10px; padding:10px 12px 4px; }
-    .yard .yh ha-icon { --mdc-icon-size:30px; color:#000080; }
+    .yard .yh ha-icon { --mdc-icon-size:30px; color:var(--ea-akzent,#000080); }
     .yard .yh .big { font-size:26px; font-weight:800; line-height:1; } .yard .yh .big small { font-size:13px; opacity:.7; }
     .yard .ys { font-size:12px; padding:0 12px 6px; opacity:.85; }
     .yard .rooms { grid-template-columns: repeat(2, 1fr); }
@@ -7291,19 +7429,23 @@ class KlHouse extends KlBase {
         <div class="fl2">${flags.join("")}</div>
         <div class="nm"><ha-icon icon="${esc(x.r.icon || "mdi:thermometer")}"></ha-icon>${esc(x.r.name)}</div>
         <div class="t num">${fmtN(x.t)}<small> °C</small></div>
-        <div class="h num">${x.out ? "" : `<i style="background:${HC[x.hum]}"></i>`}${fmtN(x.rh, 0)} %${x.dp != null ? ` · Tp ${fmtN(x.dp, 0)}°` : ""}</div></div>`;
+        ${isSet(x.r.hum) ? `<div class="h num">${x.out ? "" : `<i style="background:${HC[x.hum]}"></i>`}${fmtN(x.rh, 0)} %${x.dp != null ? ` · Tp ${fmtN(x.dp, 0)}°` : ""}</div>` : ""}</div>`;
     };
     const avg = (a) => { const v = a.filter((x) => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
     const floorHtml = (f) => `<div class="fl"><div class="fh"><ha-icon icon="${esc(f.fl.icon || "mdi:home")}"></ha-icon><b>${esc(f.fl.short || f.fl.name)}</b>
-      <span class="num" style="color:${tCol(avg(f.rs.map((x) => x.t)))}">Ø ${fmtN(avg(f.rs.map((x) => x.t)))}°</span><span class="num">${fmtN(avg(f.rs.map((x) => x.rh)), 0)} %</span></div>
+      <span class="num" style="color:${tCol(avg(f.rs.map((x) => x.t)))}">Ø ${fmtN(avg(f.rs.map((x) => x.t)))}°</span>${f.rs.some((x) => x.t == null) ? `<span class="kl num" title="${esc("ohne Daten: " + f.rs.filter((x) => x.t == null).map((x) => x.r.name).join(", "))}">${f.rs.filter((x) => x.t != null).length}/${f.rs.length}</span>` : ""}${f.rs.some((x) => isSet(x.r.hum)) ? `<span class="num">${fmtN(avg(f.rs.map((x) => x.rh)), 0)} %</span>` : ""}</div>
       <div class="rooms" style="--n:${Math.max(1, f.rs.length)}">${f.rs.map(tile).join("")}</div></div>`;
     const up = floors.filter((f) => !f.fl.outdoor && !f.fl.basement), down = floors.filter((f) => f.fl.basement), yard = floors.filter((f) => f.fl.outdoor);
     this.$("house").innerHTML = `<div class="roof"><div class="chimney"></div><div class="lbl">${esc(c.name)}</div></div>
       <div class="walls">${up.map(floorHtml).join("")}</div><div class="ground"></div>${down.length ? `<div class="bsmt">${down.map(floorHtml).join("")}</div>` : ""}`;
-    const ot = num(h, c.outdoor_temp), oh = num(h, c.outdoor_hum), od = c.outdoor_dew ? num(h, c.outdoor_dew) : dewp(ot, oh);
-    this.$("yard").innerHTML = `<div class="yard"><div class="yh" data-e="${esc(c.outdoor_temp)}"><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon>
-      <div><div class="big num" style="color:${tCol(ot, true)}">${fmtN(ot)}<small> °C</small></div><div class="kl">Wetterstation</div></div></div>
-      <div class="ys num">${fmtN(oh, 0)} % rF · Taupunkt ${fmtN(od)} °C · ${fmtN(absH(ot, oh))} g/m³</div>
+    const oT = isSet(c.outdoor_temp), oH = isSet(c.outdoor_hum), oD = isSet(c.outdoor_dew);
+    const ot = num(h, c.outdoor_temp), oh = num(h, c.outdoor_hum), od = oD ? num(h, c.outdoor_dew) : dewp(ot, oh);
+    const ysTxt = [oH ? `${fmtN(oh, 0)} % rF` : null, oD || (oT && oH) ? `Taupunkt ${fmtN(od)} °C` : null, oT && oH ? `${fmtN(absH(ot, oh))} g/m³` : null].filter(Boolean).join(" · ");
+    const yOn = oT || oH || yard.length > 0;
+    const wrp = this.shadowRoot.querySelector(".wrap"); if (wrp) wrp.style.gridTemplateColumns = yOn ? "" : "1fr";
+    this.$("yard").innerHTML = !yOn ? "" : `<div class="yard">${oT ? `<div class="yh" data-e="${esc(c.outdoor_temp)}"><ha-icon icon="mdi:weather-partly-cloudy"></ha-icon>
+      <div><div class="big num" style="color:${tCol(ot, true)}">${fmtN(ot)}<small> °C</small></div><div class="kl">Wetterstation</div></div></div>` : ""}
+      ${ysTxt ? `<div class="ys num">${ysTxt}</div>` : ""}
       ${yard.map((f) => `<div class="rooms">${f.rs.map(tile).join("")}</div>`).join("")}</div>`;
     const ins = floors.filter((f) => !f.fl.outdoor).flatMap((f) => f.rs).filter((x) => x.t != null);
     const all = floors.flatMap((f) => f.rs);
@@ -7312,17 +7454,20 @@ class KlHouse extends KlBase {
     const bats = all.filter((x) => x.bat != null), bmin = bats.reduce((a, x) => (!a || x.bat < a.bat ? x : a), null);
     const k = (l, v, s, col, e) => `<div class="inner box"${e ? ` data-e="${esc(e)}" style="cursor:pointer"` : ""}><span class="kl">${l}</span><span class="kv num" ${col ? `style="color:${col}"` : ""}>${v}</span><span class="kl num" style="font-size:11px">${s}</span></div>`;
     const ai = avg(ins.map((x) => x.t));
+    const anyH = all.some((x) => isSet(x.r.hum)), anyB = all.some((x) => isSet(x.r.bat));
+    this.$("kpi").style.setProperty("--k", String(3 + (anyH ? 1 : 0) + (anyB ? 1 : 0) + (oT ? 1 : 0)));
     this.$("kpi").innerHTML =
-      k("Ø innen", `${fmtN(ai)} °C`, `${fmtN(avg(ins.map((x) => x.rh)), 0)} % rF · ${ins.length} Räume`, tCol(ai)) +
+      k("Ø innen", `${fmtN(ai)} °C`, `${anyH ? fmtN(avg(ins.map((x) => x.rh)), 0) + " % rF · " : ""}${ins.length} Räume`, tCol(ai)) +
       k("Wärmster Raum", hot ? `${fmtN(hot.t)} °C` : "–", hot ? esc(hot.r.name) : "", hot && hot.col, hot && hot.r.temp) +
       k("Kältester Raum", cold ? `${fmtN(cold.t)} °C` : "–", cold ? esc(cold.r.name) : "", cold && cold.col, cold && cold.r.temp) +
-      k("Feuchte ≥ " + (c.hum_warn || 60) + " %", `${wet.length}`, wet.filter((x) => x.hum === "bad").length + ` davon ≥ ${c.hum_bad || 70} %`, wet.some((x) => x.hum === "bad") ? "#c0392b" : wet.length ? "#a35200" : "#1b6b1b") +
-      k("Batterie min.", bmin ? `${fmtN(bmin.bat, 0)} %` : "–", bmin ? esc(bmin.r.name) : "", bmin && bmin.batLow ? "#c0392b" : "#1b6b1b", bmin && bmin.r.bat) +
-      k("Innen − Außen", ai != null && ot != null ? `${ai - ot >= 0 ? "+" : ""}${fmtN(ai - ot)} K` : "–", `Außen ${fmtN(ot)} °C`, "#000080");
+      (anyH ? k("Feuchte ≥ " + (c.hum_warn || 60) + " %", `${wet.length}`, wet.filter((x) => x.hum === "bad").length + ` davon ≥ ${c.hum_bad || 70} %`, wet.some((x) => x.hum === "bad") ? "#c0392b" : wet.length ? "#a35200" : "#1b6b1b") : "") +
+      (anyB ? k("Batterie min.", bmin ? `${fmtN(bmin.bat, 0)} %` : "–", bmin ? esc(bmin.r.name) : "", bmin && bmin.batLow ? "#c0392b" : "#1b6b1b", bmin && bmin.r.bat) : "") +
+      (oT ? k("Innen − Außen", ai != null && ot != null ? `${ai - ot >= 0 ? "+" : ""}${fmtN(ai - ot)} K` : "–", `Außen ${fmtN(ot)} °C`, "var(--ea-akzent,#000080)") : "");
     const iss = [];
     for (const x of all) {
       if (x.na) iss.push(`<span class="pill bad" data-e="${esc(x.r.temp)}"><ha-icon icon="mdi:lan-disconnect"></ha-icon>${esc(x.r.name)}: keine Daten</span>`);
       else if (x.stale) iss.push(`<span class="pill warn" data-e="${esc(x.r.temp)}"><ha-icon icon="mdi:clock-alert-outline"></ha-icon>${esc(x.r.name)}: seit ${ago(x.age)} still</span>`);
+      if (!x.na && isSet(x.r.hum) && x.rh == null) iss.push(`<span class="pill warn" data-e="${esc(x.r.hum)}"><ha-icon icon="mdi:water-off"></ha-icon>${esc(x.r.name)}: Feuchte ohne Daten</span>`);
       if (x.batLow) iss.push(`<span class="pill bad" data-e="${esc(x.r.bat)}"><ha-icon icon="mdi:battery-alert-variant-outline"></ha-icon>${esc(x.r.name)}: Batterie ${fmtN(x.bat, 0)} %</span>`);
       if (!x.out && x.hum === "bad") iss.push(`<span class="pill bad" data-e="${esc(x.r.hum)}"><ha-icon icon="mdi:water-alert"></ha-icon>${esc(x.r.name)}: ${fmtN(x.rh, 0)} % rF</span>`);
       if (!x.out && x.hum === "dry") iss.push(`<span class="pill dry" data-e="${esc(x.r.hum)}"><ha-icon icon="mdi:water-off-outline"></ha-icon>${esc(x.r.name)}: trocken ${fmtN(x.rh, 0)} %</span>`);
@@ -7351,7 +7496,7 @@ class KlFloors extends KlBase {
     .row.na { filter: grayscale(1); opacity:.6; }
     .ic { width:32px; height:32px; border-radius:50%; display:flex; align-items:center; justify-content:center;
       background: radial-gradient(circle at 35% 30%, #fff, var(--c) 130%); }
-    .ic ha-icon { --mdc-icon-size:18px; color:#000080; }
+    .ic ha-icon { --mdc-icon-size:18px; color:var(--ea-akzent,#000080); }
     .nm { min-width:0; } .nm b { display:block; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .nm span { font-size:11px; opacity:.72; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:block; }
     .sp { display:flex; flex-direction:column; align-items:stretch; }
@@ -7360,7 +7505,7 @@ class KlFloors extends KlBase {
     .tv { text-align:right; font-size:20px; font-weight:800; line-height:1; white-space:nowrap; }
     .tv small { font-size:11px; font-weight:600; opacity:.7; } .tv .tr { font-size:14px; margin-left:2px; }
     .hv { display:flex; flex-direction:column; gap:3px; }
-    .hv .hb { height:6px; border-radius:3px; background: rgba(0,0,0,.08); position:relative; overflow:hidden; }
+    .hv .hb { height:6px; border-radius:3px; background: var(--ea-tr,rgba(0,0,0,.08)); position:relative; overflow:hidden; }
     .hv .hb i { position:absolute; left:0; top:0; bottom:0; border-radius:3px; }
     .hv .hl { display:flex; justify-content:space-between; font-size:11px; } .hv .hl b { font-size:13px; }
     .bt { text-align:center; font-size:11px; line-height:1.1; } .bt ha-icon { --mdc-icon-size:18px; display:block; margin:0 auto; }
@@ -7396,19 +7541,20 @@ class KlFloors extends KlBase {
       const rs = (fl.rooms || []).map((r) => roomInfo(h, r, fl, cfg));
       const avg = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
       const at = avg(rs.filter((x) => x.t != null).map((x) => x.t)), ar = avg(rs.filter((x) => x.rh != null).map((x) => x.rh));
-      avgEl.innerHTML = `<span>Ø <b style="color:${tCol(at, fl.outdoor)}">${fmtN(at)} °C</b></span><span>Ø <b>${fmtN(ar, 0)} %</b></span>`;
+      const nT = rs.filter((x) => x.t != null).length;
+      avgEl.innerHTML = `<span>Ø <b style="color:${tCol(at, fl.outdoor)}">${fmtN(at)} °C</b>${nT < rs.length ? ` <span class="kl" title="${esc("ohne Daten: " + rs.filter((x) => x.t == null).map((x) => x.r.name).join(", "))}">${nT}/${rs.length}</span>` : ""}</span>${rs.some((x) => isSet(x.r.hum)) ? `<span>Ø <b>${fmtN(ar, 0)} %</b></span>` : ""}`;
       const spark = (x) => {
         const p = hist[x.r.temp];
         if (!p || p.length < 2) return { svg: `<svg viewBox="0 0 100 26"></svg>`, lo: null, hi: null, tr: null };
         const lo = Math.min(...p.map((q) => q.lo)), hi = Math.max(...p.map((q) => q.hi)), rg = Math.max(0.6, hi - lo);
         const t0 = Date.now() - hrs * 3600e3, t1 = Date.now();
-        const pts = p.map((q) => [Math.max(0, ((q.t - t0) / (t1 - t0)) * 100), 24 - ((q.v - lo) / rg) * 22, q.t, q.s]);
+        const pts = p.map((q) => [Math.max(0, ((q.t - t0) / (t1 - t0)) * 100), 24 - ((q.v - lo) / rg) * 22, q.t, q.s, q.b]);
         /* Luecken (nur Statistik-Stundenwerte): Abstand > 90 min trennt die Linie */
         const segs = []; let cur = [];
-        for (const q of pts) { if (cur.length && q[3] && q[2] - cur[cur.length - 1][2] > 90 * 60e3) { segs.push(cur); cur = []; } cur.push(q); }
+        for (const q of pts) { if (cur.length && (q[4] || (q[3] && q[2] - cur[cur.length - 1][2] > 90 * 60e3))) { segs.push(cur); cur = []; } cur.push(q); }
         if (cur.length) segs.push(cur);
         const ln = (s) => s.map((q, j) => `${j ? "L" : "M"}${q[0].toFixed(1)},${q[1].toFixed(1)}`).join("") + (s.length === 1 ? "h0.1" : "");
-        const id = "g" + Math.random().toString(36).slice(2, 7);
+        const id = "g" + i + "_" + String(x.r.temp || "").replace(/[^a-z0-9]/gi, "");
         const fill = segs.filter((s) => s.length > 1).map((s) => `${ln(s)}L${s[s.length - 1][0].toFixed(1)},26L${s[0][0].toFixed(1)},26Z`).join("");
         const ref = p.filter((q) => q.t <= Date.now() - 3 * 3600e3 + 1800e3).pop();
         const tr = ref && x.t != null ? x.t - ref.v : null;
@@ -7416,11 +7562,11 @@ class KlFloors extends KlBase {
           <stop offset="0" stop-color="${x.col}" stop-opacity=".45"/><stop offset="1" stop-color="${x.col}" stop-opacity="0"/></linearGradient></defs>
           <path d="${fill}" fill="url(#${id})"/><path d="${segs.map(ln).join("")}" fill="none" stroke="${x.col}" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>` };
       };
-      rowsEl.innerHTML = rs.map((x) => {
+      const rowsHtml = rs.map((x) => {
         const s = spark(x);
         const arrow = s.tr == null ? "" : s.tr > 0.3 ? `<span class="tr" style="color:#c0392b" title="+${fmtN(s.tr)} K in 3 h">↗</span>` : s.tr < -0.3 ? `<span class="tr" style="color:#1d4fb0" title="${fmtN(s.tr)} K in 3 h">↘</span>` : `<span class="tr" style="opacity:.5" title="stabil">→</span>`;
         const sub = x.na ? `<span style="color:#a11a1a">keine Daten</span>` : x.stale ? `<span style="color:#a35200">seit ${ago(x.age)} kein Wert</span>`
-          : `<span class="num">Taupunkt ${fmtN(x.dp)} ° · ${fmtN(x.ah)} g/m³</span>`;
+          : !isSet(x.r.hum) ? "" : `<span class="num">Taupunkt ${fmtN(x.dp)} ° · ${fmtN(x.ah)} g/m³</span>`;
         const bcol = x.bat == null ? "#9e9e9e" : x.batLow ? "#c0392b" : x.bat < 60 ? "#a35200" : "#1b6b1b";
         const bicon = x.bat == null ? "mdi:battery-unknown" : x.batLow ? "mdi:battery-alert-variant-outline" : `mdi:battery${x.bat >= 95 ? "" : "-" + Math.max(10, Math.round(x.bat / 10) * 10)}`;
         const hcol = x.out ? "#4aa3e0" : HC[x.hum];
@@ -7429,10 +7575,11 @@ class KlFloors extends KlBase {
           <div class="nm"><b>${esc(x.r.name)}</b>${sub}</div>
           <div class="sp">${s.svg}<div class="mm num"><span>↓${fmtN(s.lo)}</span><span>${hrs} h</span><span>↑${fmtN(s.hi)}</span></div></div>
           <div class="tv num" style="color:${x.col}">${fmtN(x.t)}<small>°</small>${arrow}</div>
-          <div class="hv" title="${x.out ? "" : HUMTXT[x.hum]}"${x.r.hum ? ` data-e="${esc(x.r.hum)}"` : ""}><div class="hl num"><b>${fmtN(x.rh, 0)} %</b><span style="color:${hcol}">${x.out ? "rF" : HUMTXT[x.hum]}</span></div>
-            <div class="hb"><i style="width:${Math.min(100, x.rh || 0)}%;background:${hcol}"></i></div></div>
-          <div class="bt" style="color:${bcol}"${x.r.bat ? ` data-e="${esc(x.r.bat)}"` : ""}><ha-icon icon="${bicon}"></ha-icon><span class="num">${x.bat == null ? "–" : fmtN(x.bat, 0) + "%"}</span></div></div>`;
+          ${isSet(x.r.hum) ? `<div class="hv" title="${x.out ? "" : HUMTXT[x.hum]}"${x.r.hum ? ` data-e="${esc(x.r.hum)}"` : ""}><div class="hl num"><b>${fmtN(x.rh, 0)} %</b><span style="color:${hcol}">${x.out ? "rF" : HUMTXT[x.hum]}</span></div>
+            <div class="hb"><i style="width:${Math.min(100, x.rh || 0)}%;background:${hcol}"></i></div></div>` : "<div></div>"}
+          ${isSet(x.r.bat) ? `<div class="bt" style="color:${bcol}"${x.r.bat ? ` data-e="${esc(x.r.bat)}"` : ""}><ha-icon icon="${bicon}"></ha-icon><span class="num">${x.bat == null ? "–" : fmtN(x.bat, 0) + "%"}</span></div>` : "<div></div>"}</div>`;
       }).join("");
+      if (rowsEl.__h !== rowsHtml) { rowsEl.__h = rowsHtml; rowsEl.innerHTML = rowsHtml; }
     });
   }
 }
@@ -7455,9 +7602,9 @@ class KlAir extends KlBase {
     .br { display:grid; grid-template-columns: 112px 1fr 92px; align-items:center; gap:8px; padding:3px 4px; font-size:12px; cursor:pointer; }
     .compact .br { grid-template-columns: 90px 1fr 80px; }
     .br .n { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .br .trk { position:relative; height:12px; border-radius:6px; background: rgba(0,0,0,.07); }
+    .br .trk { position:relative; height:12px; border-radius:6px; background: var(--ea-tr,rgba(0,0,0,.07)); }
     .br .trk i { position:absolute; left:0; top:0; bottom:0; border-radius:6px; }
-    .br .trk .ol { position:absolute; top:-3px; bottom:-3px; width:2px; background:#000080; border-radius:1px; }
+    .br .trk .ol { position:absolute; top:-3px; bottom:-3px; width:2px; background:var(--ea-akzent,#000080); border-radius:1px; }
     .br .v { text-align:right; white-space:nowrap; }
     .fh { font-size:11px; font-weight:700; opacity:.7; text-transform:uppercase; letter-spacing:.04em; margin:8px 4px 2px; }
     .legend { display:flex; justify-content:center; gap:14px; flex-wrap:wrap; font-size:11px; margin-top:8px; }
@@ -7468,16 +7615,18 @@ class KlAir extends KlBase {
     const h = this._hass, c = this._config;
     if (this._dirty) { this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:window-open-variant"></ha-icon>${esc(c.name)}</div><div id="b"></div>`; this._dirty = false; }
     const ot = num(h, c.outdoor_temp), oh = num(h, c.outdoor_hum), oa = absH(ot, oh);
-    const floors = (c.floors || []).filter((f) => !f.outdoor).map((fl) => ({ fl, rs: (fl.rooms || []).map((r) => roomInfo(h, r, fl, {})).filter((x) => x.ah != null) }));
+    const miss = [];
+    const floors = (c.floors || []).filter((f) => !f.outdoor).map((fl) => ({ fl, rs: (fl.rooms || []).map((r) => roomInfo(h, r, fl, {})).filter((x) => { if (x.ah != null) return true; if (isSet(x.r.hum)) miss.push(x.r.name); return false; }) }));
     const all = floors.flatMap((f) => f.rs);
     const rate = (x) => (oa == null ? "na" : oa < x.ah - (c.delta || 1) ? (x.rh >= (c.min_rh || 55) ? "go" : "may") : oa > x.ah + 0.3 ? "no" : "eq");
     const COL = { go: "#2e9d3a", may: "#7fbf6a", eq: "#9e9e9e", no: "#c0392b", na: "#9e9e9e" };
     const go = all.filter((x) => rate(x) === "go"), no = all.filter((x) => rate(x) === "no");
     let vt, vs, vc, vi;
     if (oa == null) { vt = "Keine Außenwerte"; vs = "Wetterstation prüfen"; vc = "#9e9e9e"; vi = "mdi:help"; }
+    else if (!all.length) { vt = "Keine Innenwerte"; vs = "Raumsensoren prüfen"; vc = "#9e9e9e"; vi = "mdi:help"; }
     else if (go.length) { vt = `Lüften lohnt sich in ${go.length} ${go.length === 1 ? "Raum" : "Räumen"}`; vs = go.map((x) => x.r.name).join(", "); vc = "#2e9d3a"; vi = "mdi:window-open-variant"; }
     else if (no.length > all.length / 2) { vt = "Fenster besser zu"; vs = `Außenluft ist feuchter als in ${no.length} Räumen – Lüften bringt Feuchte ins Haus`; vc = "#c0392b"; vi = "mdi:window-closed-variant"; }
-    else { vt = "Kein Lüftungsbedarf"; vs = "Feuchte innen unauffällig oder kein Trocknungseffekt"; vc = "#000080"; vi = "mdi:check"; }
+    else { vt = "Kein Lüftungsbedarf"; vs = "Feuchte innen unauffällig oder kein Trocknungseffekt"; vc = "var(--ea-akzent,#000080)"; vi = "mdi:check"; }
     const mx = Math.max(12, oa || 0, ...all.map((x) => x.ah)) * 1.08;
     const bar = (x) => {
       const k = rate(x), d = oa == null ? null : x.ah - oa;
@@ -7494,8 +7643,8 @@ class KlAir extends KlBase {
       </div></div>
       <div class="inner bars">${floors.map((f) => `<div class="fh">${esc(f.fl.name)}</div>${f.rs.map(bar).join("")}`).join("")}</div>
       <div class="legend"><span><i style="background:${COL.go}"></i>lüften trocknet (rF ≥ ${c.min_rh || 55} %)</span><span><i style="background:${COL.may}"></i>würde trocknen</span>
-      <span><i style="background:${COL.eq}"></i>kein Effekt</span><span><i style="background:${COL.no}"></i>außen feuchter</span><span><i style="background:#000080;width:3px"></i>Außenluft</span></div>
-      <div class="sub">Vergleich der absoluten Feuchte (g Wasser pro m³ Luft). Grün: Außenluft mind. ${fmtN(c.delta || 1)} g/m³ trockener.</div>`;
+      <span><i style="background:${COL.eq}"></i>kein Effekt</span><span><i style="background:${COL.no}"></i>außen feuchter</span><span><i style="background:var(--ea-akzent,#000080);width:3px"></i>Außenluft</span></div>
+      <div class="sub">Vergleich der absoluten Feuchte (g Wasser pro m³ Luft). Grün: Außenluft mind. ${fmtN(c.delta || 1)} g/m³ trockener.${miss.length ? ` · ohne Daten: ${esc(miss.join(", "))}` : ""}</div>`;
   }
 }
 
@@ -7507,44 +7656,27 @@ const LIM = [f("hum_warn", "Feuchte erhöht ab (%)", NUM(30, 100)), f("hum_bad",
   f("bat_warn", "Batterie-Warnung unter (%)", NUM(0, 100)), f("stale_h", "Funkausfall nach (Stunden)", NUM(1, 72))];
 const LIST = [
   ["klima-house", KlHouse, "Klima: Haus", [f("name", "Titel", TXT), f("outdoor_temp", "Außentemperatur (Wetterstation)", ENT), f("outdoor_hum", "Außenfeuchte", ENT),
-    f("outdoor_dew", "Außen-Taupunkt (optional)", ENT), ...LIM, f("floors", "Etagen (YAML: name, short, icon, basement, outdoor, rooms[name, icon, temp, hum, bat])", OBJ)]],
+    f("outdoor_dew", "Außen-Taupunkt", ENT), ...LIM, f("floors", "Etagen (YAML: name, short, icon, basement, outdoor, rooms[name, icon, temp, hum, bat])", OBJ)]],
   ["klima-floors", KlFloors, "Klima: Etagen", [f("min_width", "Mindestbreite je Etage (px)", NUM(280, 1200, 10)), f("hours", "Verlauf (Stunden)", NUM(3, 168)), ...LIM,
     f("floors", "Etagen (YAML: name, icon, outdoor, hours, rooms[name, icon, temp, hum, bat])", OBJ)]],
   ["klima-air", KlAir, "Klima: Lüftungsberater", [f("name", "Titel", TXT), f("outdoor_temp", "Außentemperatur", ENT), f("outdoor_hum", "Außenfeuchte", ENT),
     f("min_rh", "Lüften empfehlen ab rF innen (%)", NUM(30, 100)), f("delta", "Mindest-Unterschied (g/m³)", NUM(0, 5, 0.1)),
     f("floors", "Etagen (YAML wie Haus, Außenbereiche werden ignoriert)", OBJ)]],
 ];
+REG.req = REG.req || {};
+REG.req["klima-house"] = ["floors"]; REG.req["klima-floors"] = ["floors"]; REG.req["klima-air"] = ["floors", "outdoor_temp", "outdoor_hum"];
 for (const [type, K, label, fields] of LIST) {
   REG.modules[type] = K;
   REG.editors[type] = { label, fields, blank: () => ({ type, ...JSON.parse(JSON.stringify(K.defaults)) }) };
 }
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const P = customElements.get("energie-atlas").prototype;
-  if (P.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(P, "hass");
-  if (!d || !d.set) return;
-  P.__regHook = true;
-  Object.defineProperty(P, "hass", {
-    configurable: true,
-    get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-wetter ===== */
 /* energie-atlas-wetter – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
 const C = { warm: "#d35400", cold: "#2980b9", rain: "#1e6fd9", navy: "#000080", press: "#104E8B", sun: "#f5b400", gust: "#8e44ad", tide: "#1f7fbf", ok: "#228b22", bad: "#b22222" };
 const COMPACT_W = 560;
 const DOW = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
@@ -7556,6 +7688,7 @@ const midnight = () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d;
 const ts = (v) => (typeof v === "number" ? v : Date.parse(v));
 const hm = (m) => { m = Math.max(0, Math.round(m)); return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}`; };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
 const tempColor = (t) => (t == null ? "#888" : t < 0 ? "#5b6dd9" : t < 8 ? C.cold : t < 16 ? "#16a085" : t < 24 ? "#e0a000" : C.warm);
 const DIRS16 = ["N", "NNO", "NO", "ONO", "O", "OSO", "SO", "SSO", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
 const dirName = (d) => (d == null ? "–" : DIRS16[Math.round(((d % 360) + 360) % 360 / 22.5) % 16]);
@@ -7637,19 +7770,19 @@ const wIcon = (cond, size = 64, anim = true) => {
 
 const BASE_CSS = `
   :host { display:block; }
-  .glass { color:#000; box-sizing:border-box; height:100%;
+  .glass { color:var(--ea-text,#000); box-sizing:border-box; height:100%;
     font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; margin-bottom:10px; }
-  .title ha-icon { --mdc-icon-size: 20px; color:#000080; }
+  .title ha-icon { --mdc-icon-size: 20px; color:var(--ea-akzent,#000080); }
   .sub { font-size:11px; opacity:.6; text-align:center; margin-top:6px; }
-  .inner { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; }
+  .inner { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; }
   .num { font-variant-numeric: tabular-nums; }
   .err { color:#a11a1a; font-size:13px; }
   .load { opacity:.6; font-size:13px; text-align:center; padding:12px; }
   .kl { font-size:12px; opacity:.72; }
   .kv { font-size:18px; font-weight:700; }
-  svg text { fill:#000; font-size:11px; }
-  .tip { position:absolute; pointer-events:none; background: rgba(255,255,255,0.9); border:1px solid rgba(0,0,0,0.1);
+  svg text { fill:var(--ea-text,#000); font-size:11px; }
+  .tip { position:absolute; pointer-events:none; background: rgba(var(--ea-krgb,255,255,255),0.9); border:1px solid var(--ea-tr2,rgba(0,0,0,0.1));
     border-radius:8px; padding:6px 8px; font-size:12px; white-space:nowrap; display:none; box-shadow:0 4px 14px rgba(0,0,0,0.15); z-index:2; }
   .tip b { display:block; margin-bottom:2px; }
   .tip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
@@ -7673,46 +7806,8 @@ const BASE_CSS = `
 `;
 
 /* ---------- Modul-Basis: Schnittstelle des Atlas (constructor(config, el) + set hass) ---------- */
-class WxBase {
-  constructor(c, el) {
-    const K = this.constructor;
-    this._config = { ...(K.defaults || {}), ...(c || {}) };
-    this.el = el;
-    this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${BASE_CSS}${K.css || ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
-    this._dirty = true;
-    if (window.ResizeObserver) {
-      this._ro = new ResizeObserver((e) => {
-        const w = Math.round(e[0].contentRect.width);
-        if (w > 0 && Math.abs(w - (this._w || 0)) > 12) {
-          const wasC = this._compact();
-          this._w = w;
-          if (wasC !== this._compact()) this._dirty = true;
-          this._update(true);
-        }
-      });
-      this._ro.observe(el);
-    }
-  }
-  set hass(h) {
-    this._hass = h;
-    const now = Date.now();
-    if (!this._last || now - this._last > (this.constructor.throttle || 2000)) this._update(false);
-  }
-  _alive() {
-    if (this.el.isConnected) { this._seen = true; return true; }
-    if (this._seen && !this._gone) { this._gone = true; if (this._ro) this._ro.disconnect(); if (this.onDisconnect) this.onDisconnect(); }
-    return !this._seen;
-  }
-  _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
-  get box() { return this.shadowRoot.querySelector(".glass"); }
-  $(id) { return this.shadowRoot.getElementById(id); }
-  _update(force) {
-    if (!this._hass || !this._alive()) return;
-    this._last = Date.now();
-    this.box.classList.toggle("compact", this._compact());
-    try { this.update(force); } catch (e) { this.box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
-  }
+class WxBase extends REG.util.GlassBase {
+  static get baseCss() { return BASE_CSS; }
   _width() { return Math.max(260, this._w || this.el.clientWidth || 600); }
   async _stats(ids, start, period, types, end) {
     return this._hass.callWS({
@@ -7775,15 +7870,15 @@ class WxNow extends WxBase {
     .tbig sup { font-size:26px; font-weight:600; letter-spacing:0; vertical-align: top; position:relative; top:6px; }
     .cond { font-size:19px; font-weight:700; }
     .cond2 { font-size:13px; opacity:.75; }
-    .trend { display:inline-flex; align-items:center; gap:3px; font-size:13px; font-weight:600; padding:2px 8px; border-radius:10px; background: rgba(255,255,255,.35); }
+    .trend { display:inline-flex; align-items:center; gap:3px; font-size:13px; font-weight:600; padding:2px 8px; border-radius:10px; background: rgba(var(--ea-krgb,255,255,255),.35); }
     .range { display:flex; align-items:center; gap:8px; font-size:13px; }
     .rbar { position:relative; flex:1; height:8px; border-radius:4px; background: linear-gradient(90deg, ${C.cold}, #16a085, #e0a000, ${C.warm}); opacity:.85; }
-    .rbar i { position:absolute; top:-4px; width:4px; height:16px; margin-left:-2px; border-radius:2px; background:#000; box-shadow: 0 0 0 2px rgba(255,255,255,.8); transition:left .6s; }
+    .rbar i { position:absolute; top:-4px; width:4px; height:16px; margin-left:-2px; border-radius:2px; background:var(--ea-text,#000); box-shadow: 0 0 0 2px rgba(255,255,255,.8); transition:left .6s; }
     .spark { width:100%; height:64px; display:block; }
     .tiles { grid-template-columns: repeat(3, 1fr); }
     .compact .tiles { grid-template-columns: repeat(2, 1fr); }
     .tile .kl { display:flex; align-items:center; gap:5px; }
-    .tile ha-icon { --mdc-icon-size:16px; color:#000080; }
+    .tile ha-icon { --mdc-icon-size:16px; color:var(--ea-akzent,#000080); }
     .tile .k2 { font-size:11px; opacity:.65; }
     .side { display:flex; flex-direction:column; gap:8px; }
     .side .tiles { flex:1; grid-auto-rows: 1fr; }
@@ -7791,7 +7886,8 @@ class WxNow extends WxBase {
   }
   _cond() {
     const h = this._hass, c = this._config;
-    let cond = str(h, c.weather) || "cloudy";
+    let cond = str(h, c.weather);
+    if (!cond || cond === "unavailable" || cond === "unknown") cond = null;   /* Ausfall: kein Wetterbild raten */
     const night = str(h, c.sun) === "below_horizon";
     const rr = num(h, c.rain_rate) || 0;
     if (rr > 0) cond = rr > 7.5 ? "pouring" : "rainy";
@@ -7808,13 +7904,14 @@ class WxNow extends WxBase {
     const t = num(h, c.temp), hist = this._hist || [];
     const m0 = midnight().getTime();
     const today = hist.filter((r) => ts(r.start) >= m0);
-    let tmin = Math.min(...today.map((r) => r.min).filter((v) => v != null), t ?? 99);
-    let tmax = Math.max(...today.map((r) => r.max).filter((v) => v != null), t ?? -99);
-    if (!isFinite(tmin)) tmin = null; if (!isFinite(tmax)) tmax = null;
+    /* Tief/Hoch nur aus echten Werten - ohne Daten "–" statt Platzhalter 99/-99 */
+    const mins = today.map((r) => r.min).filter((v) => v != null), maxs = today.map((r) => r.max).filter((v) => v != null);
+    if (t != null) { mins.push(t); maxs.push(t); }
+    const tmin = mins.length ? Math.min(...mins) : null, tmax = maxs.length ? Math.max(...maxs) : null;
     const hAgo = hist.filter((r) => ts(r.start) <= Date.now() - 3600e3).pop();
     const dT = hAgo && t != null && hAgo.mean != null ? t - hAgo.mean : null;
     const cond = this._cond();
-    const condTxt = COND[cond.replace("-night", "")] || cond;
+    const condTxt = cond ? COND[cond.replace("-night", "")] || cond : "–";
     const compact = this._compact();
 
     const good = hist.filter((r) => r.mean != null);
@@ -7835,37 +7932,44 @@ class WxNow extends WxBase {
     const wdir = num(h, c.wind_dir);
     const tile = (icon, label, val, unit, sub = "") => `<div class="inner tile"><span class="kl"><ha-icon icon="${icon}"></ha-icon>${label}</span>
       <span class="kv num">${val}<small>${unit}</small></span>${sub ? `<span class="k2">${sub}</span>` : ""}</div>`;
+    const wOn = isSet(c.weather) || isSet(c.rain_rate);
+    const cTop = (isSet(c.light_text) ? str(h, c.light_text) || "–" : "") || (wOn ? condTxt : "");
+    const cSub = [wOn ? condTxt : "", isSet(c.trend_text) ? str(h, c.trend_text) || "–" : ""].filter(Boolean).join(" · ");
+    const UVT = ["niedrig", "niedrig", "niedrig", "mäßig", "mäßig", "mäßig", "hoch", "hoch", "sehr hoch", "sehr hoch", "sehr hoch", "extrem"];
+    const ws = [isSet(c.wind_dir) ? `aus ${dirName(wdir)}` : "", isSet(c.gust) ? `Böe ${fmtN(num(h, c.gust), 0)}` : ""].filter(Boolean).join(" · ");
+    const uvN = num(h, c.uv);
+    const tl = [
+      isSet(c.humidity) ? tile("mdi:water-percent", "Feuchte", fmtN(num(h, c.humidity), 0), "%") : "",
+      isSet(c.dewpoint) ? tile("mdi:water-thermometer", "Taupunkt", fmtN(num(h, c.dewpoint), 1), "°C") : "",
+      isSet(c.pressure) ? tile("mdi:gauge", "Luftdruck", fmtN(num(h, c.pressure), 0), "hPa", !isSet(c.press_trend) ? "" : pt == null ? "– hPa / 3 h" : `${pt > 0.3 ? "↗" : pt < -0.3 ? "↘" : "→"} ${pt > 0 ? "+" : ""}${fmtN(pt, 1)} hPa / 3 h`) : "",
+      isSet(c.wind) ? tile("mdi:weather-windy", "Wind", fmtN(num(h, c.wind), 0), "km/h", ws) : "",
+      isSet(c.rain_today) ? tile("mdi:weather-rainy", "Regen heute", fmtN(num(h, c.rain_today), 1), "mm", !isSet(c.rain_rate) ? "" : num(h, c.rain_rate) == null ? "aktuell –" : num(h, c.rain_rate) > 0 ? `aktuell ${fmtN(num(h, c.rain_rate), 1)} mm/h` : "trocken") : "",
+      isSet(c.weather) ? tile("mdi:weather-cloudy", "Bewölkung", fmtN((h.states[c.weather] || { attributes: {} }).attributes.cloud_coverage, 0), "%", "laut met.no") : "",
+      isSet(c.max_gust) ? tile("mdi:weather-windy-variant", "Max. Böe heute", fmtN(num(h, c.max_gust), 0), "km/h") : "",
+      isSet(c.rain_24h) ? tile("mdi:water-outline", "Regen 24 h", fmtN(num(h, c.rain_24h), 1), "mm", isSet(c.vpd) ? `Dampfdruckdefizit ${fmtN(num(h, c.vpd), 1)} hPa` : "") : "",
+      isSet(c.uv) ? tile("mdi:weather-sunny-alert", "UV-Index", fmtN(uvN, 0), "", uvN == null ? "" : UVT[Math.min(11, Math.round(uvN))]) : "",
+    ].join("");
     this.box.innerHTML = `
       <div class="hero">
         <div class="inner main">
           <div class="top">
-            ${wIcon(cond, compact ? 76 : 96)}
+            ${wOn && cond ? wIcon(cond, compact ? 76 : 96) : ""}
             <div>
               <div class="tbig num" style="color:${tempColor(t)}">${fmtN(t, 1)}<sup>°C</sup></div>
               <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
-                <span class="cond2">Gefühlt ${fmtN(num(h, c.feels), 1)}°</span>
+                ${isSet(c.feels) ? `<span class="cond2">Gefühlt ${fmtN(num(h, c.feels), 1)}°</span>` : ""}
                 ${dT != null ? `<span class="trend num">${arrow} ${dT > 0 ? "+" : ""}${fmtN(dT, 1)}° / h</span>` : ""}
               </div>
             </div>
           </div>
-          <div><div class="cond">${esc(str(h, c.light_text) || condTxt)}</div><div class="cond2">${condTxt} · ${esc(str(h, c.trend_text) || "")}</div></div>
-          <div class="range num"><span>${fmtN(tmin, 1)}°</span><div class="rbar"><i style="left:${Math.max(0, Math.min(100, pos)).toFixed(1)}%"></i></div><span>${fmtN(tmax, 1)}°</span></div>
+          ${cTop || cSub ? `<div>${cTop ? `<div class="cond">${esc(cTop)}</div>` : ""}${cSub ? `<div class="cond2">${esc(cSub)}</div>` : ""}</div>` : ""}
+          <div class="range num"><span>${fmtN(tmin, 1)}°</span><div class="rbar">${t == null ? "" : `<i style="left:${Math.max(0, Math.min(100, pos)).toFixed(1)}%"></i>`}</div><span>${fmtN(tmax, 1)}°</span></div>
           <div class="kl" style="text-align:center;margin-top:-4px">Tief / Hoch heute</div>
           ${spark}
         </div>
-        <div class="side">
-          <div class="tiles">
-            ${tile("mdi:water-percent", "Feuchte", fmtN(num(h, c.humidity), 0), "%")}
-            ${tile("mdi:water-thermometer", "Taupunkt", fmtN(num(h, c.dewpoint), 1), "°C")}
-            ${tile("mdi:gauge", "Luftdruck", fmtN(num(h, c.pressure), 0), "hPa", pt == null ? "" : `${pt > 0.3 ? "↗" : pt < -0.3 ? "↘" : "→"} ${pt > 0 ? "+" : ""}${fmtN(pt, 1)} hPa / 3 h`)}
-            ${tile("mdi:weather-windy", "Wind", fmtN(num(h, c.wind), 0), "km/h", `aus ${dirName(wdir)} · Böe ${fmtN(num(h, c.gust), 0)}`)}
-            ${tile("mdi:weather-rainy", "Regen heute", fmtN(num(h, c.rain_today), 1), "mm", (num(h, c.rain_rate) || 0) > 0 ? `aktuell ${fmtN(num(h, c.rain_rate), 1)} mm/h` : "trocken")}
-            ${tile("mdi:weather-cloudy", "Bewölkung", fmtN((h.states[c.weather] || { attributes: {} }).attributes.cloud_coverage, 0), "%", "laut met.no")}
-            ${tile("mdi:weather-windy-variant", "Max. Böe heute", fmtN(num(h, c.max_gust), 0), "km/h")}
-            ${tile("mdi:water-outline", "Regen 24 h", fmtN(num(h, c.rain_24h), 1), "mm", `Dampfdruckdefizit ${fmtN(num(h, c.vpd), 1)} hPa`)}
-            ${tile("mdi:weather-sunny-alert", "UV-Index", fmtN(num(h, c.uv), 0), "", ["niedrig", "niedrig", "niedrig", "mäßig", "mäßig", "mäßig", "hoch", "hoch", "sehr hoch", "sehr hoch", "sehr hoch", "extrem"][Math.min(11, Math.round(num(h, c.uv) || 0))])}
-          </div>
-        </div>
+        ${tl ? `<div class="side">
+          <div class="tiles">${tl}</div>
+        </div>` : ""}
       </div>`;
   }
 }
@@ -7880,11 +7984,11 @@ class WxForecast extends WxBase {
     .days { display:flex; flex-direction:column; margin-top:8px; padding:4px 12px; }
     .day { display:grid; grid-template-columns: 62px 34px 58px 40px 1fr 40px; align-items:center; gap:8px; padding:5px 0; font-size:14px; }
     .compact .day { grid-template-columns: 46px 30px 48px 34px 1fr 34px; gap:5px; font-size:13px; }
-    .day + .day { border-top:1px solid rgba(0,0,0,0.06); }
+    .day + .day { border-top:1px solid var(--ea-tr,rgba(0,0,0,0.06)); }
     .day .pp { font-size:12px; color:${C.rain}; font-weight:600; }
     .day .tl { text-align:right; opacity:.7; }
     .day .th { font-weight:700; }
-    .tr { position:relative; height:7px; border-radius:4px; background: rgba(0,0,0,0.08); }
+    .tr { position:relative; height:7px; border-radius:4px; background: var(--ea-tr,rgba(0,0,0,0.08)); }
     .tr i { position:absolute; top:0; bottom:0; border-radius:4px; }
     `;
   }
@@ -7932,7 +8036,7 @@ class WxForecast extends WxBase {
         if (pp >= 10) g += `<text x="${x.toFixed(1)}" y="${(142 - bh).toFixed(1)}" text-anchor="middle" style="font-size:9px;fill:${C.rain}">${fmtN(pp, 0)}%</text>`;
       }
     });
-    g += `<line x1="${pL}" x2="${W - pR}" y1="146" y2="146" stroke="rgba(0,0,0,.15)"/>`;
+    g += `<line x1="${pL}" x2="${W - pR}" y1="146" y2="146" style="stroke:var(--ea-text,#000)" stroke-opacity=".15"/>`;
 
     let days = "";
     if (c.days > 0 && this._fd && this._fd.length) {
@@ -7981,7 +8085,7 @@ class WxWind extends WxBase {
         this._hass.callWS({ type: "history/history_during_period", start_time: start.toISOString(), end_time: end.toISOString(), entity_ids: [c.dir], minimal_response: true, no_attributes: true }),
         this._stats([c.speed], start, "5minute", ["mean"]),
       ]);
-      const dirs = (hist[c.dir] || []).map((p) => ({ t: p.lu != null ? p.lu * 1000 : Date.parse(p.last_updated || p.last_changed), v: parseFloat(p.s ?? p.state) })).filter((p) => !isNaN(p.v));
+      const dirs = (hist[c.dir] || []).map((p) => { const v = parseFloat(p.s ?? p.state); return { t: p.lu != null ? p.lu * 1000 : Date.parse(p.last_updated || p.last_changed), v: isNaN(v) ? null : v }; });   /* unavailable = null: Richtung gilt nicht ueber die Luecke */
       const sec = new Array(16).fill(0);
       let j = 0, cur = dirs.length ? dirs[0].v : null;
       for (const r of st[c.speed] || []) {
@@ -7993,10 +8097,10 @@ class WxWind extends WxBase {
       return sec;
     });
     const sp = num(h, c.speed), gu = num(h, c.gust), di = num(h, c.dir), da = num(h, c.dir_avg);
-    const [bf, bt] = beaufort(sp);
+    const [bf, bt] = sp == null ? [null, "–"] : beaufort(sp);   /* Ausfall nicht als Windstille */
     const cx = 100, cy = 100, R = 84;
-    let g = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="rgba(255,255,255,.18)" stroke="rgba(0,0,128,.35)" stroke-width="1.5"/>`;
-    g += `<circle cx="${cx}" cy="${cy}" r="${R - 26}" fill="none" stroke="rgba(0,0,128,.12)" stroke-dasharray="2 4"/>`;
+    let g = `<circle cx="${cx}" cy="${cy}" r="${R}" style="fill:rgb(var(--ea-krgb,255,255,255));stroke:var(--ea-akzent,#000080)" fill-opacity=".18" stroke-opacity=".35" stroke-width="1.5"/>`;
+    g += `<circle cx="${cx}" cy="${cy}" r="${R - 26}" fill="none" style="stroke:var(--ea-akzent,#000080)" stroke-opacity=".12" stroke-dasharray="2 4"/>`;
     const rose = this._rose;
     if (rose) {
       const mx = Math.max(...rose, 0.001);
@@ -8008,26 +8112,26 @@ class WxWind extends WxBase {
     }
     for (let a = 0; a < 360; a += 10) {
       const rad = ((a - 90) * Math.PI) / 180, big = a % 90 === 0, r1 = R - (big ? 9 : a % 30 === 0 ? 6 : 3);
-      g += `<line x1="${cx + R * Math.cos(rad)}" y1="${cy + R * Math.sin(rad)}" x2="${cx + r1 * Math.cos(rad)}" y2="${cy + r1 * Math.sin(rad)}" stroke="#000080" stroke-opacity="${big ? 0.8 : 0.4}" stroke-width="${big ? 2 : 1}"/>`;
+      g += `<line x1="${cx + R * Math.cos(rad)}" y1="${cy + R * Math.sin(rad)}" x2="${cx + r1 * Math.cos(rad)}" y2="${cy + r1 * Math.sin(rad)}" style="stroke:var(--ea-akzent,#000080)" stroke-opacity="${big ? 0.8 : 0.4}" stroke-width="${big ? 2 : 1}"/>`;
     }
     [["N", 0], ["O", 90], ["S", 180], ["W", 270]].forEach(([t, a]) => {
       const rad = ((a - 90) * Math.PI) / 180;
-      g += `<text x="${cx + (R + 9) * Math.cos(rad)}" y="${cy + (R + 9) * Math.sin(rad) + 5}" text-anchor="middle" style="font-size:14px;font-weight:800;fill:${a === 0 ? C.bad : "#000"}">${t}</text>`;
+      g += `<text x="${cx + (R + 9) * Math.cos(rad)}" y="${cy + (R + 9) * Math.sin(rad) + 5}" text-anchor="middle" style="font-size:14px;font-weight:800;fill:${a === 0 ? C.bad : "var(--ea-text,#000)"}">${t}</text>`;
     });
     if (da != null) g += `<g class="needle" style="transform: rotate(${da}deg)"><path d="M${cx},${cy - R + 4} l-4,10 h8 z" fill="${C.gust}" fill-opacity=".7"/></g>`;
-    g += `<g class="needle" style="transform: rotate(${di ?? 0}deg)"><path d="M${cx},${cy - 33} L${cx - 9},${cy - R + 6} L${cx},${cy - R + 15} L${cx + 9},${cy - R + 6} Z" fill="${C.navy}" stroke="#fff" stroke-width="1.2"/></g>`;
-    g += `<circle cx="${cx}" cy="${cy}" r="30" fill="rgba(255,255,255,.75)" stroke="rgba(0,0,128,.25)"/>`;
+    if (di != null) g += `<g class="needle" style="transform: rotate(${di}deg)"><path d="M${cx},${cy - 33} L${cx - 9},${cy - R + 6} L${cx},${cy - R + 15} L${cx + 9},${cy - R + 6} Z" fill="${C.navy}" stroke="#fff" stroke-width="1.2"/></g>`;
+    g += `<circle cx="${cx}" cy="${cy}" r="30" style="fill:rgb(var(--ea-krgb,255,255,255));stroke:var(--ea-akzent,#000080)" fill-opacity=".75" stroke-opacity=".25"/>`;
     g += `<text x="${cx}" y="${cy + 3}" text-anchor="middle" style="font-size:22px;font-weight:800">${fmtN(sp, 0)}</text>`;
     g += `<text x="${cx}" y="${cy + 17}" text-anchor="middle" style="font-size:10px;opacity:.7">km/h</text>`;
     const tile = (l, v, u, s = "") => `<div class="inner tile"><span class="kl">${l}</span><span class="kv num">${v}<small>${u}</small></span>${s ? `<span class="kl">${s}</span>` : ""}</div>`;
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:compass-rose"></ha-icon>Wind</div>
       <div class="cw"><svg viewBox="-12 -12 224 224">${g}</svg></div>
-      <div style="text-align:center;margin-top:4px"><b style="font-size:15px">${bt}</b> <span class="kl">· ${bf} Bft · aus ${dirName(di)} (${fmtN(di, 0)}°)</span></div>
-      <div class="tiles">
-        ${tile("Böe jetzt", fmtN(gu, 0), "km/h")}
-        ${tile("Max. Böe heute", fmtN(num(h, c.max_gust), 0), "km/h")}
-      </div>
-      <div class="sub">Pfeil: Wind kommt aus · lila: 15-min-Mittel · Fläche: Windrose 24 h</div>`;
+      <div style="text-align:center;margin-top:4px"><b style="font-size:15px">${bt}</b> <span class="kl">· ${fmtN(bf, 0)} Bft · aus ${dirName(di)} (${fmtN(di, 0)}°)</span></div>
+      ${isSet(c.gust) || isSet(c.max_gust) ? `<div class="tiles">
+        ${isSet(c.gust) ? tile("Böe jetzt", fmtN(gu, 0), "km/h") : ""}
+        ${isSet(c.max_gust) ? tile("Max. Böe heute", fmtN(num(h, c.max_gust), 0), "km/h") : ""}
+      </div>` : ""}
+      <div class="sub">Pfeil: Wind kommt aus${isSet(c.dir_avg) ? " · lila: 15-min-Mittel" : ""} · Fläche: Windrose 24 h</div>`;
   }
 }
 
@@ -8053,7 +8157,7 @@ class WxBaro extends WxBase {
     const pt = (a, r) => [cx + r * Math.cos((a * Math.PI) / 180), cy + r * Math.sin((a * Math.PI) / 180)];
     const arc = (v1, v2, r) => { const a1 = ang(v1), a2 = ang(v2), p1 = pt(a1, r), p2 = pt(a2, r); return `M${p1[0].toFixed(1)},${p1[1].toFixed(1)} A${r},${r} 0 ${a2 - a1 > 180 ? 1 : 0} 1 ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`; };
     const zones = [[960, 975, "#8e44ad", "Sturm"], [975, 995, "#2980b9", "Regen"], [995, 1015, "#7f8c8d", "Veränderl."], [1015, 1035, "#e0a000", "Schön"], [1035, 1060, "#d35400", "Trocken"]];
-    let g = `<circle cx="${cx}" cy="${cy}" r="${R + 10}" fill="rgba(255,255,255,.18)" stroke="rgba(0,0,128,.25)"/>`;
+    let g = `<circle cx="${cx}" cy="${cy}" r="${R + 10}" style="fill:rgb(var(--ea-krgb,255,255,255));stroke:var(--ea-akzent,#000080)" fill-opacity=".18" stroke-opacity=".25"/>`;
     zones.forEach(([a, b, col, nm]) => {
       g += `<path d="${arc(a, b, R)}" fill="none" stroke="${col}" stroke-width="9" stroke-opacity=".85"/>`;
       const m = pt(ang((a + b) / 2), R - 20);
@@ -8061,11 +8165,11 @@ class WxBaro extends WxBase {
     });
     for (let v = vmin; v <= vmax; v += 5) {
       const big = v % 20 === 0, p1 = pt(ang(v), R + 5), p2 = pt(ang(v), R + (big ? 11 : 8));
-      g += `<line x1="${p1[0]}" y1="${p1[1]}" x2="${p2[0]}" y2="${p2[1]}" stroke="#000" stroke-opacity="${big ? 0.7 : 0.35}"/>`;
+      g += `<line x1="${p1[0]}" y1="${p1[1]}" x2="${p2[0]}" y2="${p2[1]}" style="stroke:var(--ea-text,#000)" stroke-opacity="${big ? 0.7 : 0.35}"/>`;
       if (big) { const q = pt(ang(v), R + 20); g += `<text x="${q[0].toFixed(1)}" y="${(q[1] + 3).toFixed(1)}" text-anchor="middle" style="font-size:8.5px">${v}</text>`; }
     }
     if (p != null && t3 != null) g += `<g class="needle" style="transform: rotate(${ang(p - t3) - 270}deg)"><line x1="${cx}" y1="${cy}" x2="${cx}" y2="${cy - R + 6}" stroke="${C.warm}" stroke-width="2" stroke-dasharray="3 3" stroke-opacity=".8"/></g>`;
-    g += `<g class="needle" style="transform: rotate(${ang(p ?? 1013) - 270}deg)"><path d="M${cx - 3},${cy + 14} L${cx},${cy - R + 4} L${cx + 3},${cy + 14} Z" fill="${C.press}"/></g>`;
+    if (p != null) g += `<g class="needle" style="transform: rotate(${ang(p) - 270}deg)"><path d="M${cx - 3},${cy + 14} L${cx},${cy - R + 4} L${cx + 3},${cy + 14} Z" fill="${C.press}"/></g>`;
     g += `<circle cx="${cx}" cy="${cy}" r="7" fill="${C.press}" stroke="#fff" stroke-width="2"/>`;
     g += `<text x="${cx}" y="${cy + 40}" text-anchor="middle" style="font-size:22px;font-weight:800">${fmtN(p, 1)}</text>`;
     g += `<text x="${cx}" y="${cy + 53}" text-anchor="middle" style="font-size:10px;opacity:.7">hPa</text>`;
@@ -8078,14 +8182,16 @@ class WxBaro extends WxBase {
         <div class="kl" style="display:flex;justify-content:space-between"><span>vor 48 h · ${fmtN(mn + 0.5, 0)}–${fmtN(mx - 0.5, 0)} hPa</span><span>jetzt</span></div>`;
     }
     const tr = (v) => (v == null ? "–" : `${v > 0.3 ? "↗" : v < -0.3 ? "↘" : "→"} ${v > 0 ? "+" : ""}${fmtN(v, 1)}`);
+    const bx = (l, vh, s, sty = "") => `<div class="inner tile"><span class="kl">${l}</span>${vh ? `<span class="kv num"${sty}>${vh}<small>hPa</small></span>` : ""}${s ? `<span class="kl">${esc(s)}</span>` : ""}</div>`;
+    const bt = [
+      isSet(c.t3) || isSet(c.text3) ? bx("3 h", isSet(c.t3) ? tr(t3) : "", isSet(c.text3) ? str(h, c.text3) || "–" : "", ` style="color:${(t3 || 0) < -1 ? C.cold : (t3 || 0) > 1 ? C.warm : "var(--ea-text,#000)"}"`) : "",
+      isSet(c.t24) || isSet(c.text24) ? bx("24 h", isSet(c.t24) ? tr(t24) : "", isSet(c.text24) ? str(h, c.text24) || "–" : "") : "",
+    ].join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:gauge"></ha-icon>Barometer</div>
       <div class="bw"><svg viewBox="-16 -4 232 179">${g}</svg></div>
-      <div class="tiles">
-        <div class="inner tile"><span class="kl">3 h</span><span class="kv num" style="color:${(t3 || 0) < -1 ? C.cold : (t3 || 0) > 1 ? C.warm : "#000"}">${tr(t3)}<small>hPa</small></span><span class="kl">${esc(str(h, c.text3) || "")}</span></div>
-        <div class="inner tile"><span class="kl">24 h</span><span class="kv num">${tr(t24)}<small>hPa</small></span><span class="kl">${esc(str(h, c.text24) || "")}</span></div>
-      </div>
+      ${bt ? `<div class="tiles">${bt}</div>` : ""}
       ${spark}
-      <div class="sub">gestrichelt: Stand vor 3 h</div>`;
+      ${isSet(c.t3) ? `<div class="sub">gestrichelt: Stand vor 3 h</div>` : ""}`;
   }
 }
 
@@ -8138,11 +8244,13 @@ class WxRain extends WxBase {
       if (k >= 0 && vals[k][1] == null) last = `${vals.length - 1 - k} Tag${vals.length - 1 - k === 1 ? "" : "e"} trocken, davor Datenlücke`;
       else last = k === vals.length - 1 ? "heute geregnet" : k < 0 ? `seit über ${nd} Tagen trocken` : `${vals.length - 1 - k} Tag${vals.length - 1 - k > 1 ? "e" : ""} trocken`;
     }
-    const tile = (l, id) => `<div class="inner tile"><span class="kl">${l}</span><span class="kv num">${fmtN(num(h, id), 1)}<small>mm</small></span></div>`;
+    const tile = (l, id) => (isSet(id) ? `<div class="inner tile"><span class="kl">${l}</span><span class="kv num">${fmtN(num(h, id), 1)}<small>mm</small></span></div>` : "");
+    const rt = [tile("Heute", c.daily), tile("Stunde", c.hourly), tile("Ereignis", c.event), tile("Woche", c.weekly), tile("Monat", c.monthly), tile("Jahr", c.yearly)].join("");
+    const rOn = isSet(c.rate), rN = num(h, c.rate);
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:weather-pouring"></ha-icon>Niederschlag</div>
-      <div class="inner now">${wIcon(raining ? (rate > 7.5 ? "pouring" : "rainy") : "cloudy", 48, raining)}
-        <div><div class="kv num">${raining ? fmtN(rate, 1) + " mm/h" : "Kein Regen"}</div><div class="kl">${last}</div></div></div>
-      <div class="tiles">${tile("Heute", c.daily)}${tile("Stunde", c.hourly)}${tile("Ereignis", c.event)}${tile("Woche", c.weekly)}${tile("Monat", c.monthly)}${tile("Jahr", c.yearly)}</div>
+      ${rOn || last ? `<div class="inner now">${rOn ? wIcon(raining ? (rate > 7.5 ? "pouring" : "rainy") : "cloudy", 48, raining) : ""}
+        <div>${rOn ? `<div class="kv num">${rN == null ? "–" : raining ? fmtN(rate, 1) + " mm/h" : "Kein Regen"}</div>` : ""}${last ? `<div class="kl">${last}</div>` : ""}</div></div>` : ""}
+      ${rt ? `<div class="tiles">${rt}</div>` : ""}
       ${bars}`;
   }
 }
@@ -8156,10 +8264,10 @@ class WxLight extends WxBase {
     .uvs { position:relative; display:flex; height:10px; border-radius:5px; overflow:hidden; margin:6px 0 2px; }
     .uvs i { display:block; height:100%; }
     .uvm { position:relative; height:12px; }
-    .uvm b { position:absolute; top:-2px; width:0; height:0; border-left:6px solid transparent; border-right:6px solid transparent; border-bottom:8px solid #000; margin-left:-6px; transition:left .6s; }
+    .uvm b { position:absolute; top:-2px; width:0; height:0; border-left:6px solid transparent; border-right:6px solid transparent; border-bottom:8px solid var(--ea-text,#000); margin-left:-6px; transition:left .6s; }
     .row { display:flex; justify-content:space-between; align-items:baseline; }
     .box { padding:10px 12px; margin-top:8px; }
-    .lbar { height:6px; border-radius:3px; background: rgba(0,0,0,.08); overflow:hidden; margin-top:4px; }
+    .lbar { height:6px; border-radius:3px; background: var(--ea-tr,rgba(0,0,0,.08)); overflow:hidden; margin-top:4px; }
     .lbar i { display:block; height:100%; background: linear-gradient(90deg, #f7e08a, ${C.sun}); border-radius:3px; transition: width .6s; }
     .moon { display:grid; grid-template-columns: 70px 1fr; gap:12px; align-items:center; }
     .spark { width:100%; height:46px; display:block; margin-top:6px; }
@@ -8167,8 +8275,8 @@ class WxLight extends WxBase {
   }
   update() {
     const h = this._hass, c = this._config;
-    this._poll("_rad", 10 * 60e3, async () => (await this._stats([c.rad], midnight(), "5minute", ["mean"]))[c.rad] || []);
-    const uv = num(h, c.uv) || 0, lux = num(h, c.lux), rad = num(h, c.rad);
+    this._poll("_rad", 10 * 60e3, async () => (isSet(c.rad) ? (await this._stats([c.rad], midnight(), "5minute", ["mean"]))[c.rad] || [] : []));
+    const uvR = num(h, c.uv), uv = uvR || 0, lux = num(h, c.lux), rad = num(h, c.rad);
     const segs = [[3, "#3aa655"], [3, "#f1c40f"], [2, "#e67e22"], [3, "#e74c3c"], [1, "#8e44ad"]];
     const risk = uv < 3 ? "niedrig" : uv < 6 ? "mäßig" : uv < 8 ? "hoch" : uv < 11 ? "sehr hoch" : "extrem";
     const luxPct = lux ? Math.min(100, (Math.log10(Math.max(1, lux)) / Math.log10(120000)) * 100) : 0;
@@ -8192,18 +8300,18 @@ class WxLight extends WxBase {
         <div class="kl" style="display:flex;justify-content:space-between"><span>00</span><span>Strahlung heute · max ${fmtN(Math.max(...vals.map((r) => r.mean)), 0)} W/m²</span><span>24</span></div>`;
     }
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:white-balance-sunny"></ha-icon>Licht &amp; Himmel</div>
-      <div class="inner box">
-        <div class="row"><span class="kl">UV-Index</span><span><b class="num" style="font-size:20px">${fmtN(uv, 0)}</b> <span class="kl">${risk}</span></span></div>
+      ${isSet(c.uv) ? `<div class="inner box">
+        <div class="row"><span class="kl">UV-Index</span><span><b class="num" style="font-size:20px">${fmtN(uvR, 0)}</b> <span class="kl">${uvR == null ? "" : risk}</span></span></div>
         <div class="uvs">${segs.map(([w, col]) => `<i style="width:${(w / 12) * 100}%;background:${col}"></i>`).join("")}</div>
-        <div class="uvm"><b style="left:${Math.min(100, (uv / 12) * 100).toFixed(1)}%"></b></div>
-      </div>
-      <div class="inner box">
-        <div class="row"><span class="kl">${esc(str(h, c.text) || "Helligkeit")}</span><b class="num">${fmtN(lux, 0)} lx</b></div>
-        <div class="lbar"><i style="width:${luxPct.toFixed(1)}%"></i></div>
-        <div class="row" style="margin-top:6px"><span class="kl">Globalstrahlung</span><b class="num">${fmtN(rad, 0)} W/m²</b></div>
-        ${spark}
-      </div>
-      <div class="inner box">${sunTxt}</div>
+        <div class="uvm">${uvR == null ? "" : `<b style="left:${Math.min(100, (uv / 12) * 100).toFixed(1)}%"></b>`}</div>
+      </div>` : ""}
+      ${isSet(c.lux) || isSet(c.rad) ? `<div class="inner box">
+        ${isSet(c.lux) ? `<div class="row"><span class="kl">${esc((isSet(c.text) && str(h, c.text)) || "Helligkeit")}</span><b class="num">${fmtN(lux, 0)} lx</b></div>
+        <div class="lbar"><i style="width:${luxPct.toFixed(1)}%"></i></div>` : ""}
+        ${isSet(c.rad) ? `<div class="row" style="margin-top:${isSet(c.lux) ? 6 : 0}px"><span class="kl">Globalstrahlung</span><b class="num">${fmtN(rad, 0)} W/m²</b></div>
+        ${spark}` : ""}
+      </div>` : ""}
+      ${isSet(c.sun) ? `<div class="inner box">${sunTxt || `<div class="row"><span class="kl">Sonne</span><b>–</b></div>`}</div>` : ""}
       <div class="inner box moon">
         <svg viewBox="-36 -36 72 72" width="70" height="70"><circle r="34" fill="#c9d6f5" fill-opacity=".25"/>${moonSVG(p, 26)}</svg>
         <div><b>${moonName(p)}</b><div class="kl">${ill} % beleuchtet</div>
@@ -8216,9 +8324,7 @@ class WxLight extends WxBase {
 class WxTide extends WxBase {
   static get defaults() {
     const b = "";
-    return { name: "Pegelstation", hw_t: b + "nachstes_hochwasser", hw_v: b + "nachster_hochwasser_pegelstand", nw_t: b + "nachstes_niedrigwasser",
-      nw_v: b + "nachster_niedrigwasser_pegelstand", mhw: b + "mittleres_hochwasser", mnw: b + "mittleres_niedrigwasser",
-      hw_dev: b + "nachste_hochwasser_abweichung_zum_mittleren_hochwasser", nw_dev: b + "nachste_niedrigwasser_abweichung_zum_mittleren_niedrigwasser", from: b + "prognose_von", back_h: 6, fwd_h: 18 };
+    return { name: "Pegelstation", hw_t: "", hw_v: "", nw_t: "", nw_v: "", mhw: "", mnw: "", hw_dev: "", nw_dev: "", from: "", back_h: 6, fwd_h: 18 };
   }
   static get throttle() { return 30000; }
   static get css() {
@@ -8260,7 +8366,7 @@ class WxTide extends WxBase {
     const rising = level(now + 10 * 60e3) > cur;
     let g = `<defs><linearGradient id="gtd" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${C.tide}" stop-opacity=".55"/><stop offset="1" stop-color="${C.tide}" stop-opacity=".08"/></linearGradient>
       <clipPath id="ctd"><path d="${d} L${W},${H} L0,${H} Z"/></clipPath></defs>`;
-    [mhw, mnw].forEach((v, i) => { g += `<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="#000" stroke-opacity=".15" stroke-dasharray="4 4"/><text x="${W - 2}" y="${Y(v) - 3}" text-anchor="end" style="font-size:9px;opacity:.55">Ø ${i ? "NW" : "HW"} ${v}</text>`; });
+    [[mhw, isSet(c.mhw) && num(h, c.mhw) != null], [mnw, isSet(c.mnw) && num(h, c.mnw) != null]].forEach(([v, on], i) => { if (!on) return; g += `<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity=".15" stroke-dasharray="4 4"/><text x="${W - 2}" y="${Y(v) - 3}" text-anchor="end" style="font-size:9px;opacity:.55">Ø ${i ? "NW" : "HW"} ${v}</text>`; });
     g += `<path d="${d} L${W},${H - pB} L0,${H - pB} Z" fill="url(#gtd)"/>`;
     g += `<g clip-path="url(#ctd)"><path class="wave" d="${Array.from({ length: Math.ceil(W / 40) + 3 }, (_, i) => `M${i * 40 - 40},${Y(cur) + 2} q10,-4 20,0 t20,0`).join(" ")}" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="1.5"/></g>`;
     g += `<path d="${d}" fill="none" stroke="${C.tide}" stroke-width="2.4"/>`;
@@ -8273,20 +8379,20 @@ class WxTide extends WxBase {
       g += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" fill="${e.hi ? C.tide : "#fff"}" stroke="${C.tide}" stroke-width="1.5"/>`;
       g += `<text x="${x.toFixed(1)}" y="${(e.hi ? y - 8 : y + 15).toFixed(1)}" text-anchor="middle" style="font-size:10px;font-weight:${e.real ? 700 : 400};opacity:${e.real ? 1 : 0.6}">${e.hi ? "HW" : "NW"} ${hhmm(new Date(e.t))}${e.real ? " · " + e.v : ""}</text>`;
     });
-    g += `<line x1="${X(now)}" x2="${X(now)}" y1="${pT - 6}" y2="${H - pB}" stroke="#000080" stroke-opacity=".5" stroke-dasharray="3 3"/>`;
-    g += `<circle class="dot" cx="${X(now)}" cy="${Y(cur)}" r="9" fill="${C.tide}" fill-opacity=".35"/><circle cx="${X(now)}" cy="${Y(cur)}" r="4.5" fill="#fff" stroke="#000080" stroke-width="2"/>`;
+    g += `<line x1="${X(now)}" x2="${X(now)}" y1="${pT - 6}" y2="${H - pB}" style="stroke:var(--ea-akzent,#000080)" stroke-opacity=".5" stroke-dasharray="3 3"/>`;
+    g += `<circle class="dot" cx="${X(now)}" cy="${Y(cur)}" r="9" fill="${C.tide}" fill-opacity=".35"/><circle cx="${X(now)}" cy="${Y(cur)}" r="4.5" fill="#fff" style="stroke:var(--ea-akzent,#000080)" stroke-width="2"/>`;
     const nxt = ev.find((e) => e.t > now);
     const tile = (l, v, s) => `<div class="inner tile"><span class="kl">${l}</span><span class="kv num">${v}</span><span class="kl">${s}</span></div>`;
     const dev = (v) => (v == null ? "" : `${v > 0 ? "+" : ""}${v} cm zum Ø`);
     const from = Date.parse(str(h, c.from));
-    this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:waves"></ha-icon>Gezeiten · ${esc(c.name)}</div>
+    this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:waves"></ha-icon>Gezeiten${c.name ? " · " + esc(c.name) : ""}</div>
       <div class="state"><b style="color:${C.tide}">${rising ? "↗ Flut – steigend" : "↘ Ebbe – fallend"}</b><span class="kl num">ca. ${fmtN(cur, 0)} cm · ${nxt ? (nxt.hi ? "Hochwasser" : "Niedrigwasser") + " in " + hm((nxt.t - now) / 60e3) + " h" : ""}</span></div>
       <div class="wrap"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg></div>
       <div class="tiles">
-        ${tile("Hochwasser", hhmm(new Date(hwT)), `${hwV} cm · ${dev(num(h, c.hw_dev))}`)}
-        ${tile("Niedrigwasser", hhmm(new Date(nwT)), `${nwV} cm · ${dev(num(h, c.nw_dev))}`)}
-        ${tile("Ø Hochwasser", mhw + " cm", "mittel")}
-        ${tile("Ø Niedrigwasser", mnw + " cm", "mittel")}
+        ${tile("Hochwasser", hhmm(new Date(hwT)), [`${hwV} cm`, isSet(c.hw_dev) ? dev(num(h, c.hw_dev)) || "– zum Ø" : ""].filter(Boolean).join(" · "))}
+        ${tile("Niedrigwasser", hhmm(new Date(nwT)), [`${nwV} cm`, isSet(c.nw_dev) ? dev(num(h, c.nw_dev)) || "– zum Ø" : ""].filter(Boolean).join(" · "))}
+        ${isSet(c.mhw) ? tile("Ø Hochwasser", num(h, c.mhw) == null ? "–" : mhw + " cm", "mittel") : ""}
+        ${isSet(c.mnw) ? tile("Ø Niedrigwasser", num(h, c.mnw) == null ? "–" : mnw + " cm", "mittel") : ""}
       </div>
       <div class="sub">Fett: BSH-Prognose${isNaN(from) ? "" : " vom " + new Date(from).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · übrige Punkte aus Mittelwerten (12,42-h-Zyklus) geschätzt</div>`;
   }
@@ -8323,11 +8429,11 @@ class WxClimate extends WxBase {
       const txt = good ? `Lüften senkt die Feuchte (außen ${fmtN(diff, 1)} g/m³ trockener)` : diff < -0.5 ? `Lüften bringt Feuchte rein (außen ${fmtN(-diff, 1)} g/m³ feuchter)` : "Lüften ändert die Feuchte kaum";
       vent = `<div class="inner vent"><ha-icon icon="${icon}" style="color:${col}"></ha-icon><div><b style="color:${col}">${good ? "Lüften lohnt" : diff < -0.5 ? "Besser nicht lüften" : "Neutral"}</b><div class="kl">${txt}</div></div></div>`;
     }
-    const col = (title, icon, t, rh, dp, ah) => `<div class="inner col"><div class="kl" style="display:flex;gap:5px;align-items:center"><ha-icon icon="${icon}" style="--mdc-icon-size:16px;color:#000080"></ha-icon>${title}</div>
+    const col = (title, icon, t, rh, dp, ah, on = {}) => `<div class="inner col"><div class="kl" style="display:flex;gap:5px;align-items:center"><ha-icon icon="${icon}" style="--mdc-icon-size:16px;color:var(--ea-akzent,#000080)"></ha-icon>${title}</div>
       <div class="big num" style="color:${tempColor(t)}">${fmtN(t, 1)}°</div>
-      <div class="r"><span class="kl">Feuchte</span><b class="num">${fmtN(rh, 0)} %</b></div>
-      <div class="r"><span class="kl">Taupunkt</span><b class="num">${fmtN(dp, 1)}°</b></div>
-      <div class="r"><span class="kl">abs. Feuchte</span><b class="num">${fmtN(ah, 1)} g/m³</b></div></div>`;
+      ${on.rh ? `<div class="r"><span class="kl">Feuchte</span><b class="num">${fmtN(rh, 0)} %</b></div>` : ""}
+      ${on.dp ? `<div class="r"><span class="kl">Taupunkt</span><b class="num">${fmtN(dp, 1)}°</b></div>` : ""}
+      ${on.rh ? `<div class="r"><span class="kl">abs. Feuchte</span><b class="num">${fmtN(ah, 1)} g/m³</b></div>` : ""}</div>`;
     let chart = "";
     if (this._hist) {
       const n = 288, t0 = Date.now() - 24 * 3600e3, bms = 300e3;
@@ -8340,21 +8446,21 @@ class WxClimate extends WxBase {
         const X = (i) => pL + (i / (n - 1)) * pw, Y = (v) => pT + ((mx - v) / (mx - mn)) * ph;
         let g = "";
         const stp = mx - mn > 16 ? 5 : mx - mn > 8 ? 2 : 1;
-        for (let v = Math.ceil(mn / stp) * stp; v <= mx; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,.08)"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${v}°</text>`;
+        for (let v = Math.ceil(mn / stp) * stp; v <= mx; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity=".08"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${v}°</text>`;
         for (let t = Math.ceil(t0 / 3600e3) * 3600e3; t < t0 + 24 * 3600e3; t += 3600e3) { const d = new Date(t); if (d.getHours() % (this._compact() ? 6 : 3)) continue; const i = (t - t0) / bms; g += `<text x="${X(i).toFixed(1)}" y="${H - 4}" text-anchor="middle" style="font-size:10px;opacity:.7">${String(d.getHours()).padStart(2, "0")}:00</text>`; }
         /* Luecken: aufeinanderfolgende Indizes bilden ein Segment, null trennt */
         const line = (a) => lineD(split(a.map((v, i) => (v == null ? null : [X(i), Y(v), i])).filter(Boolean), 2));
         g += `<path d="${line(A)}" fill="none" stroke="${C.warm}" stroke-width="2" stroke-linecap="round"/><path d="${line(B)}" fill="none" stroke="${C.bad}" stroke-width="2" stroke-dasharray="5 3" stroke-linecap="round"/>`;
-        g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke="#000080" stroke-dasharray="3,3" style="display:none"/><rect class="hit" x="${pL}" y="${pT}" width="${pw}" height="${ph}" fill="transparent"/>`;
+        g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/><rect class="hit" x="${pL}" y="${pT}" width="${pw}" height="${ph}" fill="transparent"/>`;
         chart = `<div class="wrap"><svg id="cc" viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
           <div class="legend"><span><i style="background:${C.warm}"></i>Außen</span><span><i style="background:${C.bad}"></i>Innen</span></div>`;
         this._chart = { W, pL, pw, n, A, B, t0, bms };
       }
     }
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:home-thermometer"></ha-icon>Innen &amp; Außen</div>
-      <div class="cols">${col("Außen", "mdi:tree", ot, oh, num(h, c.out_d), oa)}${col("Innen", "mdi:sofa", it, ih, num(h, c.in_d), ia)}</div>
+      <div class="cols">${col("Außen", "mdi:tree", ot, oh, num(h, c.out_d), oa, { rh: isSet(c.out_h), dp: isSet(c.out_d) })}${col("Innen", "mdi:sofa", it, ih, num(h, c.in_d), ia, { rh: isSet(c.in_h), dp: isSet(c.in_d) })}</div>
       ${vent}${chart}`;
-    if (chart) { const k = this._chart; this._hover("#cc", k.W, k.pL, k.pw, k.n, (i) => `<b>${hhmm(new Date(k.t0 + i * k.bms))}</b><div><i style="background:${C.warm}"></i>Außen ${fmtN(k.A[i], 1)}°</div><div><i style="background:${C.bad}"></i>Innen ${fmtN(k.B[i], 1)}°</div>`); }
+    if (chart && !this.box.__same) { const k = this._chart; this._hover("#cc", k.W, k.pL, k.pw, k.n, (i) => `<b>${hhmm(new Date(k.t0 + i * k.bms))}</b><div><i style="background:${C.warm}"></i>Außen ${fmtN(k.A[i], 1)}°</div><div><i style="background:${C.bad}"></i>Innen ${fmtN(k.B[i], 1)}°</div>`); }
   }
 }
 
@@ -8385,34 +8491,19 @@ for (const [type, K, label] of LIST) {
   REG.modules[type] = K;
   REG.editors[type] = { label, fields: fieldsOf(K), blank: () => ({ type, ...JSON.parse(JSON.stringify(K.defaults)) }) };
 }
+REG.req = REG.req || {};
+Object.assign(REG.req, { "wx-now": ["temp"], "wx-forecast": ["weather"], "wx-wind": ["speed", "dir"], "wx-baro": ["pressure"], "wx-rain": ["daily"],
+  "wx-tide": ["hw_t", "hw_v", "nw_t", "nw_v"], "wx-climate": ["out_t", "in_t"] });
 REG.ver = (REG.ver || 0) + 1;
 
 /* bereits gebaute Atlas-Cards einmal neu aufbauen, wenn ein Modul-Paket nach ihnen geladen wurde */
-customElements.whenDefined("energie-atlas").then(() => {
-  const P = customElements.get("energie-atlas").prototype;
-  if (P.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(P, "hass");
-  if (!d || !d.set) return;
-  P.__regHook = true;
-  Object.defineProperty(P, "hass", {
-    configurable: true,
-    get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-aquarium ===== */
 /* energie-atlas-aquarium – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
+const guardHTML = REG.util.guardHTML;
 const COMPACT_W = 560, WD = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
 const DEF = {
   temp: "", feuchte: "", sensor_batt: "",
@@ -8440,13 +8531,15 @@ const HEAT_FLAGS = [["uberlast", "Überlast"], ["uberspannung", "Überspannung"]
 const PUMP_FLAGS = [["keine_last", "Keine Last"], ["rotor_blockiert", "Rotor blockiert"], ["uart_kommunikationsfehler", "Kommunikation"],
   ["uberspannungs_fehler", "Überspannung"], ["unterspannungs_fehler", "Unterspannung"], ["uberstrom_fehler", "Überstrom"], ["ubertemperatur_fehler", "Übertemperatur"]];
 const fmt = (v, d = 0) => (v == null || isNaN(v) ? "–" : Number(v).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const { esc } = REG.util;
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
 const num = (h, id) => { const s = id && h.states[id]; if (!s) return null; const v = parseFloat(s.state); return isNaN(v) ? null : v; };
 const st = (h, id) => (id && h.states[id] ? h.states[id].state : null);
 const on = (h, id) => st(h, id) === "on";
 const W_ = (v) => (v == null ? "–" : Math.abs(v) >= 1200 ? fmt(v / 1000, 2) + " kW" : fmt(v, v < 10 ? 1 : 0) + " W");
 const HHMM = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
-const heaters = (cfg) => HEAT.map((h) => ({ ...h, ...((cfg.heizer || {})[h.key] || {}) }));
+const heaters = (cfg) => HEAT.map((h) => ({ ...h, ...((cfg.heizer || {})[h.key] || {}) })).filter((x) => isSet(x.sw) || isSet(x.w));
+const dleOf = (heat) => heat.find((x) => x.key === "dle") || heat[0] || {};
 function slotNow(plan) {
   if (!plan || !Array.isArray(plan)) return null;
   const d = new Date(), m = d.getHours() * 60 + d.getMinutes();
@@ -8458,15 +8551,15 @@ const series = (c, field) => [{ name: "Filter", id: field === "w" ? c.filter_w :
 
 const STYLE = `
   :host { display:block; }
-  .glass { color:#000; box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
+  .glass { color:var(--ea-text,#000); box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; margin-bottom:10px; }
-  .title ha-icon { --mdc-icon-size:20px; color:#000080; }
+  .title ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); }
   .sub { font-size:11px; opacity:.6; text-align:center; margin-top:8px; }
   .tiles { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap:8px; }
-  .tile { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; padding:10px 12px; min-width:0; cursor:pointer; transition: background .15s; }
-  .tile:hover { background: rgba(255,255,255,0.16); }
+  .tile { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; padding:10px 12px; min-width:0; cursor:pointer; transition: background .15s; }
+  .tile:hover { background: rgba(var(--ea-krgb,255,255,255),0.16); }
   .tile h4 { margin:0 0 6px 0; font-size:13px; font-weight:600; display:flex; align-items:center; gap:6px; }
-  .tile h4 ha-icon { --mdc-icon-size:18px; color:#000080; flex:none; }
+  .tile h4 ha-icon { --mdc-icon-size:18px; color:var(--ea-akzent,#000080); flex:none; }
   .val { font-size:22px; font-weight:600; font-variant-numeric:tabular-nums; white-space:nowrap; }
   .val small { font-size:11px; font-weight:400; opacity:.7; margin-left:3px; }
   .cmp { font-size:11px; opacity:.85; margin-top:2px; }
@@ -8477,8 +8570,8 @@ const STYLE = `
   .banner ha-icon { --mdc-icon-size:20px; }
   .rows { display:flex; flex-direction:column; gap:6px; }
   .row { display:grid; grid-template-columns: 26px 1fr auto auto; align-items:center; gap:10px;
-    background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; padding:8px 12px; cursor:pointer; }
-  .row:hover { background: rgba(255,255,255,0.16); }
+    background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; padding:8px 12px; cursor:pointer; }
+  .row:hover { background: rgba(var(--ea-krgb,255,255,255),0.16); }
   .row ha-icon { --mdc-icon-size:22px; }
   .row .nm { font-size:13px; font-weight:600; }
   .row .ds { font-size:11px; opacity:.7; }
@@ -8486,21 +8579,21 @@ const STYLE = `
   .row .kwh { font-size:11px; opacity:.75; text-align:right; white-space:nowrap; min-width:64px; }
   .pill { display:inline-block; font-size:10px; font-weight:700; border-radius:8px; padding:1px 7px; margin-left:6px; vertical-align:middle; }
   .pill.on { background:rgba(198,40,40,0.15); color:#a11a1a; }
-  .pill.idle { background:rgba(0,0,128,0.10); color:#000080; }
-  .pill.off { background:rgba(0,0,0,0.08); color:#555; }
+  .pill.idle { background:rgba(0,0,128,0.10); color:var(--ea-akzent,#000080); }
+  .pill.off { background:var(--ea-tr,rgba(0,0,0,0.08)); color:var(--ea-text,#555); }
   .chips { display:flex; flex-wrap:wrap; gap:5px; margin-top:8px; justify-content:center; }
   .chip { font-size:11px; border-radius:10px; padding:2px 8px; display:inline-flex; align-items:center; gap:4px; cursor:pointer; }
   .chip ha-icon { --mdc-icon-size:13px; }
   .chip.ok { background:rgba(27,122,27,0.10); color:#1b7a1b; }
   .chip.err { background:rgba(198,40,40,0.18); color:#a11a1a; font-weight:700; }
   .rule { font-size:11px; opacity:.8; margin-top:10px; line-height:1.45; text-align:center; }
-  .gauge { height:8px; border-radius:4px; background:rgba(0,0,0,0.08); position:relative; margin:6px 0 2px; overflow:visible; }
-  .gauge > div { height:100%; border-radius:4px; background:#000080; }
+  .gauge { height:8px; border-radius:4px; background:rgba(0,0,0,0.08); position:relative; margin:6px 0 2px; overflow:visible; background:var(--ea-tr,rgba(0,0,0,0.08)) !important; }
+  .gauge > div { height:100%; border-radius:4px; background:var(--ea-akzent,#000080); }
   .gauge i { position:absolute; top:-3px; width:2px; height:14px; background:#a11a1a; }
   .legend { display:flex; justify-content:center; gap:12px; font-size:12px; margin-top:6px; flex-wrap:wrap; }
   .legend span { display:inline-flex; align-items:center; gap:6px; }
   .legend i { width:12px; height:12px; border-radius:3px; display:inline-block; }
-  svg { display:block; } svg text { fill:#000; }
+  svg { display:block; } svg text { fill:var(--ea-text,#000); }
   .err { color:#a11a1a; font-size:13px; }
   .load { opacity:.6; font-size:13px; text-align:center; padding:12px; }
   .big { display:flex; align-items:baseline; justify-content:center; gap:10px; margin:2px 0 10px; }
@@ -8522,6 +8615,7 @@ class Base {
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="glass"><div class="load">Lade…</div></div>`;
+    guardHTML(this.shadowRoot.querySelector(".glass"));
     this.shadowRoot.addEventListener("click", (ev) => {
       const n = ev.composedPath().find((x) => x.dataset && x.dataset.entity);
       if (n) { ev.stopPropagation(); this.el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: n.dataset.entity }, bubbles: true, composed: true })); }
@@ -8552,20 +8646,25 @@ class Base {
 /* ---------- aq-hero ---------- */
 class Hero extends Base {
   _html(h, compact) {
-    const c = this._config, heat = heaters(c), fw = num(h, c.filter_w) || 0;
+    const c = this._config, heat = heaters(c), fw = num(h, c.filter_w) || 0, wMiss = [];
+    if (isSet(c.filter_w) && num(h, c.filter_w) == null) wMiss.push("Filter");
     let tot = fw, heating = 0, armed = 0, heute = 0, heuteOk = false;
-    heat.forEach((x) => { const w = num(h, x.w) || 0; tot += w; if (on(h, x.sw)) armed++; if (w > 1) heating++; const k = num(h, x.heute); if (k != null) { heute += k; heuteOk = true; } });
+    heat.forEach((x) => { const w = num(h, x.w) || 0; if (isSet(x.w) && num(h, x.w) == null) wMiss.push(x.name); tot += w; if (on(h, x.sw)) armed++; if (w > 1) heating++; const k = num(h, x.heute); if (k != null) { heute += k; heuteOk = true; } });
     const errs = [];
     if (on(h, c.leck)) errs.push("Wasser erkannt!");
-    PUMP_FLAGS.forEach(([s, l]) => { if (on(h, c.pumpe_prefix + s)) errs.push(`Pumpe: ${l}`); });
-    heat.forEach((x) => HEAT_FLAGS.forEach(([s, l]) => { if (on(h, x.prefix + s)) errs.push(`${x.name}: ${l}`); }));
+    const na = (id) => isSet(id) && [null, "unavailable", "unknown"].includes(st(h, id));   /* nicht erreichbar ist kein "alles ok" */
+    if (na(c.leck)) errs.push("Lecksensor nicht erreichbar");
+    if (na(c.pumpe)) errs.push("Pumpe nicht erreichbar");
+    if (na(c.filter)) errs.push("Filter-Steckdose nicht erreichbar");
+    PUMP_FLAGS.forEach(([s, l]) => { if (isSet(c.pumpe_prefix) && on(h, c.pumpe_prefix + s)) errs.push(`Pumpe: ${l}`); });
+    heat.forEach((x) => HEAT_FLAGS.forEach(([s, l]) => { if (isSet(x.prefix) && on(h, x.prefix + s)) errs.push(`${x.name}: ${l}`); }));
     if (st(h, c.pumpe) === "off") errs.push("Pumpe aus");
     if (st(h, c.filter) === "off") errs.push("Filter-Steckdose aus");
     const banner = errs.length ? `<div class="banner alarm"><ha-icon icon="mdi:alert"></ha-icon>${errs.join(" · ")}</div>`
       : `<div class="banner ok"><ha-icon icon="mdi:check-circle"></ha-icon>Alles in Ordnung${compact ? "" : " – Pumpe, Filter und Heizung ohne Störung, kein Wasser am Boden"}</div>`;
     const plan = h.states[c.pumpe_plan] ? h.states[c.pumpe_plan].attributes.schedule : null;
     const slot = slotNow(plan), modus = st(h, c.pumpe_modus), off = st(h, c.pumpe) === "off";
-    const pumpVal = off ? "aus" : slot ? fmt(slot.value) : fmt(num(h, c.pumpe_drehzahl));
+    const pumpVal = na(c.pumpe) ? "–" : off ? "aus" : slot ? fmt(slot.value) : fmt(num(h, c.pumpe_drehzahl));
     const nextSlot = slot && plan ? plan.find((s) => s.start === slot.end) : null;
     const pumpCmp = on(h, c.pumpe_fuetter) ? `<span class="warm">Fütterungsmodus aktiv</span>`
       : `${modus === "auto" ? "Zeitplan" : esc(modus) || "–"}${nextSlot ? ` · ab ${HHMM(nextSlot.start)} ${fmt(nextSlot.value)} %` : ""}`;
@@ -8573,15 +8672,16 @@ class Hero extends Base {
     const tile = (ent, icon, title, val, unit, cmp) => `<div class="tile" data-entity="${esc(ent)}">
       <h4><ha-icon icon="${icon}"></ha-icon>${title}</h4><div class="val">${val}<small>${unit}</small></div><div class="cmp">${cmp}</div></div>`;
     return `<div class="title"><ha-icon icon="mdi:fishbowl-outline"></ha-icon>Aquarium</div>${banner}
-      <div class="big"><span class="v">${W_(tot)}</span><span class="l">Gesamtleistung jetzt</span></div>
+      <div class="big"><span class="v">${W_(tot)}</span><span class="l">Gesamtleistung jetzt${wMiss.length ? ` <span class="bad" title="${esc("ohne Daten: " + wMiss.join(", "))}">· ohne ${wMiss.length === 1 ? esc(wMiss[0]) : wMiss.length + " Geräte"}</span>` : ""}</span></div>
       <div class="tiles">
-        ${tile(c.pumpe, "mdi:pump", compact ? "Pumpe" : "Strömungspumpe", pumpVal, off ? "" : "%", pumpCmp)}
-        ${tile(c.filter_w, "mdi:air-filter", "Filter", fmt(fw, 1), "W", st(h, c.filter) === "on" ? `<span class="good">Steckdose an</span>` : `<span class="bad">Steckdose aus</span>`)}
-        ${tile(heat[2].sw, "mdi:thermometer-water", "Heizung", heating ? `${heating}` : "0", ` von ${armed} heizt`, heuteOk ? `heute ${fmt(heute, 2)} kWh` : "–")}
-        ${tile(c.temp, "mdi:thermometer", compact ? "Klima" : "Sensor am Becken", fmt(t, 1), "°C",
-          `${fmt(f, 0)} % rel. Feuchte${sBatt != null && sBatt < 25 ? ` · <span class="bad">Batterie ${fmt(sBatt)} %</span>` : ""}`)}
-        ${tile(c.leck, "mdi:water-alert", "Leckage", on(h, c.leck) ? "Wasser!" : "trocken", "",
-          `Batterie ${fmt(leckBatt)} %${leckBatt != null && leckBatt < 25 ? ` <span class="bad">· wechseln</span>` : ""}`)}
+        ${isSet(c.pumpe) || isSet(c.pumpe_plan) || isSet(c.pumpe_drehzahl) ? tile(c.pumpe, "mdi:pump", compact ? "Pumpe" : "Strömungspumpe", pumpVal, off ? "" : "%", pumpCmp) : ""}
+        ${isSet(c.filter) || isSet(c.filter_w) ? tile(isSet(c.filter_w) ? c.filter_w : c.filter, "mdi:air-filter", "Filter", isSet(c.filter_w) ? fmt(fw, 1) : st(h, c.filter) === "on" ? "an" : st(h, c.filter) === "off" ? "aus" : "–", isSet(c.filter_w) ? "W" : "",
+          !isSet(c.filter) || !isSet(c.filter_w) ? "" : st(h, c.filter) === "on" ? `<span class="good">Steckdose an</span>` : na(c.filter) ? "Steckdose –" : `<span class="bad">Steckdose aus</span>`) : ""}
+        ${heat.length ? tile(dleOf(heat).sw, "mdi:thermometer-water", "Heizung", heating ? `${heating}` : "0", ` von ${armed} heizt`, heuteOk ? `heute ${fmt(heute, 2)} kWh` : "–") : ""}
+        ${isSet(c.temp) || isSet(c.feuchte) ? tile(isSet(c.temp) ? c.temp : c.feuchte, "mdi:thermometer", compact ? "Klima" : "Sensor am Becken", isSet(c.temp) ? fmt(t, 1) : fmt(f, 0), isSet(c.temp) ? "°C" : "%",
+          [isSet(c.temp) && isSet(c.feuchte) ? `${fmt(f, 0)} % rel. Feuchte` : "", isSet(c.sensor_batt) && sBatt != null && sBatt < 25 ? `<span class="bad">Batterie ${fmt(sBatt)} %</span>` : ""].filter(Boolean).join(" · ")) : ""}
+        ${isSet(c.leck) ? tile(c.leck, "mdi:water-alert", "Leckage", na(c.leck) ? "–" : on(h, c.leck) ? "Wasser!" : "trocken", "",
+          isSet(c.leck_batt) ? `Batterie ${fmt(leckBatt)} %${leckBatt != null && leckBatt < 25 ? ` <span class="bad">· wechseln</span>` : ""}` : "") : ""}
       </div>
       <div class="sub">Kachel antippen öffnet die Details</div>`;
   }
@@ -8591,31 +8691,32 @@ class Hero extends Base {
 class Heat extends Base {
   _html(h, compact) {
     const c = this._config, heat = heaters(c), an = Number(c.akku_an), aus = Number(c.akku_aus);
-    let sumW = 0, sumK = 0;
+    let sumW = 0, sumK = 0, wNa = 0;
     const rows = heat.map((x) => {
       const o = on(h, x.sw), w = num(h, x.w), k = num(h, x.heute);
-      sumW += w || 0; if (k != null) sumK += k;
+      sumW += w || 0; if (isSet(x.w) && w == null) wNa++; if (k != null) sumK += k;
       const heats = o && w != null && w > 1;
-      const pill = !o ? `<span class="pill off">aus</span>` : heats ? `<span class="pill on">heizt</span>` : `<span class="pill idle">bereit</span>`;
-      const flags = HEAT_FLAGS.filter(([s]) => on(h, x.prefix + s)).map(([, l]) => l);
+      const swNa = isSet(x.sw) && [null, "unavailable", "unknown"].includes(st(h, x.sw));
+      const pill = swNa ? `<span class="pill off">nicht erreichbar</span>` : !o ? `<span class="pill off">aus</span>` : heats ? `<span class="pill on">heizt</span>` : `<span class="pill idle">bereit</span>`;
+      const flags = HEAT_FLAGS.filter(([s]) => isSet(x.prefix) && on(h, x.prefix + s)).map(([, l]) => l);
       const desc = flags.length ? `<span class="bad">⚠ ${flags.join(", ")}</span>` : x.key === "not" ? "springt ein, wenn alle anderen aus sind"
-        : x.key === "dle" ? "Zeitfenster + Akku-Überschuss" : o ? "Thermostat regelt selbst" : "abgeschaltet";
-      return `<div class="row" data-entity="${esc(x.sw)}"><ha-icon icon="${x.icon}" style="color:${heats ? x.color : o ? "#000080" : "#888"}"></ha-icon>
+        : x.key === "dle" ? "Zeitfenster + Akku-Überschuss" : swNa ? "keine Rückmeldung" : o ? "Thermostat regelt selbst" : "abgeschaltet";
+      return `<div class="row" data-entity="${esc(x.sw)}"><ha-icon icon="${x.icon}" style="color:${heats ? x.color : o ? "var(--ea-akzent,#000080)" : "#888"}"></ha-icon>
         <div><div class="nm">${esc(x.name)}${pill}</div><div class="ds">${desc}</div></div>
-        <div class="pw">${W_(w)}</div><div class="kwh">${k != null ? fmt(k, 2) + " kWh heute" : ""}</div></div>`;
+        <div class="pw">${W_(w)}</div><div class="kwh">${k != null ? fmt(k, 2) + " kWh heute" : isSet(x.heute) ? "– kWh heute" : ""}</div></div>`;
     }).join("");
-    const ak = num(h, c.akku), max = Math.max(an * 1.6, ak || 0, 1), hr = new Date().getHours(), fv = Number(c.fenster_von ?? 10), fb = Number(c.fenster_bis ?? 20), inWin = fv < fb ? hr >= fv && hr < fb : hr >= fv || hr < fb, fz = `${fv}–${fb} Uhr`, dleOn = on(h, heat[2].sw);
+    const ak = num(h, c.akku), max = Math.max(an * 1.6, ak || 0, 1), hr = new Date().getHours(), fv = Number(c.fenster_von ?? 10), fb = Number(c.fenster_bis ?? 20), inWin = fv < fb ? hr >= fv && hr < fb : hr >= fv || hr < fb, fz = `${fv}–${fb} Uhr`, dleOn = on(h, dleOf(heat).sw);
     const grund = inWin ? `festes Zeitfenster ${fz}` : ak != null && ak >= an ? `Akku ≥ ${fmt(an)} kWh`
       : dleOn ? "Akku-Überschuss (Hysterese)" : `außerhalb ${fz}, Akku unter ${fmt(an)} kWh`;
     return `<div class="title"><ha-icon icon="mdi:thermometer-water"></ha-icon>Heizung</div>
       <div class="rows">${rows}</div>
-      <div class="big" style="margin-top:10px"><span class="v" style="font-size:22px">${W_(sumW)}</span><span class="l">jetzt · ${fmt(sumK, 2)} kWh heute</span></div>
-      <div data-entity="${esc(c.akku)}" style="cursor:pointer">
+      <div class="big" style="margin-top:10px"><span class="v" style="font-size:22px">${W_(sumW)}</span><span class="l">jetzt · ${fmt(sumK, 2)} kWh heute${wNa ? ` <span class="bad">· ${wNa} ohne Leistungswert</span>` : ""}</span></div>
+      ${isSet(c.akku) ? `<div data-entity="${esc(c.akku)}" style="cursor:pointer">
         <div style="display:flex;justify-content:space-between;font-size:12px"><span>Akku-Restkapazität</span><b>${fmt(ak, 1)} kWh</b></div>
         <div class="gauge"><div style="width:${Math.min(100, ((ak || 0) / max) * 100).toFixed(1)}%"></div>
           <i style="left:${((an / max) * 100).toFixed(1)}%" title="an ab ${an} kWh"></i>
           <i style="left:${((aus / max) * 100).toFixed(1)}%;background:#888" title="aus unter ${aus} kWh"></i></div>
-      </div>
+      </div>` : ""}
       <div class="rule">Durchlauferhitzer ist <b>${dleOn ? "freigegeben" : "gesperrt"}</b> – ${grund}.<br>
         ${compact ? "" : `Regel: ${fz} immer an, sonst an ab ${fmt(an)} kWh, aus unter ${fmt(aus)} kWh Akku. `}Notstab übernimmt, wenn alle drei aus sind.</div>`;
   }
@@ -8626,12 +8727,12 @@ class Pump extends Base {
   _html(h, compact) {
     const c = this._config, ps = h.states[c.pumpe_plan];
     const plan = ps && Array.isArray(ps.attributes.schedule) ? ps.attributes.schedule : [];
-    const slot = slotNow(plan), off = st(h, c.pumpe) === "off";
+    const slot = slotNow(plan), off = st(h, c.pumpe) === "off", pNa = [null, "unavailable", "unknown"].includes(st(h, c.pumpe));
     const now = new Date(), nowM = now.getHours() * 60 + now.getMinutes();
     const W = Math.max(280, Math.min(900, this._w || this.el.clientWidth || 500)), H = 92, pT = 8, pB = 18, plotH = H - pT - pB;
     const X = (m) => (m / 1440) * W, Y = (v) => pT + plotH - (v / 100) * plotH;
     let g = "";
-    [25, 50, 75, 100].forEach((v) => (g += `<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,0.08)"/>`));
+    [25, 50, 75, 100].forEach((v) => (g += `<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.08"/>`));
     const segs = [];
     plan.forEach((s) => { if (s.start <= s.end) segs.push([s.start, s.end, s]); else { segs.push([s.start, 1440, s]); segs.push([0, s.end, s]); } });
     segs.forEach(([a, b, s]) => {
@@ -8641,23 +8742,23 @@ class Pump extends Base {
     if (!plan.length) g += `<text x="${W / 2}" y="${H / 2}" text-anchor="middle" style="font-size:12px;opacity:.6">kein Zeitplan verfügbar</text>`;
     for (let hh = 0; hh <= 24; hh += compact ? 6 : 3) g += `<text x="${Math.min(W - 12, Math.max(10, X(hh * 60)))}" y="${H - 4}" text-anchor="middle" style="font-size:10px;opacity:.7">${hh}</text>`;
     g += `<line x1="${X(nowM)}" x2="${X(nowM)}" y1="${pT - 4}" y2="${Y(0)}" stroke="#a11a1a" stroke-width="2"/><circle cx="${X(nowM)}" cy="${pT - 4}" r="3.5" fill="#a11a1a"/>`;
-    const flags = PUMP_FLAGS.map(([s, l]) => { const bad = on(h, c.pumpe_prefix + s);
-      return `<span class="chip ${bad ? "err" : "ok"}" data-entity="${esc(c.pumpe_prefix + s)}"><ha-icon icon="${bad ? "mdi:alert" : "mdi:check"}"></ha-icon>${l}</span>`; }).join("");
+    const flags = PUMP_FLAGS.map(([s, l]) => { const fs = st(h, c.pumpe_prefix + s), bad = fs === "on", unk = !bad && fs !== "off";
+      return `<span class="chip ${bad ? "err" : unk ? "" : "ok"}"${unk ? ' style="opacity:.6" title="keine Daten"' : ""} data-entity="${esc(c.pumpe_prefix + s)}"><ha-icon icon="${bad ? "mdi:alert" : unk ? "mdi:help" : "mdi:check"}"></ha-icon>${l}</span>`; }).join("");
     const nextSlot = slot ? plan.find((s) => s.start === slot.end) : null;
     return `<div class="title"><ha-icon icon="mdi:pump"></ha-icon>Strömungspumpe</div>
       <div class="tiles">
         <div class="tile" data-entity="${esc(c.pumpe)}"><h4><ha-icon icon="mdi:power"></ha-icon>Status</h4>
-          <div class="val ${off ? "bad" : "good"}">${off ? "aus" : "läuft"}</div>
+          <div class="val ${pNa ? "neutral" : off ? "bad" : "good"}">${pNa ? "–" : off ? "aus" : "läuft"}</div>
           <div class="cmp">${on(h, c.pumpe_fuetter) ? `<span class="warm">Fütterungsmodus</span>` : "Modus: " + (esc(st(h, c.pumpe_modus)) || "–")}</div></div>
         <div class="tile" data-entity="${esc(c.pumpe_plan)}"><h4><ha-icon icon="mdi:speedometer"></ha-icon>Drehzahl jetzt</h4>
-          <div class="val">${off ? "–" : slot ? fmt(slot.value) : fmt(num(h, c.pumpe_drehzahl))}<small>%</small></div>
+          <div class="val">${off || pNa ? "–" : slot ? fmt(slot.value) : fmt(num(h, c.pumpe_drehzahl))}<small>%</small></div>
           <div class="cmp">${nextSlot ? `ab ${HHMM(nextSlot.start)} → ${fmt(nextSlot.value)} %` : "laut Zeitplan"}</div></div>
-        <div class="tile" data-entity="${esc(c.filter_w)}"><h4><ha-icon icon="mdi:flash"></ha-icon>Filter-Steckdose</h4>
-          <div class="val">${fmt(num(h, c.filter_w), 1)}<small>W</small></div><div class="cmp">Leistung jetzt</div></div>
+        ${isSet(c.filter_w) ? `<div class="tile" data-entity="${esc(c.filter_w)}"><h4><ha-icon icon="mdi:flash"></ha-icon>Filter-Steckdose</h4>
+          <div class="val">${fmt(num(h, c.filter_w), 1)}<small>W</small></div><div class="cmp">Leistung jetzt</div></div>` : ""}
       </div>
       <div style="margin-top:12px;font-size:12px;font-weight:600;text-align:center">Tagesprofil</div>
       <svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet">${g}</svg>
-      <div class="chips">${flags}</div>
+      ${isSet(c.pumpe_prefix) ? `<div class="chips">${flags}</div>` : ""}
       <div class="sub">Profil läuft in der Pumpe selbst – fällt HA oder die Cloud aus, pumpt sie unverändert weiter</div>`;
   }
 }
@@ -8675,8 +8776,16 @@ class Power extends Base {
     const hrs = Number(this._config.stunden) || 24, ser = series(this._config, "w");
     try {
       const end = new Date(), start = new Date(end.getTime() - hrs * 3600e3);
-      this._data = await this._hass.callWS({ type: "history/history_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
-        entity_ids: ser.map((s) => s.id), minimal_response: true, no_attributes: true, significant_changes_only: false });
+      const ids = ser.map((s) => s.id), tms = (x) => (typeof x === "number" ? x : Date.parse(x));
+      const st = (await this._hass.callWS({ type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
+        statistic_ids: ids, period: "5minute", types: ["mean"], units: { power: "W" } })) || {};
+      let tail = start.getTime();
+      for (const id of ids) { const r = (st[id] || []).filter((x) => x.mean != null); if (r.length) tail = Math.max(tail, tms(r[r.length - 1].end)); }
+      const noSt = ids.filter((id) => !(st[id] || []).some((x) => x.mean != null)), withSt = ids.filter((id) => !noSt.includes(id));
+      const hq = (from, list) => (list.length ? this._hass.callWS({ type: "history/history_during_period", start_time: new Date(from).toISOString(), end_time: end.toISOString(),
+        entity_ids: list, minimal_response: true, no_attributes: true, significant_changes_only: false }) : Promise.resolve({}));
+      const [hAll, hTail] = await Promise.all([hq(start.getTime(), noSt), hq(Math.min(tail, end.getTime() - 60e3), withSt)]);
+      this._data = { ...hTail, ...hAll }; this._st = st; this._tail = tail;
       this._span = [start.getTime(), end.getTime()];
       this._fetched = Date.now();
       this._render();
@@ -8696,6 +8805,13 @@ class Power extends Base {
         while (j < pts.length && pts[j].t <= t) { cur = isNaN(pts[j].v) ? null : Math.max(0, pts[j].v); j++; }
         out[i] = cur;
       }
+      /* Statistik-Abschnitte (5-Min-Mittel); Abschnitte nach dem Statistik-Ende bleiben aus der Historie */
+      const sr = ((this._st || {})[s.id] || []).filter((r) => r.mean != null);
+      if (sr.length) {
+        const sm = new Array(N).fill(0), ct = new Array(N).fill(0), tail = this._tail || t0;
+        for (const r of sr) { const k = Math.floor(((typeof r.start === "number" ? r.start : Date.parse(r.start)) - t0) / step); if (k >= 0 && k < N) { sm[k] += Math.max(0, r.mean); ct[k]++; } }
+        for (let i = 0; i < N; i++) { if (t0 + (i + 0.5) * step >= tail && out[i] != null) continue; out[i] = ct[i] ? sm[i] / ct[i] : null; }
+      }
       return out;
     });
     const stack = []; let max = 1;
@@ -8706,7 +8822,7 @@ class Power extends Base {
     const stp = (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * p10, tmax = Math.ceil((max * 1.05) / stp) * stp;
     const X = (i) => pL + (i / N) * pw, Y = (v) => pT + ph - (v / tmax) * ph;
     let g = "";
-    for (let v = 0; v <= tmax + 1e-9; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,0.10)"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${fmt(v)}</text>`;
+    for (let v = 0; v <= tmax + 1e-9; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.10"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${fmt(v)}</text>`;
     /* je Serie ein Band zwischen Unter- und Oberkante; Luecken der Serie unterbrechen das Band */
     for (let k = ser.length - 1; k >= 0; k--) {
       let d = "", i = 0;
@@ -8723,13 +8839,13 @@ class Power extends Base {
       if (d) g += `<path d="${d}" fill="${ser[k].color}" fill-opacity="${k === 0 ? 0.35 : 0.55}" stroke="none"/>`;
     }
     /* Spalten ohne irgendeinen Wert markieren */
-    for (let i = 0; i < N; i++) if (vals.every((v) => v[i] == null)) g += `<rect x="${X(i).toFixed(1)}" y="${pT}" width="${(X(i + 1) - X(i)).toFixed(2)}" height="${ph}" fill="rgba(0,0,0,0.05)"/>`;
+    for (let i = 0; i < N; i++) if (vals.every((v) => v[i] == null)) g += `<rect x="${X(i).toFixed(1)}" y="${pT}" width="${(X(i + 1) - X(i)).toFixed(2)}" height="${ph}" style="fill:var(--ea-text,#000)" fill-opacity="0.05"/>`;
     const hrs = (t1 - t0) / 3600e3, every = hrs <= 24 ? (compact ? 6 : 3) : compact ? 12 : 6;
     const first = new Date(t0); first.setMinutes(0, 0, 0); first.setHours(first.getHours() + 1);
     for (let t = first.getTime(); t < t1; t += 3600e3) {
       const d = new Date(t); if (d.getHours() % every) continue;
       const x = pL + ((t - t0) / (t1 - t0)) * pw;
-      g += `<line x1="${x}" x2="${x}" y1="${pT}" y2="${pT + ph}" stroke="rgba(0,0,0,0.06)"/><text x="${x}" y="${H - 6}" text-anchor="middle" style="font-size:10px">${String(d.getHours()).padStart(2, "0")}:00</text>`;
+      g += `<line x1="${x}" x2="${x}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.06"/><text x="${x}" y="${H - 6}" text-anchor="middle" style="font-size:10px">${String(d.getHours()).padStart(2, "0")}:00</text>`;
     }
     const per = Math.max(1, Math.round(1800e3 / step));
     for (let i = 0; i < N; i += per) {
@@ -8783,7 +8899,7 @@ class Week extends Power {
     const stp = (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * p10, tmax = Math.ceil((max * 1.08) / stp) * stp;
     const Y = (v) => pT + ph - (v / tmax) * ph, bw = pw / tage, gap = Math.min(14, bw * 0.25);
     let g = "";
-    for (let v = 0; v <= tmax + 1e-9; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,0.10)"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${fmt(v, stp < 1 ? 1 : 0)}</text>`;
+    for (let v = 0; v <= tmax + 1e-9; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="0.10"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${fmt(v, stp < 1 ? 1 : 0)}</text>`;
     const dec = max < 2 ? 2 : 1;
     days.forEach((d, i) => {
       const x = pL + i * bw + gap / 2, w = bw - gap, today = i === tage - 1;
@@ -8836,33 +8952,16 @@ const HL = { sw: "Schalter (Ein/Aus)", w: "Leistung (W)", heute: "Energie heute 
 REG.labels = REG.labels || {};
 for (const t of ["aq-hero", "aq-heat", "aq-power", "aq-week"]) REG.labels[t] = HL;
 for (const [type, K, label, fields] of LIST) { REG.modules[type] = K; REG.editors[type] = { label, fields, blank: () => ({ type }) }; }
+REG.req = REG.req || {};
+REG.req["aq-pump"] = ["pumpe"];
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const P = customElements.get("energie-atlas").prototype;
-  if (P.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(P, "hass");
-  if (!d || !d.set) return;
-  P.__regHook = true;
-  Object.defineProperty(P, "hass", {
-    configurable: true,
-    get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-netzwerk ===== */
 /* energie-atlas-netzwerk – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
 const C = { down: "#000080", up: "#e07000", ok: "#2e9d3a", warn: "#e0a000", bad: "#c0392b", off: "#9e9e9e", g1: "#2e9d3a", m100: "#e0a000" };
 const COMPACT_W = 560;
 const st = (h, id) => (h && id && h.states[id]) || null;
@@ -8894,34 +8993,36 @@ const port = (h, id) => {
     err: (Number(a.rx_bad) || 0) + (Number(a.tx_bad) || 0), enabled: a.state !== "Disabled", na: s.state === "unavailable" };
 };
 const loadCol = (p) => (p == null ? C.off : p > 70 ? C.bad : p > 40 ? C.warn : C.ok);
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
+const anySet = (a) => (Array.isArray(a) ? a : [a]).some(isSet);
 
 const BASE_CSS = `
   :host { display:block; }
-  .glass { color: #000; box-sizing: border-box;
+  .glass { color: var(--ea-text,#000); box-sizing: border-box;
     font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; margin-bottom:10px; }
-  .title ha-icon { --mdc-icon-size: 20px; color:#000080; }
+  .title ha-icon { --mdc-icon-size: 20px; color:var(--ea-akzent,#000080); }
   .sub { font-size:11px; opacity:.6; text-align:center; margin-top:6px; }
-  .inner { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; }
+  .inner { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; }
   .num { font-variant-numeric: tabular-nums; }
   .err { color:#a11a1a; font-size:13px; }
   .load { opacity:.6; font-size:13px; text-align:center; padding:12px; }
   .kl { font-size:12px; opacity:.72; }
   .kv { font-size:18px; font-weight:700; }
-  svg text { fill:#000; font-size:11px; }
+  svg text { fill:var(--ea-text,#000); font-size:11px; }
   .chartw { position:relative; }
-  .tip { position:absolute; pointer-events:none; background: rgba(255,255,255,0.92); border:1px solid rgba(0,0,0,0.1); border-radius:8px;
+  .tip { position:absolute; pointer-events:none; background: rgba(var(--ea-krgb,255,255,255),0.92); border:1px solid var(--ea-tr2,rgba(0,0,0,0.1)); border-radius:8px;
     padding:6px 8px; font-size:12px; white-space:nowrap; display:none; box-shadow:0 4px 14px rgba(0,0,0,0.15); z-index:3; }
   .tip b { display:block; margin-bottom:2px; }
   .tip i { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
   .legend { display:flex; justify-content:center; gap:14px; flex-wrap:wrap; font-size:12px; margin-top:6px; }
   .legend span { display:inline-flex; align-items:center; gap:6px; }
   .legend i { width:12px; height:6px; border-radius:2px; display:inline-block; }
-  .hb { height:6px; border-radius:3px; background: rgba(0,0,0,0.08); overflow:hidden; }
+  .hb { height:6px; border-radius:3px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; }
   .hb i { display:block; height:100%; border-radius:3px; transition: width .8s; }
   .pills { display:flex; flex-wrap:wrap; gap:6px; }
   .pill { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:12px; font-size:12px; font-weight:600;
-    background: rgba(255,255,255,0.45); border:1px solid rgba(255,255,255,0.45); white-space:nowrap; }
+    background: rgba(var(--ea-krgb,255,255,255),0.45); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.45); white-space:nowrap; }
   .pill ha-icon { --mdc-icon-size:15px; }
   .pill.ok { color:#1b6b1b; } .pill.warn { color:#a35200; } .pill.bad { color:#a11a1a; background: rgba(255,205,205,0.6); }
   .box { padding:8px 10px; display:flex; flex-direction:column; }
@@ -8931,41 +9032,9 @@ const BASE_CSS = `
   @keyframes npulse { 0% { box-shadow: 0 0 0 0 rgba(46,157,58,.6) } 70% { box-shadow: 0 0 0 7px rgba(46,157,58,0) } 100% { box-shadow: 0 0 0 0 rgba(46,157,58,0) } }
 `;
 
-class NetBase {
-  constructor(c, el) {
-    this.el = el;
-    this._config = JSON.parse(JSON.stringify({ ...(this.constructor.defaults || {}), ...(c || {}) }));
-    this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${BASE_CSS}${this.constructor.css || ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
-    this._dirty = true; this._at = 0;
-    if (window.ResizeObserver) {
-      this._ro = new ResizeObserver((e) => {
-        const w = Math.round(e[0].contentRect.width);
-        if (w > 0 && Math.abs(w - (this._w || 0)) > 12) { this._w = w; this._dirty = true; this._resized = true; this._update(true); }
-      });
-      this._ro.observe(el);
-    }
-  }
-  set hass(h) {
-    if (!this.el.isConnected && this._seen) { if (this._ro) this._ro.disconnect(); return; }
-    if (this.el.isConnected) this._seen = true;
-    this._hass = h; if (!this._last || Date.now() - this._last > (this.constructor.throttle || 3000)) this._update(false);
-  }
-  _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
-  get box() { return this.shadowRoot.querySelector(".glass"); }
-  $(id) { return this.shadowRoot.getElementById(id); }
-  _update(force) {
-    if (!this._hass) return;
-    this._last = Date.now();
-    this.box.classList.toggle("compact", this._compact());
-    try { this.update(force); } catch (e) { this.box.innerHTML = `<div class="err">Fehler: ${e.message || e}</div>`; this._dirty = true; }
-  }
-  async _load(fn) {
-    if (this._loading) return; /* laeuft schon: der laufende Abruf liefert frische Daten, kein zweiter */
-    this._loading = true;
-    try { await fn(); this._err = null; } catch (e) { this._err = e.message || String(e); }
-    finally { this._at = Date.now(); this._loading = false; if (this._again) { this._again = false; this._load(fn); } else this._draw(); }
-  }
+class NetBase extends REG.util.GlassBase {
+  static get baseCss() { return BASE_CSS; }
+  static get throttle() { return 3000; }
 }
 
 /* ===================================================================== */
@@ -8974,7 +9043,7 @@ class NetBase {
 class NetWan extends NetBase {
   static get defaults() {
     return {
-      name: "Router", wan: "", ip: "",
+      name: "FRITZ!Box 5530 Fiber", wan: "", ip: "",
       download: "", upload: "",
       line_down: 1000, line_up: 500,
       today_down: "", today_up: "",
@@ -9001,16 +9070,17 @@ class NetWan extends NetBase {
   }
   update(force) {
     const h = this._hass, c = this._config;
+    const chOn = isSet(c.download) || isSet(c.upload);
     if (this._dirty) {
       this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:web"></ha-icon>Internet</div>
-        <div class="top"><div class="inner st" id="st"></div><div class="inner ch"><div id="chart"><div class="load">Lade Verlauf…</div></div></div></div>`;
+        <div class="top"${chOn ? "" : ' style="grid-template-columns:1fr"'}><div class="inner st" id="st"></div>${chOn ? `<div class="inner ch"><div id="chart"><div class="load">Lade Verlauf…</div></div></div>` : ""}</div>`;
       this._dirty = false; if (this._res) this._draw();
     }
-    const w = st(h, c.wan), on = w && w.state === "on";
+    const w0 = st(h, c.wan), w = w0 && !["unavailable", "unknown"].includes(w0.state) ? w0 : null, on = w && w.state === "on";
     const d = mbit(h, c.download), u = mbit(h, c.upload);
     const tdS = st(h, c.today_down), tuS = st(h, c.today_up);
     const td = tdS ? toGB(num(h, c.today_down), unit(h, c.today_down)) : null, tu = tuS ? toGB(num(h, c.today_up), unit(h, c.today_up)) : null;
-    const lan = (c.lan_total || []).reduce((a, id) => a + (num(h, id) || 0), 0);
+    const lanV = (c.lan_total || []).map((id) => num(h, id)).filter((v) => v != null), lan = lanV.length ? lanV.reduce((a, v) => a + v, 0) : null;
     let dev = "";
     if (c.devices) {
       const tr = Object.keys(h.states).filter((k) => k.startsWith("device_tracker.") && st(h, k).attributes.source_type === "router");
@@ -9018,27 +9088,29 @@ class NetWan extends NetBase {
       const wlan = tr.filter((k) => h.states[k].state === "home" && /WLAN/i.test(h.states[k].attributes.connection_type || "")).length;
       dev = `<div class="inner box"><span class="kl">Geräte online</span><span class="kv num">${home}</span><span class="kl num" style="font-size:10px">${wlan ? wlan + " WLAN · " : ""}${away} abwesend</span></div>`;
     }
+    const g3n = Math.max(1, [isSet(c.today_down), isSet(c.today_up), !!dev || anySet(c.lan_total)].filter(Boolean).length);
     this.$("st").innerHTML = `
-      <div class="net"><div class="globe" style="--c:${on ? C.ok : C.bad}"><ha-icon icon="${on ? "mdi:web-check" : "mdi:web-off"}"></ha-icon></div>
-        <div class="nt" style="color:${on ? "#1b6b1b" : "#a11a1a"}">${on ? "Online" : w ? "Offline" : "–"}<small style="color:#000">${c.name} · seit ${w ? since(w.last_changed) : "–"}</small></div></div>
-      <div class="kl num">Externe IP <b>${st(h, c.ip) ? h.states[c.ip].state : "–"}</b></div>
+      <div class="net"><div class="globe" style="--c:${on ? C.ok : w ? C.bad : C.off}"><ha-icon icon="${on ? "mdi:web-check" : "mdi:web-off"}"></ha-icon></div>
+        <div class="nt" style="color:${on ? "#1b6b1b" : w ? "#a11a1a" : "var(--ea-text,#555)"}">${on ? "Online" : w ? "Offline" : "–"}<small style="color:var(--ea-text,#000)">${c.name ? c.name + " · " : ""}seit ${w ? since(w.last_changed) : "–"}</small></div></div>
+      ${isSet(c.ip) ? `<div class="kl num">Externe IP <b>${st(h, c.ip) ? h.states[c.ip].state : "–"}</b></div>` : ""}
       <div class="rates">
-        <div class="inner rate"><span class="kl">⬇ Download</span><div class="v num" style="color:${C.down}">${fmtRs(d)} <small>Mbit/s</small></div>
-          <div class="hb" style="margin-top:5px"><i style="width:${c.line_down ? Math.min(100, ((d || 0) / c.line_down) * 100) : 0}%;background:${C.down}"></i></div></div>
-        <div class="inner rate"><span class="kl">⬆ Upload</span><div class="v num" style="color:${C.up}">${fmtRs(u)} <small>Mbit/s</small></div>
-          <div class="hb" style="margin-top:5px"><i style="width:${c.line_up ? Math.min(100, ((u || 0) / c.line_up) * 100) : 0}%;background:${C.up}"></i></div></div>
+        ${isSet(c.download) ? `<div class="inner rate"><span class="kl">⬇ Download</span><div class="v num" style="color:${C.down}">${fmtRs(d)} <small>Mbit/s</small></div>
+          <div class="hb" style="margin-top:5px"><i style="width:${c.line_down ? Math.min(100, ((d || 0) / c.line_down) * 100) : 0}%;background:${C.down}"></i></div></div>` : ""}
+        ${isSet(c.upload) ? `<div class="inner rate"><span class="kl">⬆ Upload</span><div class="v num" style="color:${C.up}">${fmtRs(u)} <small>Mbit/s</small></div>
+          <div class="hb" style="margin-top:5px"><i style="width:${c.line_up ? Math.min(100, ((u || 0) / c.line_up) * 100) : 0}%;background:${C.up}"></i></div></div>` : ""}
       </div>
-      <div class="g3">
-        <div class="inner box"><span class="kl">Heute ⬇</span><span class="kv num">${fmtN(td, 1)}</span><span class="kl" style="font-size:10px">GB</span></div>
-        <div class="inner box"><span class="kl">Heute ⬆</span><span class="kv num">${fmtN(tu, 1)}</span><span class="kl" style="font-size:10px">GB</span></div>
-        ${dev || `<div class="inner box"><span class="kl">LAN-Last</span><span class="kv num">${fmtRs(lan)}</span><span class="kl" style="font-size:10px">Mbit/s</span></div>`}
+      <div class="g3" style="grid-template-columns:repeat(${g3n},1fr)">
+        ${isSet(c.today_down) ? `<div class="inner box"><span class="kl">Heute ⬇</span><span class="kv num">${fmtN(td, 1)}</span><span class="kl" style="font-size:10px">GB</span></div>` : ""}
+        ${isSet(c.today_up) ? `<div class="inner box"><span class="kl">Heute ⬆</span><span class="kv num">${fmtN(tu, 1)}</span><span class="kl" style="font-size:10px">GB</span></div>` : ""}
+        ${dev || (anySet(c.lan_total) ? `<div class="inner box"><span class="kl">LAN-Last</span><span class="kv num">${fmtRs(lan)}</span><span class="kl" style="font-size:10px">Mbit/s</span></div>` : "")}
       </div>`;
-    if (!this._at || Date.now() - this._at > 5 * 60e3) {
+    if (!chOn) { /* keine Raten eingetragen: kein Verlauf */ }
+    else if (!this._at || Date.now() - this._at > 5 * 60e3) {
       this._load(async () => {
         const end = new Date(); this._t0 = new Date(Math.floor((end.getTime() - c.hours * 3600e3) / 300e3) * 300e3);
         this._units = { d: unit(h, c.download), u: unit(h, c.upload) };
         this._res = await h.callWS({ type: "recorder/statistics_during_period", start_time: this._t0.toISOString(), end_time: end.toISOString(),
-          statistic_ids: [c.download, c.upload], period: "5minute", types: ["mean", "max"] });
+          statistic_ids: [c.download, c.upload].filter(isSet), period: "5minute", types: ["mean", "max"] });
       });
     } else if (force || this._resized) { this._resized = false; this._draw(); }
   }
@@ -9055,7 +9127,7 @@ class NetWan extends NetBase {
     const raw = Math.max(1, ...all), stp = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((s) => raw / s <= 5) || 2000, mx = Math.ceil(raw / stp) * stp;
     const X = (i) => pL + (i / (n - 1)) * pw, Y = (v) => pT + ph - (v / mx) * ph;
     let g = "";
-    for (let v = 0; v <= mx; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,${v ? 0.1 : 0.3})"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+    for (let v = 0; v <= mx; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="${v ? 0.1 : 0.3}"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
     for (let i = 0; i < n; i++) { const d = new Date(t0 + i * bms); if (d.getMinutes() === 0 && d.getHours() % (compact ? 6 : 4) === 0) g += `<text x="${X(i)}" y="${H - 5}" text-anchor="middle">${String(d.getHours()).padStart(2, "0")}:00</text>`; }
     const path = (a) => { let p = "", on = false; a.forEach((v, i) => { if (v == null) { on = false; return; } p += `${on ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)} `; on = true; }); return p; };
     /* Flaeche je zusammenhaengendem Abschnitt - Luecken bleiben leer */
@@ -9065,11 +9137,11 @@ class NetWan extends NetBase {
       return d ? `<path d="${d}" fill="${col}" fill-opacity="${op}"/>` : ""; };
     g += area(Dm, C.down, 0.08) + area(D, C.down, 0.22) + `<path d="${path(D)}" fill="none" stroke="${C.down}" stroke-width="1.8"/>`;
     g += area(U, C.up, 0.18) + `<path d="${path(U)}" fill="none" stroke="${C.up}" stroke-width="1.6"/>`;
-    g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke="#000080" stroke-dasharray="3,3" style="display:none"/><rect class="hit" x="${pL}" y="${pT}" width="${pw}" height="${ph}" fill="transparent"/>`;
+    g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/><rect class="hit" x="${pL}" y="${pT}" width="${pw}" height="${ph}" fill="transparent"/>`;
     const avg = (a) => { const v = a.filter((x) => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
     box.innerHTML = `<div class="kl" style="text-align:center;margin-bottom:4px">Durchsatz ${c.hours} h · Mbit/s</div>
       <div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
-      <div class="legend"><span><i style="background:${C.down}"></i>Download Ø ${fmtRs(avg(D))} · Spitze ${fmtRs(Math.max(0, ...Dm.filter((v) => v != null)))}</span><span><i style="background:${C.up}"></i>Upload Ø ${fmtRs(avg(U))}</span></div>`;
+      <div class="legend">${isSet(c.download) ? `<span><i style="background:${C.down}"></i>Download Ø ${fmtRs(avg(D))} · Spitze ${fmtRs(Math.max(0, ...Dm.filter((v) => v != null)))}</span>` : ""}${isSet(c.upload) ? `<span><i style="background:${C.up}"></i>Upload Ø ${fmtRs(avg(U))}</span>` : ""}</div>`;
     const svg = box.querySelector("svg"), tip = box.querySelector(".tip"), cx = box.querySelector(".cx"), hit = box.querySelector(".hit");
     const move = (ev) => {
       const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round(((((ev.clientX - r.left) / r.width) * W - pL) / pw) * (n - 1))));
@@ -9088,11 +9160,11 @@ class NetWan extends NetBase {
 /* ===================================================================== */
 /* net-topology                                                           */
 /* ===================================================================== */
-const P = (n, sfx = "") => `sensor.tp_link_smart_switch_port_${n}_bandwidth${sfx}`;
+const P = () => "";
 const TOPO = {
   name: "Internet", icon: "mdi:web", status: "",
-  children: [{ name: "Router", icon: "mdi:router-network", port: P(1), port_label: "P01",
-    children: [{ name: "Hauptswitch", sub: "Switch 16 Port", icon: "mdi:switch", switch: true,
+  children: [{ name: "FRITZ!Box 5530", icon: "mdi:router-network", port: P(1), port_label: "P01",
+    children: [{ name: "Hauptswitch", sub: "16-Port-Switch", icon: "mdi:switch", switch: true,
       children: [
         { name: "Home Assistant", icon: "mdi:home-assistant", port: P(2), port_label: "P02" },
         { name: "DB-Server", icon: "mdi:database", port: P(5), port_label: "P05" },
@@ -9103,14 +9175,14 @@ const TOPO = {
         { name: "PV-Zähler", icon: "mdi:solar-power", port: P(13), port_label: "P13" },
         { name: "Repeater", icon: "mdi:wifi", port: P(14), port_label: "P14" },
         { name: "Glasfaser 2", icon: "mdi:wan", port: P(16), port_label: "P16" },
-        { name: "Glasfaser 3", sub: "Switch 5 Port", icon: "mdi:switch", switch: true, port: P(4), port_label: "P04",
+        { name: "Glasfaser 3", sub: "5-Port-Switch", icon: "mdi:switch", switch: true, port: P(4), port_label: "P04",
           children: [
             { name: "Repeater", icon: "mdi:wifi", port: P(2, "_3"), port_label: "P02" },
-            { name: "Glasfaser 1", sub: "Switch 5 Port", icon: "mdi:switch", switch: true, port: P(5, "_3"), port_label: "P05",
+            { name: "Switch 3", sub: "5-Port-Switch", icon: "mdi:switch", switch: true, port: P(5, "_3"), port_label: "P05",
               children: [
                 { name: "Ecowitt", icon: "mdi:weather-partly-rainy", port: P(1, "_2"), port_label: "P01" },
                 { name: "Repeater", icon: "mdi:wifi", port: P(3, "_2"), port_label: "P03" },
-                { name: "TV", icon: "mdi:television", port: P(4, "_2"), port_label: "P04" },
+                { name: "Fire TV", icon: "mdi:television", port: P(4, "_2"), port_label: "P04" },
               ] },
           ] },
       ] }] }],
@@ -9126,15 +9198,15 @@ class NetTopology extends NetBase {
     ul.root > li { padding-left:0; }
     li::before { content:""; position:absolute; left:0; top:-2px; height:calc(1.05em + 12px); width:14px;
       border-left:2px solid var(--lc, rgba(0,0,0,.2)); border-bottom:2px solid var(--lc, rgba(0,0,0,.2)); border-bottom-left-radius:8px; }
-    li::after { content:""; position:absolute; left:0; top:0; bottom:-4px; border-left:2px solid rgba(0,0,0,.2); }
+    li::after { content:""; position:absolute; left:0; top:0; bottom:-4px; border-left:2px solid var(--ea-tr2,rgba(0,0,0,.2)); }
     li:last-child::after { display:none; }
     ul.root > li::before, ul.root > li::after { display:none; }
     .nd { display:grid; grid-template-columns: 26px 1fr auto; align-items:center; gap:8px; padding:5px 8px; border-radius:10px;
-      background: rgba(255,255,255,0.18); border:1px solid rgba(255,255,255,0.25); }
-    .nd.sw { background: rgba(255,255,255,0.32); }
+      background: rgba(var(--ea-krgb,255,255,255),calc(var(--ea-kachel,0.1) + 0.08)); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.25); }
+    .nd.sw { background: rgba(var(--ea-krgb,255,255,255),calc(var(--ea-kachel,0.1) + 0.22)); }
     .nd.dn { background: rgba(255,205,205,0.55); }
     .nd.idle { opacity:.62; }
-    .nd ha-icon { --mdc-icon-size:20px; color:#000080; }
+    .nd ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); }
     .nd .nm { font-size:13px; font-weight:600; line-height:1.15; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .nd .nm small { font-weight:400; opacity:.65; font-size:11px; margin-left:4px; }
     .nd .r { text-align:right; font-size:12px; white-space:nowrap; }
@@ -9143,7 +9215,7 @@ class NetTopology extends NetBase {
     .flow { position:absolute; left:0; top:-2px; width:2px; height:calc(1.05em + 12px); overflow:hidden; }
     .flow::before { content:""; position:absolute; left:0; width:2px; height:8px; border-radius:2px; background: var(--lc); animation: nflow var(--sp,2s) linear infinite; }
     @keyframes nflow { from { top:-8px } to { top:100% } }
-    .bar { grid-column: 2 / 4; height:3px; border-radius:2px; background: rgba(0,0,0,0.08); overflow:hidden; margin-top:-2px; }
+    .bar { grid-column: 2 / 4; height:3px; border-radius:2px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; margin-top:-2px; }
     .bar i { display:block; height:100%; border-radius:2px; }
     .sum { display:flex; justify-content:center; gap:8px; flex-wrap:wrap; margin-top:10px; }
     `;
@@ -9198,8 +9270,8 @@ class NetTopology extends NetBase {
 /* ===================================================================== */
 /* net-switch                                                             */
 /* ===================================================================== */
-const SW16 = { name: "Hauptswitch", model: "TL-SG1016DE · 16-Port Gigabit Easy Smart", internet: "",
-  ports: ["Fritzbox", "Home Assistant", "NVR", "Glasfaser 3", "DB-Server", "", "", "", "", "Speicher 2", "Stromzähler", "", "PV-Zähler", "Repeater", "Sigenergy", "Glasfaser 2"]
+const SW16 = { name: "Hauptswitch", model: "16-Port Gigabit", internet: "",
+  ports: ["Router", "Home Assistant", "NVR", "Glasfaser 3", "DB-Server", "", "", "", "", "Speicher 2", "Stromzähler", "", "PV-Zähler", "Repeater", "Sigenergy", "Glasfaser 2"]
     .map((name, i) => ({ name, entity: P(i + 1) })) };
 class NetSwitch extends NetBase {
   static get defaults() { return JSON.parse(JSON.stringify(SW16)); }
@@ -9225,7 +9297,7 @@ class NetSwitch extends NetBase {
     .list { margin-top:10px; padding:4px 10px; }
     .it { display:grid; grid-template-columns: 30px 1fr 74px 74px; gap:8px; align-items:center; padding:5px 0; font-size:12px; }
     .compact .it { grid-template-columns: 26px 1fr 64px 64px; gap:6px; }
-    .it + .it { border-top:1px solid rgba(0,0,0,0.06); }
+    .it + .it { border-top:1px solid var(--ea-tr,rgba(0,0,0,0.06)); }
     .it .no { font-weight:700; opacity:.6; font-variant-numeric: tabular-nums; }
     .it .nm { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .it .nm small { font-weight:400; opacity:.6; margin-left:4px; }
@@ -9284,13 +9356,13 @@ class NetSwitch extends NetBase {
 /* net-fritz                                                              */
 /* ===================================================================== */
 const FRITZ = [
-  { name: "Router", sub: "Gateway · Keller", icon: "mdi:router-network", status: "" },
-  { name: "Router 2", sub: "Mesh", icon: "mdi:router-wireless", uptime: "",
+  { name: "FRITZ!Box 5530", sub: "Gateway", icon: "mdi:router-network", status: "" },
+  { name: "FRITZ!Box 7590", sub: "Mesh", icon: "mdi:router-wireless", uptime: "",
     temp: "", restart: "" },
-  { name: "Router 3", sub: "Mesh", icon: "mdi:router-wireless", tracker: "" },
-  { name: "Repeater 1", sub: "Wohnzimmer", icon: "mdi:wifi", uptime: "", restart: "", rotation: true },
-  { name: "Repeater 2", sub: "Flur", icon: "mdi:wifi", uptime: "", restart: "", rotation: true },
-  { name: "Repeater 3", sub: "Garten", icon: "mdi:wifi", uptime: "", restart: "",
+  { name: "FRITZ!Box 7490", sub: "Mesh", icon: "mdi:router-wireless", tracker: "" },
+  { name: "Repeater 1", sub: "Mesh", icon: "mdi:wifi", uptime: "", restart: "", rotation: true },
+  { name: "Repeater 2", sub: "Mesh", icon: "mdi:wifi", uptime: "", restart: "", rotation: true },
+  { name: "Repeater 3", sub: "Mesh", icon: "mdi:wifi", uptime: "", restart: "",
     tracker: "", rotation: true },
 ];
 class NetFritz extends NetBase {
@@ -9300,15 +9372,15 @@ class NetFritz extends NetBase {
     return `
     .dv { display:grid; grid-template-columns: 30px 1fr auto; gap:4px 10px; align-items:center; padding:9px 12px; }
     .dv + .dv { margin-top:6px; }
-    .dv > ha-icon { --mdc-icon-size:24px; color:#000080; grid-row: span 2; }
+    .dv > ha-icon { --mdc-icon-size:24px; color:var(--ea-akzent,#000080); grid-row: span 2; }
     .dn { font-size:14px; font-weight:700; } .dn small { font-weight:400; opacity:.65; margin-left:6px; font-size:12px; }
     .ds { font-size:12px; opacity:.8; grid-column: 2 / 4; display:flex; flex-wrap:wrap; gap:4px 12px; }
     .dr { text-align:right; font-size:12px; display:flex; align-items:center; gap:6px; justify-content:flex-end; }
     .rot { margin-top:10px; padding:10px 12px; display:flex; align-items:center; gap:10px; }
-    .rot ha-icon { --mdc-icon-size:24px; color:#000080; }
+    .rot ha-icon { --mdc-icon-size:24px; color:var(--ea-akzent,#000080); }
     .seq { display:flex; gap:4px; margin-top:4px; }
-    .seq span { font-size:11px; padding:2px 8px; border-radius:8px; background: rgba(0,0,0,0.06); }
-    .seq span.nx { background:#000080; color:#fff; font-weight:700; }
+    .seq span { font-size:11px; padding:2px 8px; border-radius:8px; background: var(--ea-tr,rgba(0,0,0,0.06)); }
+    .seq span.nx { background:var(--ea-akzent,#000080); color:#fff; font-weight:700; }
     `;
   }
   update() {
@@ -9377,37 +9449,22 @@ for (const [type, K] of Object.entries(KL)) {
 /* Feldnamen der Listen (Geräte, Ports) für den Auto-Editor des Atlas */
 REG.labels = REG.labels || {};
 for (const [type, S] of Object.entries(SCHEMA)) { const m = {}; for (const L of S.lists || []) for (const x of L.fields) m[x.name] = x.label; REG.labels[type] = { ...(REG.labels[type] || {}), ...m }; }
+REG.req = REG.req || {};
+Object.assign(REG.req, { "net-wan": ["wan"], "net-topology": ["tree"], "net-switch": ["ports"], "net-fritz": ["devices"] });
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const P = customElements.get("energie-atlas").prototype;
-  if (P.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(P, "hass");
-  if (!d || !d.set) return;
-  P.__regHook = true;
-  Object.defineProperty(P, "hass", {
-    configurable: true, get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-backup ===== */
 /* energie-atlas-backup – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
 const COMPACT_W = 560;
-const BC = { db: "#000080", ha: "#ffa600", rest: "#9e9e9e" };
+const BC = { db: "var(--ea-akzent,#000080)", ha: "#ffa600", rest: "#9e9e9e" };
 const DEF = { entity: "", warn_free_gb: 50, max_alter_db_h: 26, max_alter_ha_h: 50, max_alter_spiegel_h: 40, warn_temp_c: 55, warn_wear: 20 };
 const fmt = (v, d = 0) => (v == null || isNaN(v) ? "–" : Number(v).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const { esc } = REG.util;
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
 const size = (b) => { if (b == null || isNaN(b)) return "–"; const g = b / 1e9; return g >= 100 ? fmt(g, 0) + " GB" : g >= 1 ? fmt(g, 1) + " GB" : fmt(b / 1e6, 0) + " MB"; };
 const age = (ms) => { if (ms == null) return "–"; const h = (Date.now() - ms) / 3600e3; return h < 1 ? `vor ${Math.max(1, Math.round(h * 60))} min` : h < 48 ? `vor ${Math.round(h)} h` : `vor ${Math.round(h / 24)} Tagen`; };
 const day = (ms) => { const d = new Date(ms); return `${d.getDate()}.${d.getMonth() + 1}.`; };
@@ -9447,23 +9504,23 @@ function smartRow(s, name, c, errs) {
 }
 const STYLE = `
   :host { display:block; }
-  .glass { color:#000; box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); cursor:pointer; }
+  .glass { color:var(--ea-text,#000); box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); cursor:pointer; }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; margin-bottom:10px; }
-  .title ha-icon { --mdc-icon-size:20px; color:#000080; }
+  .title ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); }
   .banner { display:flex; align-items:flex-start; gap:8px; border-radius:10px; padding:8px 12px; margin-bottom:12px; font-size:13px; font-weight:600; }
   .banner.ok { background: rgba(27,122,27,0.10); color:#1b7a1b; }
   .banner.alarm { background: rgba(198,40,40,0.16); color:#a11a1a; }
   .banner ha-icon { --mdc-icon-size:20px; flex:none; }
   .drives { display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:10px; }
-  .drive { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; padding:12px; min-width:0; }
+  .drive { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; padding:12px; min-width:0; }
   .dhead { display:flex; align-items:center; gap:8px; }
-  .dhead ha-icon { --mdc-icon-size:26px; color:#000080; }
+  .dhead ha-icon { --mdc-icon-size:26px; color:var(--ea-akzent,#000080); }
   .dname { font-size:15px; font-weight:700; }
   .dmnt { font-size:11px; opacity:.6; }
   .pill { margin-left:auto; font-size:11px; font-weight:700; border-radius:9px; padding:2px 9px; white-space:nowrap; }
   .pill.on { background:rgba(27,122,27,0.12); color:#1b7a1b; }
   .pill.off { background:rgba(198,40,40,0.16); color:#a11a1a; }
-  .cap { display:flex; height:12px; border-radius:6px; overflow:hidden; background:rgba(0,0,0,0.08); margin:10px 0 4px; }
+  .cap { display:flex; height:12px; border-radius:6px; overflow:hidden; background:var(--ea-tr,rgba(0,0,0,0.08)); margin:10px 0 4px; }
   .cap > div { height:100%; }
   .legend { display:flex; flex-wrap:wrap; gap:4px 12px; font-size:11px; }
   .legend span { display:inline-flex; align-items:center; gap:5px; }
@@ -9476,12 +9533,12 @@ const STYLE = `
   .meta { font-size:11px; opacity:.85; margin-bottom:6px; }
   .chips { display:flex; flex-wrap:wrap; gap:4px; }
   .chip { font-size:11px; border-radius:8px; padding:2px 7px; font-variant-numeric: tabular-nums; white-space:nowrap; }
-  .chip.ok { background:rgba(0,0,128,0.10); color:#000080; }
+  .chip.ok { background:rgba(0,0,128,0.10); color:var(--ea-akzent,#000080); }
   .chip.ha { background:rgba(255,166,0,0.18); color:#8a5a00; }
   .chip.warn { background:rgba(198,40,40,0.16); color:#a11a1a; font-weight:700; }
   .chip.newest { font-weight:700; outline:1.5px solid currentColor; }
   .good { color:#1b7a1b; } .bad { color:#a11a1a; } .neutral { opacity:.6; }
-  .smart { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; font-size:11px; margin-top:10px; padding-top:8px; border-top:1px solid rgba(0,0,0,0.07); }
+  .smart { display:flex; flex-wrap:wrap; gap:4px 12px; align-items:center; font-size:11px; margin-top:10px; padding-top:8px; border-top:1px solid var(--ea-tr,rgba(0,0,0,0.07)); }
   .smart span { display:inline-flex; align-items:center; gap:4px; font-variant-numeric: tabular-nums; white-space:nowrap; }
   .smart ha-icon { --mdc-icon-size:14px; }
   .warnc { color:#a35200; }
@@ -9495,6 +9552,7 @@ const STYLE = `
 class Drives {
   constructor(c, el) {
     this._config = { ...DEF, ...(c || {}) };
+    for (const k of Object.keys(DEF)) if (k !== "entity" && !isSet(this._config[k])) this._config[k] = DEF[k];   /* leer = Voreinstellung */
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="glass"><div class="sub">Lade…</div></div>`;
@@ -9525,10 +9583,10 @@ class Drives {
     const c = this._config, st = this._hass.states[c.entity];
     if (!st) return `<div class="err">Sensor ${esc(c.entity)} nicht gefunden.</div>`;
     const drives = st.attributes.laufwerke;
-    if (!Array.isArray(drives)) return `<div class="err">Keine Daten vom Server (Sensor: ${esc(st.state)}).</div>`;
+    if (!Array.isArray(drives)) return `<div class="err">Keine Daten vom db-server (Sensor: ${esc(st.state)}).</div>`;
     const errs = [];
     const dataAge = st.attributes.ts ? (Date.now() / 1000 - st.attributes.ts) / 3600 : null;
-    if (dataAge != null && dataAge > 1) errs.push(`Daten vom Server ${fmt(dataAge, 0)} h alt`);
+    if (dataAge != null && dataAge > 1) errs.push(`Daten vom db-server ${fmt(dataAge, 0)} h alt`);
     const panels = drives.map((d, idx) => {
       if (!d.online) {
         errs.push(`${d.name} nicht eingehängt`);
@@ -9568,7 +9626,7 @@ class Drives {
           <span><i style="background:${BC.db}"></i>DB <b>${size(dbB)}</b></span>
           <span><i style="background:${BC.ha}"></i>HA <b>${size(haB)}</b></span>
           ${rest > 1e8 ? `<span><i style="background:${BC.rest}"></i>Sonstiges <b>${size(rest)}</b></span>` : ""}
-          <span><i style="background:rgba(0,0,0,0.08)"></i>von <b>${size(d.total)}</b> · ${fmt((d.used / d.total) * 100, 0)} % belegt</span>
+          <span><i style="background:var(--ea-tr,rgba(0,0,0,0.08))"></i>von <b>${size(d.total)}</b> · ${fmt((d.used / d.total) * 100, 0)} % belegt</span>
         </div>
         <div class="cat">
           <h4><ha-icon icon="mdi:database" style="color:${BC.db}"></ha-icon>DB-Server
@@ -9591,7 +9649,7 @@ class Drives {
         <span class="pill on">${size(sy.free)} frei</span></div>
       <div class="cap"><div style="width:${((sy.used / sy.total) * 100).toFixed(2)}%;background:${BC.db}" title="belegt ${size(sy.used)}"></div></div>
       <div class="legend"><span><i style="background:${BC.db}"></i>belegt <b>${size(sy.used)}</b></span>
-        <span><i style="background:rgba(0,0,0,0.08)"></i>von <b>${size(sy.total)}</b> · ${fmt((sy.used / sy.total) * 100, 0)} % belegt</span></div>
+        <span><i style="background:var(--ea-tr,rgba(0,0,0,0.08))"></i>von <b>${size(sy.total)}</b> · ${fmt((sy.used / sy.total) * 100, 0)} % belegt</span></div>
       ${smartRow(sy.smart, sy.name || "System", c, errs)}</div>` : "";
     const sp = st.attributes.log_spiegel || "";
     if (drives.length > 1 && drives[1].online && sp && !sp.startsWith("Spiegel OK")) errs.push(`Spiegel: ${sp}`);
@@ -9608,38 +9666,22 @@ const N = (name, label, min, max, step) => ({ name, label, selector: { number: {
 REG.modules["backup-drives"] = Drives;
 REG.editors["backup-drives"] = {
   label: "Server: Backup-Laufwerke", group: "Server", groupIcon: "mdi:server",
-  fields: [{ name: "entity", label: "Status-Sensor (JSON)", selector: { entity: { domain: "sensor" } } },
+  fields: [{ name: "entity", label: "Status-Sensor (JSON vom db-server)", selector: { entity: { domain: "sensor" } } },
     N("warn_free_gb", "Warnen unter … GB frei", 5, 500, 5), N("max_alter_db_h", "DB-Dump höchstens … h alt", 6, 168, 1),
     N("max_alter_ha_h", "HA-Backup höchstens … h alt", 6, 336, 1), N("max_alter_spiegel_h", "Spiegel (HDD 2) höchstens … h alt", 6, 168, 1),
     N("warn_temp_c", "SMART: warnen ab … °C", 30, 80, 1), N("warn_wear", "SMART: SSD-Lebensdauer warnen unter … %", 1, 100, 1)],
   blank: () => ({ type: "backup-drives" }),
 };
+REG.req = REG.req || {};
+REG.req["backup-drives"] = ["entity"];
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const P = customElements.get("energie-atlas").prototype;
-  if (P.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(P, "hass");
-  if (!d || !d.set) return;
-  P.__regHook = true;
-  Object.defineProperty(P, "hass", {
-    configurable: true, get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-finanzen ===== */
 /* energie-atlas-finanzen – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
 const COL = { out: "#b22222", inc: "#228b22", acc: "#000080", warn: "#b86e00" };
 const TYP = {
   rechnung: { l: "Rechnung", p: "RE", s: -1, act: "Bezahlt" },
@@ -9706,7 +9748,7 @@ async function load(s, hass, force) {
     try {
       if (!st) throw new Error(`${s.ent} nicht gefunden`);
       const r = await hass.callWS({ type: "todo/item/list", entity_id: s.ent });
-      s.items = (r.items || []).map(parse); s.err = null;
+      s.items = (r.items || []).map(parse); s.err = null; s.okAt = Date.now();
     } catch (e) { s.err = e.message || String(e); }
     s.at = Date.now(); s.stamp = stamp; s.ver++; s.loading = null;
     s.subs.forEach((f) => { try { f(); } catch (e) { /* Modul weg */ } });
@@ -9751,12 +9793,12 @@ async function unbook(hass, s, e0) {
 /* ---------- gemeinsames Aussehen ---------- */
 const CSS = `
   :host { display:block; }
-  .glass { color:#000; box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
-  .title { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; padding-bottom:6px; border-bottom:2px solid rgba(0,0,128,0.55); }
+  .glass { color:var(--ea-text,#000); box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
+  .title { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; padding-bottom:6px; border-bottom:2px solid var(--ea-akzent,rgba(0,0,128,0.55)); }
   .title .t { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.08em; }
-  .title ha-icon { --mdc-icon-size:20px; color:#000080; }
+  .title ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); }
   .title .meta { font-size:11px; opacity:.6; font-family: ui-monospace, "SF Mono", Consolas, monospace; white-space:nowrap; }
-  .inner { background: rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.10); border-radius:12px; }
+  .inner { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; }
   .mono, .num { font-family: ui-monospace, "SF Mono", Consolas, "Roboto Mono", monospace; font-variant-numeric: tabular-nums; }
   .num { text-align:right; white-space:nowrap; }
   .out { color:${COL.out}; } .inc { color:${COL.inc}; } .warn { color:${COL.warn}; }
@@ -9764,26 +9806,26 @@ const CSS = `
   .err { color:#a11a1a; font-size:13px; padding:6px 0; }
   .load, .empty { opacity:.6; font-size:13px; text-align:center; padding:14px; }
   table { width:100%; border-collapse:collapse; font-size:13px; }
-  th { font-size:10.5px; font-weight:600; text-transform:uppercase; letter-spacing:.07em; opacity:.6; text-align:left; padding:4px 6px; border-bottom:1px solid rgba(0,0,0,0.25); white-space:nowrap; }
+  th { font-size:10.5px; font-weight:600; text-transform:uppercase; letter-spacing:.07em; opacity:.6; text-align:left; padding:4px 6px; border-bottom:1px solid var(--ea-tr2,rgba(0,0,0,0.25)); white-space:nowrap; }
   th.num { text-align:right; }
-  td { padding:7px 6px; border-bottom:1px solid rgba(0,0,0,0.08); vertical-align:middle; }
+  td { padding:7px 6px; border-bottom:1px solid var(--ea-tr,rgba(0,0,0,0.08)); vertical-align:middle; }
   tr.off td { opacity:.5; }
   .az { font-size:11.5px; opacity:.75; white-space:nowrap; }
   .nm { font-weight:600; }
   .pt { font-size:11.5px; opacity:.65; }
   .stamp { display:inline-block; border:1.5px solid currentColor; border-radius:3px; padding:0 5px; font-size:9.5px; font-weight:700; letter-spacing:.1em; text-transform:uppercase; transform: rotate(-3deg); white-space:nowrap; }
   .chip { display:inline-block; font-size:10.5px; padding:1px 7px; border-radius:10px; background:rgba(0,0,128,0.08); white-space:nowrap; }
-  .btn { border:1px solid rgba(0,0,128,0.35); background:rgba(255,255,255,0.6); color:#000080; border-radius:8px; padding:5px 10px; font:inherit; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; }
-  .btn:hover { background:rgba(255,255,255,0.9); }
-  .btn.pri { background:#000080; color:#fff; border-color:#000080; }
+  .btn { border:1px solid rgba(0,0,128,0.35); background:rgba(var(--ea-krgb,255,255,255),0.6); color:var(--ea-akzent,#000080); border-radius:8px; padding:5px 10px; font:inherit; font-size:12px; font-weight:600; cursor:pointer; white-space:nowrap; }
+  .btn:hover { background:rgba(var(--ea-krgb,255,255,255),0.9); }
+  .btn.pri { background:var(--ea-akzent,#000080); color:#fff; border-color:var(--ea-akzent,#000080); }
   .btn.del { color:${COL.out}; border-color:rgba(178,34,34,0.45); }
   .btn.del.arm { background:${COL.out}; color:#fff; }
   .btn[disabled] { opacity:.5; cursor:default; }
   .seg { display:inline-flex; border:1px solid rgba(0,0,128,0.3); border-radius:8px; overflow:hidden; }
-  .seg button { border:0; background:rgba(255,255,255,0.5); padding:5px 10px; font:inherit; font-size:12px; cursor:pointer; color:#000; }
+  .seg button { border:0; background:rgba(var(--ea-krgb,255,255,255),0.5); padding:5px 10px; font:inherit; font-size:12px; cursor:pointer; color:var(--ea-text,#000); }
   .seg button + button { border-left:1px solid rgba(0,0,128,0.2); }
-  .seg button.on { background:#000080; color:#fff; }
-  input, select, textarea { font:inherit; font-size:13px; padding:6px 8px; border-radius:8px; border:1px solid rgba(0,0,0,0.2); background:rgba(255,255,255,0.75); color:#000; box-sizing:border-box; width:100%; }
+  .seg button.on { background:var(--ea-akzent,#000080); color:#fff; }
+  input, select, textarea { font:inherit; font-size:13px; padding:6px 8px; border-radius:8px; border:1px solid var(--ea-tr2,rgba(0,0,0,0.2)); background:rgba(var(--ea-krgb,255,255,255),0.75); color:var(--ea-text,#000); box-sizing:border-box; width:100%; }
   textarea { min-height:54px; resize:vertical; }
   input:focus, select:focus, textarea:focus { outline:2px solid rgba(0,0,128,0.35); outline-offset:0; }
   .form { display:grid; grid-template-columns: repeat(4, 1fr); gap:10px 12px; }
@@ -9797,7 +9839,7 @@ const CSS = `
 `;
 
 class Base {
-  static get defaults() { return { entity: "todo.finanzen" }; }
+  static get defaults() { return { entity: "" }; }
   static get css() { return ""; }
   static get throttle() { return 5000; }
   constructor(c, el) {
@@ -9827,7 +9869,7 @@ class Base {
   _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
   _width() { return Math.max(300, Math.min(1600, this._w || this.el.clientWidth || 600)); }
   get box() { return this.shadowRoot.querySelector(".glass"); }
-  get store() { return getStore(this._config.entity || "todo.finanzen"); }
+  get store() { return getStore(this._config.entity || ""); }
   set hass(h) {
     if (this.el.isConnected) this._seen = true; else if (this._seen) { if (this._ro) this._ro.disconnect(); this.store.subs.delete(this._sub); return; }
     this._hass = h;
@@ -9844,7 +9886,11 @@ class Base {
     this.box.classList.toggle("compact", this._compact());
     if (s.err && !s.items) { this.box.innerHTML = `<div class="err">Speicher nicht lesbar: ${esc(s.err)}</div>`; return; }
     if (!s.items) return;
-    try { this.render(s.items); } catch (e) { this.box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
+    try {
+      this.render(s.items);
+      this.box.querySelectorAll(".stale").forEach((n) => n.remove());
+      if (s.err) this.box.insertAdjacentHTML("beforeend", `<div class="err stale">Speicher gerade nicht lesbar (${esc(s.err)}) – angezeigt wird der Stand von ${s.okAt ? new Date(s.okAt).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : "–"}</div>`);
+    } catch (e) { this.box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
   }
   async run(fn, btn) {
     if (btn) btn.disabled = true;
@@ -9928,7 +9974,7 @@ class Kpi extends Base {
 
 /* ---------- fin-due ---------- */
 class Due extends Base {
-  static get defaults() { return { entity: "todo.finanzen", days: 30 }; }
+  static get defaults() { return { entity: "", days: 30 }; }
   render(items) {
     const t = today(), n = Number(this._config.days) || 30, to = iso(new Date(Date.now() + n * 864e5)), cp = this._compact();
     const rows = items.filter((e) => !e.done && e.due && e.due <= to).sort((a, b) => a.due.localeCompare(b.due) || a.name.localeCompare(b.name));
@@ -9956,8 +10002,8 @@ class Due extends Base {
 
 /* ---------- fin-plan ---------- */
 class Plan extends Base {
-  static get defaults() { return { entity: "todo.finanzen", months: 12 }; }
-  static get css() { return `svg { display:block; } svg text { fill:#000; font-size:11px; } .lg { display:flex; justify-content:center; gap:14px; font-size:12px; margin-top:6px; } .lg i { display:inline-block; width:11px; height:9px; border-radius:2px; margin-right:5px; }`; }
+  static get defaults() { return { entity: "", months: 12 }; }
+  static get css() { return `svg { display:block; } svg text { fill:var(--ea-text,#000); font-size:11px; } .lg { display:flex; justify-content:center; gap:14px; font-size:12px; margin-top:6px; } .lg i { display:inline-block; width:11px; height:9px; border-radius:2px; margin-right:5px; }`; }
   render(items) {
     const cnt = Number(this._config.months) || 12, now = new Date(), t = today();
     const ms = Array.from({ length: cnt }, (_, i) => new Date(now.getFullYear(), now.getMonth() + i, 1));
@@ -9972,7 +10018,7 @@ class Plan extends Base {
     const mx = Math.max(50, ...O, ...I), unit = mx > 5000 ? 1000 : mx > 2000 ? 500 : mx > 800 ? 200 : mx > 300 ? 100 : 50, top = Math.ceil(mx / unit) * unit;
     const Y = (v) => pT + ph - (v / top) * ph, step = pw / cnt, bw = step * 0.36;
     let g = "";
-    for (let v = 0; v <= top + 0.1; v += unit) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(0,0,0,${v ? 0.08 : 0.3})"/><text x="${pL - 5}" y="${Y(v) + 4}" text-anchor="end">${fmt(v, 0)}</text>`;
+    for (let v = 0; v <= top + 0.1; v += unit) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,#000)" stroke-opacity="${v ? 0.08 : 0.3}"/><text x="${pL - 5}" y="${Y(v) + 4}" text-anchor="end">${fmt(v, 0)}</text>`;
     ms.forEach((m, i) => {
       const x = pL + step * i + step * 0.12, sal = I[i] - O[i];
       g += `<rect x="${x.toFixed(1)}" y="${Y(O[i]).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Y(0) - Y(O[i])).toFixed(1)}" rx="2" fill="${COL.out}" fill-opacity=".85"><title>${MON[m.getMonth()]} ${m.getFullYear()} Ausgaben: ${eur(O[i])}</title></rect>`;
@@ -9989,8 +10035,8 @@ class Plan extends Base {
 
 /* ---------- fin-cats ---------- */
 class Cats extends Base {
-  static get css() { return `.r { display:grid; grid-template-columns: minmax(90px, 30%) 1fr auto; gap:8px; align-items:center; padding:5px 0; border-bottom:1px solid rgba(0,0,0,0.07); font-size:13px; }
-    .bw { height:9px; border-radius:5px; background:rgba(0,0,0,0.07); overflow:hidden; } .bw i { display:block; height:100%; background:${COL.out}; border-radius:5px; }`; }
+  static get css() { return `.r { display:grid; grid-template-columns: minmax(90px, 30%) 1fr auto; gap:8px; align-items:center; padding:5px 0; border-bottom:1px solid var(--ea-tr,rgba(0,0,0,0.07)); font-size:13px; }
+    .bw { height:9px; border-radius:5px; background:var(--ea-tr,rgba(0,0,0,0.07)); overflow:hidden; } .bw i { display:block; height:100%; background:${COL.out}; border-radius:5px; }`; }
   render(items) {
     const m = {};
     for (const e of items) if (!e.done && TYP[e.typ].s < 0) { const k = e.kat || "ohne Kategorie"; m[k] = (m[k] || 0) + monthly(e); }
@@ -10110,38 +10156,20 @@ const LIST = [
   ["fin-journal", Journal, "Finanzen: Journal (bearbeiten/löschen)", [ENT, T("title", "Titel")]],
   ["fin-form", Form, "Finanzen: Neuer Vorgang", [ENT, T("title", "Titel")]],
 ];
-for (const [type, K, label, fields] of LIST) { REG.modules[type] = K; REG.editors[type] = { label, fields, blank: () => ({ type, entity: "todo.finanzen" }) }; }
+for (const [type, K, label, fields] of LIST) { REG.modules[type] = K; REG.editors[type] = { label, fields, blank: () => ({ type, entity: "" }) }; }
 REG.ver = (REG.ver || 0) + 1;
 
-customElements.whenDefined("energie-atlas").then(() => {
-  const P = customElements.get("energie-atlas").prototype;
-  if (P.__regHook) return;
-  const d = Object.getOwnPropertyDescriptor(P, "hass");
-  if (!d || !d.set) return;
-  P.__regHook = true;
-  Object.defineProperty(P, "hass", {
-    configurable: true,
-    get: d.get,
-    set(h) {
-      const v = REG.ver || 0;
-      if (this._config && this._regV !== v) {
-        this._regV = v;
-        if ((this._config.modules || []).some((m) => m && REG.modules[m.type])) { this._hass = h; this._build(); return; }
-      }
-      d.set.call(this, h);
-    },
-  });
 });
-})();
 
 /* ===== energie-atlas-allround ===== */
 /* energie-atlas-allround – Teil von Energie-Atlas */
-(() => {
-const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
 if (!REG.reg) REG.reg = (type, K, ed) => { REG.modules[type] = K; REG.editors[type] = ed; REG.ver = (REG.ver || 0) + 1; };
 
 /* ---------------- Helfer ---------------- */
-const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const { esc } = REG.util;
+const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
 const nf = (x, d) => { if (x === "" || x == null) return d; const v = Number(x); return isNaN(v) ? d : v; };
 const clone = (o) => JSON.parse(JSON.stringify(o));
 const S = (h, id) => (h && id ? h.states[id] : null);
@@ -10171,7 +10199,8 @@ const arc = (cx, cy, r, a0, a1) => {
   return `M${P2(pt(cx, cy, r, a0))}A${r},${r} 0 ${big} ${sw} ${P2(pt(cx, cy, r, a1))}`;
 };
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
-const TR = "rgba(0,0,0,0.10)";
+/* v1.13: Spur-, Akzent- und Textfarbe kommen beim Zeichnen aus den Atlas-Variablen (SVG-Attribute koennen keine var() lesen) */
+let TR = "rgba(0,0,0,0.10)", AK = "#000080", TX = "#000";
 const DEF = ["#000080", "#ffa600", "#6a1b9a", "#43a047", "#1e6fd9", "#b22222", "#00897b", "#8d6e63"];
 const ACTIVE = ["on", "true", "home", "open", "heat", "heating", "läuft", "an", "ein", "ok", "running", "online", "connected"];
 const isOn = (s) => { if (s == null) return false; const v = parseFloat(s); if (!isNaN(v)) return v > 0; return ACTIVE.includes(String(s).toLowerCase()); };
@@ -10209,10 +10238,10 @@ const speed = (ratio) => { const r = clamp(Math.abs(ratio), 0, 1); if (r < 0.01)
 
 const CSS = `
   :host { display:block; }
-  .w { color:#000; box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); position:relative; }
+  .w { color:var(--ea-text,#000); box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); position:relative; }
   .title { display:flex; align-items:center; justify-content:center; gap:8px; font-size:15px; font-weight:600; margin-bottom:10px; }
-  .title ha-icon { --mdc-icon-size:20px; color:#000080; }
-  .inner, .tile { background: rgba(255,255,255,var(--ea-kachel,0.1)); border:1px solid rgba(255,255,255,var(--ea-krand,0.2)); border-radius:12px; box-sizing:border-box; }
+  .title ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); }
+  .inner, .tile { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.2)); border-radius:12px; box-sizing:border-box; }
   .num { font-variant-numeric: tabular-nums; }
   .err { color:#a11a1a; font-size:13px; } .ld { opacity:.6; font-size:13px; text-align:center; padding:12px; }
   .ent { cursor:pointer; }
@@ -10273,6 +10302,8 @@ class Base {
   }
   _draw() {
     try {
+      const cs = getComputedStyle(this.el), gv = (k, d) => (cs.getPropertyValue(k) || "").trim() || d;
+      TR = gv("--ea-tr", "rgba(0,0,0,0.10)"); AK = gv("--ea-akzent", "#000080"); TX = gv("--ea-text", "#000");
       const html = this.render(this.h);
       if (html != null && html !== this._sig) { this._sig = html; this.box.innerHTML = html; if (this.after) this.after(); }
     } catch (e) { this._sig = null; this.box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
@@ -10295,7 +10326,7 @@ class Tiles extends Base {
     return `
     .grid { display:grid; gap:8px; }
     .tile { min-height:70px; padding:6px 6px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; min-width:0; text-align:center;
-      backdrop-filter: blur(var(--ea-blur,10px)); -webkit-backdrop-filter: blur(var(--ea-blur,10px)); }
+      backdrop-filter: var(--ea-kbf,blur(var(--ea-blur,10px))); -webkit-backdrop-filter: var(--ea-kbf,blur(var(--ea-blur,10px))); }
     .tile[data-ent], .tile[data-tog] { cursor:pointer; }
     .tile ha-icon { --mdc-icon-size:22px; }
     .tn { font-size:11px; line-height:1.25; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
@@ -10309,7 +10340,7 @@ class Tiles extends Base {
   }
   render(h) {
     const c = this.c, cols = clamp(Math.round(nf(c.columns, 3)), 1, 8);
-    const parts = (c.tiles || []).map((t) => this.tile(h, t)).filter((x) => x);
+    const parts = (c.tiles || []).filter((t) => t && isSet(t.entity)).map((t) => this.tile(h, t)).filter((x) => x);
     if (!parts.length) return `<div class="ld">Keine Kachel sichtbar</div>`;
     return `<div class="grid" style="grid-template-columns:repeat(${cols},minmax(0,1fr))">${parts.join("")}</div>`;
   }
@@ -10320,14 +10351,15 @@ class Tiles extends Base {
     const dec = t.decimals === "" || t.decimals == null ? null : Number(t.decimals);
     const unit = unitOf(h, t.entity, t.unit), sc = parseColors(t.state_colors);
     const stCol = raw != null ? sc[String(raw).toLowerCase()] : null;
-    const base = t.color || "#000080", col = stCol || base;
+    const base = t.color || AK, col = stCol || base;
     const valTxt = v != null ? fmtU(v, unit, dec) : { t: stTxt(h, t.entity) == null ? "–" : String(raw), u: "" };
     let sub = "";
     if (t.sub_entity) { const f = fmtEntI(h, t.sub_entity, t.sub_unit, t.sub_decimals === "" || t.sub_decimals == null ? null : Number(t.sub_decimals), t.sub_invert);
       sub = `<div class="sub num">${esc(f.t)}<small>${esc(f.u)}</small></div>`; }
-    const kd = t.deckkraft === "" || t.deckkraft == null ? "" : ` style="--ea-kachel:${clamp(Number(t.deckkraft), 0, 100) / 100}"`;
+    const kdv = t.deckkraft === "" || t.deckkraft == null ? null : clamp(Number(t.deckkraft), 0, 100) / 100;
+    const kd = kdv == null ? "" : ` style="--ea-kachel:${kdv};--ea-kbf:${kdv === 0 ? "none" : "blur(var(--ea-blur,10px))"}"`;
     const nm = `<div class="tn">${esc(t.name || (s && s.attributes.friendly_name) || t.entity || "")}</div>`;
-    const val = `<div class="tv num" style="color:${v == null && !stCol ? "#000" : col}">${esc(valTxt.t)}<small>${esc(valTxt.u)}</small></div>`;
+    const val = `<div class="tv num" style="color:${v == null && !stCol ? TX : col}">${esc(valTxt.t)}<small>${esc(valTxt.u)}</small></div>`;
     const g = t.gauge || "none";
     let body;
     if (g === "none") body = `<ha-icon icon="${esc(t.icon || (s && s.attributes.icon) || "mdi:information-outline")}" style="color:${col}"></ha-icon>${nm}${val}${sub}`;
@@ -10346,7 +10378,7 @@ class Tiles extends Base {
         const cx = 60, cy = 62, R = 48;
         const fill = r === 0 ? "" : `<path d="${arc(cx, cy, R, 270, 270 + 90 * r)}" stroke="${fc}" stroke-width="10" fill="none" stroke-linecap="round"/>`;
         return `<svg viewBox="0 0 120 70"><path d="${arc(cx, cy, R, 180, 360)}" stroke="${TR}" stroke-width="10" fill="none" stroke-linecap="round"/>${fill}
-          <line x1="${cx}" y1="${cy - R - 8}" x2="${cx}" y2="${cy - R + 8}" stroke="#000" stroke-opacity=".35" stroke-width="1.5"/>
+          <line x1="${cx}" y1="${cy - R - 8}" x2="${cx}" y2="${cy - R + 8}" stroke="${TX}" stroke-opacity=".35" stroke-width="1.5"/>
           ${vtxt(ok ? fc : "#9e9e9e")} y="${cy - 8}">${esc(vt.t)}</text>${ut(cy + 4)}</svg>
           <div class="mm num"><span>${fmt(mn, 0)}</span><span>0</span><span>${fmt(mx, 0)}</span></div>${nm}${sub}`;
       }
@@ -10354,7 +10386,7 @@ class Tiles extends Base {
       return `<div class="tv num" style="color:${ok ? fc : "#9e9e9e"}">${esc(vt.t)}<small>${esc(vt.u)}</small></div>
         <svg class="bar" viewBox="0 0 100 12" preserveAspectRatio="none"><rect x="0" y="3" width="100" height="6" rx="3" fill="${TR}"/>
         ${w > 0 ? `<rect x="${r < 0 ? 50 - w : 50}" y="3" width="${w}" height="6" rx="2" fill="${fc}"/>` : ""}
-        <rect x="49.6" y="0" width="0.8" height="12" fill="#000" fill-opacity=".45"/></svg>
+        <rect x="49.6" y="0" width="0.8" height="12" fill="${TX}" fill-opacity=".45"/></svg>
         <div class="mm num"><span>${fmt(mn, 0)}</span><span>0</span><span>${fmt(mx, 0)}</span></div>${nm}${sub}`;
     }
     if (g === "dual-arc") {
@@ -10367,8 +10399,8 @@ class Tiles extends Base {
         ${p > 0 ? `<path d="${arc(cx, cy, 46, a0, a0 + 270 * p)}" stroke="${col}" stroke-width="8" fill="none" stroke-linecap="round"/>` : ""}
         <path d="${arc(cx, cy, 34, a0, a0 + 270)}" stroke="${TR}" stroke-width="6" fill="none" stroke-linecap="round"/>
         ${p2 > 0 ? `<path d="${arc(cx, cy, 34, a0, a0 + 270 * p2)}" stroke="${c2}" stroke-width="6" fill="none" stroke-linecap="round"/>` : ""}
-        ${vtxt(ok ? "#000" : "#9e9e9e")} y="${cy + 2}">${esc(vt.t)}</text>${ut(cy + 13)}
-        <text x="${cx}" y="${cy + 30}" text-anchor="middle" class="num" style="font-size:10px;font-weight:600;fill:${c2}">${esc(f2.t)} ${esc(f2.u)}</text></svg>${nm}${sub}`;
+        ${vtxt(ok ? TX : "#9e9e9e")} y="${cy + 2}">${esc(vt.t)}</text>${ut(cy + 13)}
+        ${isSet(t.entity2) ? `<text x="${cx}" y="${cy + 30}" text-anchor="middle" class="num" style="font-size:10px;font-weight:600;fill:${c2}">${esc(f2.t)} ${esc(f2.u)}</text>` : ""}</svg>${nm}${sub}`;
     }
     if (g === "led-arc" || g === "led-bar") {
       const mn = nf(t.min, 0), mx = nf(t.max, 100), N = clamp(Math.round(nf(t.steps, 12)), 2, 60);
@@ -10378,7 +10410,7 @@ class Tiles extends Base {
         const da = `${(seg * 0.72).toFixed(2)} ${(seg * 0.28).toFixed(2)}`;
         return `<svg viewBox="0 0 120 104"><path d="${arc(cx, cy, R, a0, a0 + span)}" stroke="${TR}" stroke-width="10" fill="none" stroke-dasharray="${da}"/>
           ${lit > 0 ? `<path d="${arc(cx, cy, R, a0, a0 + (span * lit) / N)}" stroke="${col}" stroke-width="10" fill="none" stroke-dasharray="${da}"/>` : ""}
-          ${vtxt(ok ? "#000" : "#9e9e9e")} y="${cy + 6}">${esc(vt.t)}</text>${ut(cy + 19)}</svg>
+          ${vtxt(ok ? TX : "#9e9e9e")} y="${cy + 6}">${esc(vt.t)}</text>${ut(cy + 19)}</svg>
           <div class="mm num"><span>${fmt(mn, 0)}</span><span>${fmt(mx, 0)}</span></div>${nm}${sub}`;
       }
       const seg = 100 / N, da = `${(seg * 0.75).toFixed(3)} ${(seg * 0.25).toFixed(3)}`;
@@ -10390,7 +10422,7 @@ class Tiles extends Base {
     if (g === "compass") {
       const cx = 60, cy = 56, R = 42, a = ok ? ((v % 360) + 360) % 360 : null;
       const lab = [["N", 0], ["O", 90], ["S", 180], ["W", 270]].map(([l, d]) => { const p = pt(cx, cy, R - 12, d - 90); return `<text x="${p[0].toFixed(1)}" y="${(p[1] + 3.5).toFixed(1)}" text-anchor="middle" style="font-size:10px;font-weight:${l === "N" ? 700 : 400};opacity:.7">${l}</text>`; }).join("");
-      const ticks = Array.from({ length: 36 }, (_, i) => { const a0 = i * 10 - 90, p1 = pt(cx, cy, R, a0), p2 = pt(cx, cy, R - (i % 9 === 0 ? 6 : 3), a0); return `<line x1="${p1[0].toFixed(1)}" y1="${p1[1].toFixed(1)}" x2="${p2[0].toFixed(1)}" y2="${p2[1].toFixed(1)}" stroke="#000" stroke-opacity=".3" stroke-width="1"/>`; }).join("");
+      const ticks = Array.from({ length: 36 }, (_, i) => { const a0 = i * 10 - 90, p1 = pt(cx, cy, R, a0), p2 = pt(cx, cy, R - (i % 9 === 0 ? 6 : 3), a0); return `<line x1="${p1[0].toFixed(1)}" y1="${p1[1].toFixed(1)}" x2="${p2[0].toFixed(1)}" y2="${p2[1].toFixed(1)}" stroke="${TX}" stroke-opacity=".3" stroke-width="1"/>`; }).join("");
       let mk = "";
       if (a != null) { const tip = pt(cx, cy, R + 2, a - 90), l = pt(cx, cy, R - 9, a - 90 - 7), r = pt(cx, cy, R - 9, a - 90 + 7), tail = pt(cx, cy, 10, a + 90);
         mk = `<polygon points="${P2(tip)} ${P2(l)} ${P2(r)}" fill="${col}"/><line x1="${tail[0].toFixed(1)}" y1="${tail[1].toFixed(1)}" x2="${pt(cx, cy, R - 10, a - 90).map((x) => x.toFixed(1)).join('" y2="')}" stroke="${col}" stroke-width="2" stroke-linecap="round" opacity=".55"/>`; }
@@ -10400,14 +10432,14 @@ class Tiles extends Base {
     if (g === "needle") {
       const mn = nf(t.min, 0), mx = nf(t.max, 100), p = ok ? clamp((v - mn) / (mx - mn || 1), 0, 1) : 0, cx = 60, cy = 58, R = 44, a0 = 135;
       const ticks = Array.from({ length: 11 }, (_, i) => { const a = a0 + i * 27, big = i % 5 === 0, p1 = pt(cx, cy, R, a), p2 = pt(cx, cy, R - (big ? 9 : 5), a);
-        return `<line x1="${p1[0].toFixed(1)}" y1="${p1[1].toFixed(1)}" x2="${p2[0].toFixed(1)}" y2="${p2[1].toFixed(1)}" stroke="#000" stroke-opacity="${big ? 0.6 : 0.35}" stroke-width="${big ? 1.6 : 1}"/>`; }).join("");
+        return `<line x1="${p1[0].toFixed(1)}" y1="${p1[1].toFixed(1)}" x2="${p2[0].toFixed(1)}" y2="${p2[1].toFixed(1)}" stroke="${TX}" stroke-opacity="${big ? 0.6 : 0.35}" stroke-width="${big ? 1.6 : 1}"/>`; }).join("");
       const pl = pt(cx, cy, R + 8, a0), pr = pt(cx, cy, R + 8, a0 + 270), tip = pt(cx, cy, R - 6, a0 + 270 * p), back = pt(cx, cy, 8, a0 + 270 * p + 180);
       return `<svg viewBox="0 0 120 104"><path d="${arc(cx, cy, R + 3, a0, a0 + 270)}" stroke="${TR}" stroke-width="3" fill="none"/>
         ${ok && p > 0 ? `<path d="${arc(cx, cy, R + 3, a0, a0 + 270 * p)}" stroke="${col}" stroke-width="3" fill="none"/>` : ""}${ticks}
         <text x="${pl[0].toFixed(1)}" y="${(pl[1] + 6).toFixed(1)}" text-anchor="middle" style="font-size:8px;opacity:.6">${fmt(mn, 0)}</text>
         <text x="${pr[0].toFixed(1)}" y="${(pr[1] + 6).toFixed(1)}" text-anchor="middle" style="font-size:8px;opacity:.6">${fmt(mx, 0)}</text>
-        ${ok ? `<line x1="${back[0].toFixed(1)}" y1="${back[1].toFixed(1)}" x2="${tip[0].toFixed(1)}" y2="${tip[1].toFixed(1)}" stroke="#222" stroke-width="2.4" stroke-linecap="round"/>` : ""}
-        <circle cx="${cx}" cy="${cy}" r="4" fill="#222"/>${vtxt(ok ? col : "#9e9e9e")} y="${cy + 30}">${esc(vt.t)}</text>${ut(cy + 41)}</svg>${nm}${sub}`;
+        ${ok ? `<line x1="${back[0].toFixed(1)}" y1="${back[1].toFixed(1)}" x2="${tip[0].toFixed(1)}" y2="${tip[1].toFixed(1)}" stroke="${TX}" stroke-width="2.4" stroke-linecap="round"/>` : ""}
+        <circle cx="${cx}" cy="${cy}" r="4" fill="${TX}"/>${vtxt(ok ? col : "#9e9e9e")} y="${cy + 30}">${esc(vt.t)}</text>${ut(cy + 41)}</svg>${nm}${sub}`;
     }
     return `<div class="err">Unbekannte Gauge: ${esc(g)}</div>`;
   }
@@ -10454,7 +10486,7 @@ class Sankey extends Base {
       src.forEach((e, i) => { const w = (sv[i] || 0) * scale; bands += band(x0 + nodeW, Ls[i].y + w / 2, xm, ys + w / 2, w, col(e, i), i); ys += w; });
       let yt = hubY;
       tgt.forEach((e, i) => { const w = (tv[i] || 0) * scale; bands += band(xm + nodeW, yt + w / 2, x1, Lt[i].y + w / 2, w, col(e, i), i + 3); yt += w; });
-      bands += `<rect x="${xm}" y="${hubY.toFixed(1)}" width="${nodeW}" height="${Math.max(2, hubH).toFixed(1)}" rx="3" fill="#000080" fill-opacity=".7"/>
+      bands += `<rect x="${xm}" y="${hubY.toFixed(1)}" width="${nodeW}" height="${Math.max(2, hubH).toFixed(1)}" rx="3" fill="${AK}" fill-opacity=".7"/>
         <text x="${(xm + nodeW / 2).toFixed(1)}" y="${(hubY - 4).toFixed(1)}" text-anchor="middle" style="font-size:11px;font-weight:600">${esc(c.hub_name)}</text>`;
     } else {
       /* ohne Knoten: jede Quelle anteilig auf alle Verbraucher */
@@ -10497,7 +10529,7 @@ class FlowGrid extends Base {
     .fg { position:relative; padding:0; }
     .fg svg { position:absolute; inset:0; width:100%; height:100%; }
     .nd { position:absolute; transform:translate(-50%,-50%); width:var(--nd,84px); min-height:0; padding:6px 4px; display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center;
-      background: rgba(255,255,255,calc(var(--ea-kachel,0.1) + 0.25)); border:2px solid var(--nc,#000080); border-radius:50%; box-sizing:border-box; aspect-ratio:1; }
+      background: rgba(var(--ea-krgb,255,255,255),calc(var(--ea-kachel,0.1) + 0.25)); border:2px solid var(--nc,#000080); border-radius:50%; box-sizing:border-box; aspect-ratio:1; }
     .nd ha-icon { --mdc-icon-size:22px; color:var(--nc,#000080); }
     .nd .n { font-size:10px; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:calc(var(--nd,84px) - 8px); }
     .nd .v { font-size:12px; font-weight:700; white-space:nowrap; }
@@ -10524,7 +10556,7 @@ class FlowGrid extends Base {
       svg += `<path d="${path}" stroke="${color}" stroke-opacity=".22" stroke-width="4" fill="none" stroke-linecap="round"/>`;
       if (sp) svg += `<path class="fl${v < 0 ? " r" : ""}" d="${path}" stroke="${color}" stroke-width="5" fill="none" stroke-linecap="round" stroke-dasharray="0.1 11.9" style="--d:${sp}s"/>`;
       if (l.entity && c.link_values !== false && !l.hide_value) { const f = fmtU(roh, unitOf(h, l.entity, l.unit), null), mxp = (sx + ex) / 2, myp = (sy + ey) / 2;
-        svg += `<g data-ent="${esc(l.entity)}" class="ent"><rect x="${(mxp - 30).toFixed(1)}" y="${(myp - 9).toFixed(1)}" width="60" height="16" rx="8" fill="#fff" fill-opacity=".7"/>
+        svg += `<g data-ent="${esc(l.entity)}" class="ent"><rect x="${(mxp - 30).toFixed(1)}" y="${(myp - 9).toFixed(1)}" width="60" height="16" rx="8" style="fill:rgb(var(--ea-krgb,255,255,255))" fill-opacity=".7"/>
           <text x="${mxp.toFixed(1)}" y="${(myp + 3).toFixed(1)}" text-anchor="middle" class="num" style="font-size:10px;font-weight:600;fill:${v == null ? "#9e9e9e" : color}">${esc(f.t)} ${esc(f.u)}</text></g>`; }
     });
     const nd = nodes.map((n, i) => {
@@ -10552,7 +10584,7 @@ class Stacked extends Base {
     .sa svg { display:block; width:100%; }
     .lg { display:flex; justify-content:center; gap:14px; flex-wrap:wrap; font-size:12px; margin-top:6px; }
     .lg i { display:inline-block; width:9px; height:9px; border-radius:2px; margin-right:5px; }
-    .tt { position:absolute; pointer-events:none; background:rgba(255,255,255,.92); border:1px solid rgba(0,0,0,.15); border-radius:8px; padding:5px 8px; font-size:11px;
+    .tt { position:absolute; pointer-events:none; background:rgba(var(--ea-krgb,255,255,255),.92); border:1px solid var(--ea-tr2,rgba(0,0,0,.15)); border-radius:8px; padding:5px 8px; font-size:11px;
       white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,.15); display:none; z-index:2; }
     .tt b { display:block; margin-bottom:2px; } .tt i { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:4px; }
     .sx { position:absolute; top:28px; bottom:30px; width:1px; background:rgba(0,0,0,.4); pointer-events:none; display:none; }
@@ -10608,12 +10640,15 @@ class Stacked extends Base {
     const fl = () => { if (run.length > 1) line += `M${run.join("L")}`; run = []; };
     for (let k = 0; k < d.n; k++) { if (tot[k] != null) run.push(`${X(k).toFixed(1)},${Y(tot[k]).toFixed(1)}`); else fl(); }
     fl();
-    const last = [...tot].reverse().find((x) => x != null), lf = fmtU(last, u, dec), mf = fmtU(maxV, u, dec);
+    let lk = -1; for (let k = d.n - 1; k >= 0; k--) if (tot[k] != null) { lk = k; break; }
+    const last = lk < 0 ? null : tot[lk], lf = fmtU(last, u, dec), mf = fmtU(maxV, u, dec);
+    /* Statistik hinkt ~5-10 min nach; aelter als 20 min = nicht mehr "jetzt" */
+    const nowTxt = lk < 0 || lk >= d.n - 4 ? "jetzt" : `<b style="color:#a11a1a">zuletzt ${new Date(d.t0 + lk * d.step).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</b>`;
     const hrs = nf(c.hours, 24);
     this._view = { ser, d, cum, tot, W, u, dec, X, us };
-    return `<div class="inner sa"><div class="hd">${esc(c.name || "")}<span>${badU.length ? `<b style="color:#b26a00">Einheit passt nicht: ${esc(badU.join(", "))}</b> · ` : ""}jetzt ${esc(lf.t)} ${esc(lf.u)} · max ${esc(mf.t)} ${esc(mf.u)} · ${hrs} h</span></div>
-      <svg viewBox="0 0 ${W} ${H}" height="${H}">${areas}<path d="${line}" stroke="#000" stroke-width="1.6" fill="none"/></svg>
-      <div class="lg">${ser.map((s, i) => `<span class="ent" data-ent="${esc(s.entity)}"><i style="background:${s.color || DEF[i % DEF.length]}"></i>${esc(s.name || s.entity)}</span>`).join("")}<span><i style="background:#000"></i>Summe</span></div>
+    return `<div class="inner sa"><div class="hd">${esc(c.name || "")}<span>${badU.length ? `<b style="color:#b26a00">Einheit passt nicht: ${esc(badU.join(", "))}</b> · ` : ""}${nowTxt} ${esc(lf.t)} ${esc(lf.u)} · max ${esc(mf.t)} ${esc(mf.u)} · ${hrs} h</span></div>
+      <svg viewBox="0 0 ${W} ${H}" height="${H}">${areas}<path d="${line}" stroke="${TX}" stroke-width="1.6" fill="none"/></svg>
+      <div class="lg">${ser.map((s, i) => `<span class="ent" data-ent="${esc(s.entity)}"><i style="background:${s.color || DEF[i % DEF.length]}"></i>${esc(s.name || s.entity)}</span>`).join("")}<span><i style="background:${TX}"></i>Summe</span></div>
       <div class="sx"></div><div class="tt"></div></div>`;
   }
   after() {
@@ -10669,7 +10704,7 @@ class Hydronic extends Base {
     const ySup = by + bh * 0.22, yRet = by + bh * 0.78, x0 = bx + bw, x1 = cx2;
     const box = (x, nm, icon, ent, col) => {
       const v = ent ? fmtEnt(h, ent, "", null) : null;
-      return `<g${ent ? ` data-ent="${esc(ent)}" class="ent"` : ""}><rect x="${x}" y="${by}" width="${bw}" height="${bh}" rx="12" fill="#fff" fill-opacity=".35" stroke="${col}" stroke-opacity=".5"/>
+      return `<g${ent ? ` data-ent="${esc(ent)}" class="ent"` : ""}><rect x="${x}" y="${by}" width="${bw}" height="${bh}" rx="12" style="fill:rgb(var(--ea-krgb,255,255,255))" fill-opacity=".35" stroke="${col}" stroke-opacity=".5"/>
         <foreignObject x="${x}" y="${by + bh * 0.18}" width="${bw}" height="34"><div xmlns="http://www.w3.org/1999/xhtml" style="text-align:center"><ha-icon icon="${esc(icon)}" style="--mdc-icon-size:28px;color:${col}"></ha-icon></div></foreignObject>
         <text x="${x + bw / 2}" y="${by + bh * 0.62}" text-anchor="middle" style="font-size:12px;font-weight:600">${esc(nm)}</text>
         ${v ? `<text x="${x + bw / 2}" y="${by + bh * 0.62 + 15}" text-anchor="middle" class="num" style="font-size:11px;opacity:.75">${esc(v.t)} ${esc(v.u)}</text>` : ""}</g>`;
@@ -10687,21 +10722,21 @@ class Hydronic extends Base {
     if (hasBuf) {
       const pw = clamp(W * 0.1, 30, 80), px = (x0 + x1) / 2 - pw / 2, py = ySup - 14, ph = yRet - ySup + 28, bt = num(h, c.buffer_entity);
       mid += `<g data-ent="${esc(c.buffer_entity)}" class="ent"><defs><linearGradient id="${this._gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${sC}" stop-opacity=".55"/><stop offset="1" stop-color="${rC}" stop-opacity=".55"/></linearGradient></defs>
-        <rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="${pw / 2}" fill="url(#${this._gid})" stroke="#000" stroke-opacity=".25"/>
+        <rect x="${px}" y="${py}" width="${pw}" height="${ph}" rx="${pw / 2}" fill="url(#${this._gid})" stroke="${TX}" stroke-opacity=".25"/>
         <text x="${px + pw / 2}" y="${py + ph / 2 - 2}" text-anchor="middle" style="font-size:10px;font-weight:600">${esc(c.buffer_name || "Puffer")}</text>
         <text x="${px + pw / 2}" y="${py + ph / 2 + 11}" text-anchor="middle" class="num" style="font-size:11px;font-weight:700">${bt == null ? "–" : fmt(bt, 1) + " °C"}</text></g>`;
       mid = pipe(x0, px, ySup, sC, true) + pipe(px + pw, x1, ySup, sC, true) + pipe(x1, px + pw, yRet, rC, false) + pipe(px, x0, yRet, rC, false) + mid;
       xa = px; xb = px + pw;
     } else mid = pipe(x0, x1, ySup, sC, true) + pipe(x1, x0, yRet, rC, false);
     const pr = clamp(W / 30, 9, 13), pX = hasBuf ? (x1 + xb) / 2 : (x0 + x1) / 2 + (x1 - x0) * 0.22;
-    const pump = `<g${c.pump_entity ? ` data-ent="${esc(c.pump_entity)}" class="ent"` : ""}><circle cx="${pX}" cy="${yRet}" r="${pr}" fill="#fff" stroke="${rC}" stroke-width="2"/>
+    const pump = `<g${c.pump_entity ? ` data-ent="${esc(c.pump_entity)}" class="ent"` : ""}><circle cx="${pX}" cy="${yRet}" r="${pr}" style="fill:rgb(var(--ea-krgb,255,255,255))" stroke="${rC}" stroke-width="2"/>
       <g class="${run ? "imp" : ""}">${[0, 120, 240].map((a) => { const p = pt(pX, yRet, pr - 3, a); return `<path d="M${pX},${yRet} Q${P2(pt(pX, yRet, pr - 4, a - 35))} ${P2(p)}" stroke="${rC}" stroke-width="2.4" fill="none" stroke-linecap="round"/>`; }).join("")}</g>
       <text x="${pX}" y="${yRet + pr + 13}" text-anchor="middle" style="font-size:10px;opacity:.7">Pumpe ${c.pump_entity ? (pumpBad ? "?" : run ? "läuft" : "aus") : ""}</text></g>`;
     const sX = hasBuf ? (x0 + xa) / 2 : (x0 + x1) / 2, rX = hasBuf ? (x0 + xa) / 2 : (x0 + x1) / 2 - (x1 - x0) * 0.18;
     const spread = !hasBuf && (c.supply_temp || c.return_temp) ? `<text x="${(x0 + x1) / 2}" y="${(ySup + yRet) / 2 + 4}" text-anchor="middle" class="num" style="font-size:11px;opacity:.65">Spreizung ${tS != null && tR != null ? fmt(tS - tR, 1) : "–"} K</text>` : "";
     return `<div class="inner hy">${c.name ? `<div class="title">${esc(c.name)}</div>` : ""}<svg viewBox="0 0 ${W} ${H}" height="${H}">
       ${mid}${box(bx, c.generator_name, c.generator_icon || "mdi:water-boiler", c.generator_entity, sC)}${box(cx2, c.consumer_name, c.consumer_icon || "mdi:radiator", c.consumer_entity, rC)}
-      ${badge(sX, ySup, tS, sC, c.supply_entity, c.supply_temp)}${badge(rX, yRet + 30, tR, rC, c.return_entity, c.return_temp)}${pump}${spread}</svg></div>`;
+      ${isSet(c.supply_temp) || isSet(c.supply_entity) ? badge(sX, ySup, tS, sC, c.supply_entity, c.supply_temp) : ""}${isSet(c.return_temp) || isSet(c.return_entity) ? badge(rX, yRet + 30, tR, rC, c.return_entity, c.return_temp) : ""}${pump}${spread}</svg></div>`;
   }
 }
 
@@ -10717,8 +10752,8 @@ class Tree extends Base {
     .tr { position:relative; }
     .tr svg { position:absolute; inset:0; width:100%; height:100%; }
     .tn2 { position:absolute; transform:translateY(-50%); display:flex; align-items:center; gap:6px; padding:5px 8px; min-width:0; box-sizing:border-box;
-      background: rgba(255,255,255,calc(var(--ea-kachel,0.1) + 0.25)); border:1px solid rgba(0,0,0,.12); border-radius:10px; }
-    .tn2 ha-icon { --mdc-icon-size:20px; color:#000080; flex:none; }
+      background: rgba(var(--ea-krgb,255,255,255),calc(var(--ea-kachel,0.1) + 0.25)); border:1px solid var(--ea-tr2,rgba(0,0,0,.12)); border-radius:10px; }
+    .tn2 ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); flex:none; }
     .tn2 .t { min-width:0; } .tn2 .n { font-size:11px; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .tn2 .v { font-size:12px; font-weight:700; white-space:nowrap; }
     .tn2 .d { width:8px; height:8px; border-radius:50%; flex:none; margin-left:auto; }
@@ -10740,7 +10775,7 @@ class Tree extends Base {
     };
     const link = (x1, y1, x2, y2, n) => {
       const v = val(n), warn = nf(n.warn_above, nf(c.warn_above, null)), w = v == null ? 1.5 : 1.5 + clamp(Math.abs(v) / mx, 0, 1) * 9;
-      const col = v == null ? "#9e9e9e" : warn != null && Math.abs(v) > warn ? "#db4437" : warn != null && Math.abs(v) > warn * 0.8 ? "#ffa600" : "#000080";
+      const col = v == null ? "#9e9e9e" : warn != null && Math.abs(v) > warn ? "#db4437" : warn != null && Math.abs(v) > warn * 0.8 ? "#ffa600" : AK;
       const mxp = (x1 + x2) / 2;
       return `<path d="M${x1},${y1} C${mxp},${y1} ${mxp},${y2} ${x2},${y2}" stroke="${col}" stroke-opacity=".55" stroke-width="${w.toFixed(1)}" fill="none" stroke-linecap="round"/>`;
     };
@@ -10833,6 +10868,8 @@ for (const [type, K] of Object.entries(KLASSEN)) {
   const [grp, gi] = GRUPPE[type] || ["Basis", "mdi:puzzle-outline"];
   REG.reg(type, K, { label: e.label, fields: e.base, blank: e.blank, group: grp, groupIcon: gi });
 }
+REG.req = REG.req || {};
+Object.assign(REG.req, { "allround-kacheln": ["tiles"], sankey: ["sources", "targets"], "flow-grid": ["nodes"], "stacked-area": ["series"], "tree-flow": ["root"] });
 
 const lbl = (L, o) => (L.label && L.label(o)) || (o && (o.name || o.id || o.entity)) || "";
 customElements.whenDefined("energie-atlas-editor").then(() => {
@@ -10853,7 +10890,7 @@ customElements.whenDefined("energie-atlas-editor").then(() => {
       const o = m[spec.obj.key] || (m[spec.obj.key] = clone(D[spec.obj.key] || {}));
       body.appendChild(this._el("sub", spec.obj.title));
       const box = this._el("item");
-      box.appendChild(this._form(spec.obj.fields, { ...o }, (v) => { m[spec.obj.key] = { ...m[spec.obj.key], ...v }; this._emit(); }));
+      box.appendChild(this._form(spec.obj.fields, { ...o }, (v) => { const o = { ...m[spec.obj.key] }; for (const x of spec.obj.fields) { const y = v[x.name]; if (y === "" || y == null) delete o[x.name]; else o[x.name] = y; } m[spec.obj.key] = o; this._emit(); }));
       body.appendChild(box);
     }
     const list = (parent, owner, L, kk) => {
@@ -10867,7 +10904,7 @@ customElements.whenDefined("energie-atlas-editor").then(() => {
           const fs = typeof L.fields === "function" ? L.fields(m) : L.fields;
           b.appendChild(this._form(fs, L.toForm ? L.toForm(it) : { ...it }, (v) => {
             const keep = L.sub ? arr[j][L.sub.key] : undefined;
-            arr[j] = { ...arr[j], ...v };
+            const o = { ...arr[j] }; for (const x of fs) { const y = v[x.name]; if (y === "" || y == null) delete o[x.name]; else o[x.name] = y; } arr[j] = o;
             if (L.sub) arr[j][L.sub.key] = keep || [];
             tt.textContent = `${j + 1}. ${lbl(L, arr[j]) || "(noch leer)"}`; this._emit();
           }));
@@ -10879,7 +10916,380 @@ customElements.whenDefined("energie-atlas-editor").then(() => {
     for (const L of spec.lists || []) list(body, m, L, `${k0}:${L.key}`);
   };
 });
-})();
+});
+
+/* ===== energie-atlas-lzs ===== */
+/* energie-atlas-lzs – Teil von Energie-Atlas */
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
+const VER = "1.0";
+const { esc } = REG.util;
+const fmt = (v) => (v == null || isNaN(v) ? "–" : Number(v).toLocaleString("de-DE"));
+
+/* ---------- gemeinsamer Zugriff ---------- */
+function regelSensor(h, wunsch) {
+  if (wunsch && h.states[wunsch]) return h.states[wunsch];
+  if (wunsch) return null;
+  for (const st of Object.values(h.states)) {
+    const a = st.attributes;
+    if (a && a.dienst_domain && a.entry_id && Array.isArray(a.inc_entities) && st.entity_id.startsWith("sensor.")) return st;
+  }
+  return null;
+}
+let LABELS = null, LABELS_T = 0;
+function labelsLaden(h) {
+  if (LABELS && Date.now() - LABELS_T < 300000) return Promise.resolve(LABELS);
+  if (!h || !h.connection) return Promise.resolve(LABELS || {});
+  LABELS_T = Date.now();
+  return h.connection.sendMessagePromise({ type: "config/label_registry/list" })
+    .then((l) => { LABELS = {}; for (const x of l || []) LABELS[x.label_id] = x; return LABELS; })
+    .catch(() => (LABELS = LABELS || {}));
+}
+const ART = {
+  entities: { ein: "Entität", icon: "mdi:shape-outline", name: "Entitäten", ph: "Entität suchen …" },
+  labels: { ein: "Label", icon: "mdi:label-outline", name: "Labels", ph: "Label …" },
+  devices: { ein: "Gerät", icon: "mdi:devices", name: "Geräte", ph: "Gerät …" },
+  areas: { ein: "Bereich", icon: "mdi:sofa-outline", name: "Bereiche", ph: "Bereich …" },
+  domains: { ein: "Domain", icon: "mdi:format-list-bulleted-type", name: "Domains", ph: "z. B. sensor" },
+  globs: { ein: "Muster", icon: "mdi:asterisk", name: "Muster", ph: "z. B. sensor.tp_link_*" },
+  werte: { ein: "Wert", icon: "mdi:alert-circle-outline", name: "Gilt als ungültig", ph: "z. B. unavailable" },
+};
+/* Liste -> Art der Werte (fuer Namen, Auswahlliste, Pruefung) */
+const LISTENART = (liste) => {
+  if (liste === "ungueltige_werte") return "werte";
+  if (liste === "attribute_muster") return "globs";
+  const m = /_(entities|labels|devices|areas|domains|globs|entitaeten)$/.exec(liste);
+  if (!m) return "werte";
+  return m[1] === "entitaeten" ? "entities" : m[1];
+};
+function anzeigeName(h, art, v) {
+  if (art === "entities") { const st = h.states[v]; return st ? st.attributes.friendly_name || v : v; }
+  if (art === "labels") { const l = LABELS && LABELS[v]; return l ? l.name : v; }
+  if (art === "devices") { const d = h.devices && h.devices[v]; return d ? d.name_by_user || d.name || v : v; }
+  if (art === "areas") { const a = h.areas && h.areas[v]; return a ? a.name : v; }
+  return v;
+}
+function auswahl(h, art) {
+  if (art === "entities") return Object.keys(h.states).sort().map((e) => [e, h.states[e].attributes.friendly_name || ""]);
+  if (art === "labels") return Object.values(LABELS || {}).map((l) => [l.label_id, l.name]).sort((a, b) => a[1].localeCompare(b[1], "de"));
+  if (art === "devices") return Object.values(h.devices || {}).map((d) => [d.id, d.name_by_user || d.name || d.id]).sort((a, b) => a[1].localeCompare(b[1], "de"));
+  if (art === "areas") return Object.values(h.areas || {}).map((a) => [a.area_id, a.name]).sort((a, b) => a[1].localeCompare(b[1], "de"));
+  if (art === "domains") return [...new Set(Object.keys(h.states).map((e) => e.split(".")[0]))].sort().map((d) => [d, ""]);
+  if (art === "werte") return [["unknown", ""], ["unavailable", ""], ["", "(leer)"], ["None", ""], ["nan", ""]];
+  return [];
+}
+/* Eingabe -> gespeicherter Wert (ID). Name oder ID wird akzeptiert. Fehlertext bei Unbekanntem. */
+function aufloesen(h, art, text) {
+  const t = String(text ?? "").trim();
+  if (art === "werte") return { wert: t };
+  if (!t) return { fehler: "Bitte etwas eingeben." };
+  if (art === "globs") return t.includes("*") || t.includes("?") ? { wert: t } : { fehler: "Ein Muster braucht * oder ? (z. B. sensor.tp_*)." };
+  if (art === "domains") return /^[a-z_]+$/.test(t) ? { wert: t } : { fehler: "Domain nur aus Kleinbuchstaben und _ (z. B. sensor)." };
+  const liste = auswahl(h, art);
+  const id = liste.find((x) => x[0] === t) || liste.find((x) => x[1] && x[1].toLowerCase() === t.toLowerCase());
+  if (id) return { wert: id[0] };
+  return { fehler: `${ART[art].ein} „${t}“ nicht gefunden.` };
+}
+
+const STYLE = `
+  :host { display:block; }
+  .wrap { color:var(--ea-text,#000); font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
+  .head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
+  .head h3 { margin:0; font-size:15px; font-weight:700; display:flex; align-items:center; gap:8px; }
+  .head h3 ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); }
+  .head .r { margin-left:auto; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .kpi { display:flex; align-items:baseline; gap:6px; font-variant-numeric:tabular-nums; }
+  .kpi b { font-size:24px; font-weight:700; } .kpi span { font-size:12px; opacity:.7; }
+  .seg { display:inline-flex; border-radius:10px; overflow:hidden; border:1px solid var(--ea-tr,rgba(0,0,0,.12)); background:rgba(var(--ea-krgb,255,255,255),.25); }
+  .seg button { font:inherit; font-size:12px; border:0; background:transparent; padding:5px 10px; cursor:pointer; color:inherit; }
+  .seg button.on { background:var(--ea-akzent,#000080); color:#fff; font-weight:600; }
+  .seg button:disabled { cursor:default; }
+  .hint { font-size:11px; opacity:.65; margin:-4px 0 10px; line-height:1.4; }
+  .banner { display:flex; align-items:flex-start; gap:8px; border-radius:10px; padding:8px 12px; margin-bottom:10px; font-size:12px; font-weight:600; }
+  .banner ha-icon { --mdc-icon-size:18px; flex:none; }
+  .banner.info { background:rgba(0,0,128,0.08); color:#000080; }
+  .banner.warn { background:rgba(255,166,0,0.16); color:#8a5a00; }
+  .banner.bad { background:rgba(198,40,40,0.14); color:#a11a1a; }
+  .banner.ok { background:rgba(27,122,27,0.10); color:#1b7a1b; }
+  .cols { display:grid; gap:10px; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); }
+  .col { border-radius:12px; background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.2));
+    backdrop-filter: var(--ea-kbf,blur(var(--ea-blur,10px))); -webkit-backdrop-filter: var(--ea-kbf,blur(var(--ea-blur,10px))); padding:10px 12px; min-width:0; }
+  .col h4 { margin:0 0 6px; font-size:14px; font-weight:700; display:flex; align-items:center; gap:6px; }
+  .col h4 ha-icon { --mdc-icon-size:18px; }
+  .col h4 .n { margin-left:auto; font-size:11px; font-weight:400; opacity:.6; }
+  .col.inc h4 { color:#1b7a1b; } .col.exc h4 { color:#a11a1a; } .col.mark h4 { color:#000080; } .col.null h4 { color:#6a1b9a; } .col.drop h4 { color:#8a5a00; }
+  .col .sub { font-size:11px; opacity:.65; margin:-2px 0 6px; line-height:1.35; }
+  .row { padding:6px 0; border-top:1px solid var(--ea-tr,rgba(0,0,0,0.06)); }
+  .row:first-of-type { border-top:0; }
+  .rl { display:flex; align-items:center; gap:6px; font-size:12px; font-weight:600; opacity:.8; margin-bottom:4px; }
+  .rl ha-icon { --mdc-icon-size:15px; }
+  .rl .add { margin-left:auto; }
+  .chips { display:flex; flex-wrap:wrap; gap:4px; min-height:20px; align-items:center; }
+  .chip { display:inline-flex; align-items:center; gap:4px; font-size:12px; border-radius:9px; padding:2px 4px 2px 8px; max-width:100%;
+    background:rgba(0,0,128,0.09); color:#000080; }
+  .chip span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .chip.inc { background:rgba(27,122,27,0.12); color:#1b6a1b; } .chip.exc { background:rgba(198,40,40,0.12); color:#a11a1a; }
+  .chip.mark { background:rgba(0,0,128,0.10); color:#000080; } .chip.null { background:rgba(106,27,154,0.10); color:#6a1b9a; }
+  .chip.drop { background:rgba(255,166,0,0.18); color:#8a5a00; }
+  .chip.ro { padding-right:8px; }
+  .chip button { border:0; background:transparent; color:inherit; cursor:pointer; padding:0 2px; font-size:13px; line-height:1; opacity:.7; }
+  .chip button:hover { opacity:1; }
+  .chip.sure { background:#db4437; color:#fff; }
+  .none { font-size:11px; opacity:.45; }
+  .add { font:inherit; font-size:11px; border:1px solid var(--ea-tr2,rgba(0,0,0,.15)); border-radius:8px; background:rgba(var(--ea-krgb,255,255,255),.35); padding:1px 7px; cursor:pointer; color:inherit; }
+  .addrow { display:flex; gap:6px; margin-top:6px; }
+  .addrow input { flex:1; min-width:0; font:inherit; font-size:12px; border:1px solid var(--ea-tr2,rgba(0,0,0,.2)); border-radius:8px; padding:4px 8px; background:rgba(var(--ea-krgb,255,255,255),.7); color:var(--ea-text,#000); }
+  .addrow button { font:inherit; font-size:12px; border:0; border-radius:8px; padding:4px 10px; background:var(--ea-akzent,#000080); color:#fff; cursor:pointer; }
+  .addrow button.x { background:var(--ea-tr,rgba(0,0,0,.12)); color:inherit; }
+  .msg { font-size:11px; margin-top:4px; } .msg.err { color:#a11a1a; font-weight:600; } .msg.ok { color:#1b7a1b; }
+  .foot { font-size:11px; opacity:.55; margin-top:8px; text-align:right; }
+  .modes { display:grid; gap:8px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin-bottom:10px; }
+  .mode { border-radius:12px; padding:8px 10px; cursor:pointer; border:1px solid var(--ea-tr,rgba(0,0,0,.10)); background:rgba(var(--ea-krgb,255,255,255),.18); }
+  .mode b { font-size:13px; display:flex; align-items:center; gap:6px; } .mode b ha-icon { --mdc-icon-size:16px; }
+  .mode div { font-size:11px; opacity:.7; margin-top:2px; line-height:1.35; }
+  .mode.on { border-color:var(--ea-akzent,#000080); background:rgba(0,0,128,0.10); box-shadow: inset 0 0 0 1px var(--ea-akzent,#000080); }
+  .mode.ro { cursor:default; }
+  .switch { display:flex; align-items:center; gap:10px; font-size:13px; cursor:pointer; user-select:none; }
+  .switch .t { width:38px; height:22px; border-radius:11px; background:var(--ea-tr2,rgba(0,0,0,.25)); position:relative; transition:background .15s; flex:none; }
+  .switch .t::after { content:""; position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:50%; background:#fff; transition:left .15s; }
+  .switch.on .t { background:#43a047; } .switch.on .t::after { left:19px; }
+  .switch.ro { cursor:default; }
+  .ask { display:flex; gap:6px; flex-wrap:wrap; }
+  .ask input { flex:1; min-width:180px; font:inherit; font-size:13px; border:1px solid var(--ea-tr2,rgba(0,0,0,.2)); border-radius:8px; padding:6px 10px; background:rgba(var(--ea-krgb,255,255,255),.7); color:var(--ea-text,#000); }
+  .ask button { font:inherit; font-size:13px; border:0; border-radius:8px; padding:6px 14px; background:var(--ea-akzent,#000080); color:#fff; cursor:pointer; }
+  .res { margin-top:10px; display:grid; gap:8px; }
+  .card { border-radius:12px; padding:10px 12px; background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.2)); }
+  .card .t1 { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:700; }
+  .card .t1 ha-icon { --mdc-icon-size:20px; }
+  .card .t1 .id { font-size:11px; font-weight:400; opacity:.6; margin-left:auto; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .card table { width:100%; border-collapse:collapse; margin-top:6px; font-size:12px; }
+  .card td { padding:3px 4px; vertical-align:top; } .card td:first-child { opacity:.65; width:38%; }
+  .yes { color:#1b7a1b; font-weight:700; } .no { color:#a11a1a; font-weight:700; }
+  @media (max-width: 480px) { .kpi b { font-size:20px; } }
+`;
+
+/* ---------- Grundklasse: eigener Shadow-Root, Rendern nur bei Aenderung, Dienstaufrufe ---------- */
+class LzsBasis {
+  constructor(c, el) {
+    this.c = c || {};
+    this.el = el;
+    this.root = el.shadowRoot || el.attachShadow({ mode: "open" });
+    this.root.innerHTML = `<style>${STYLE}</style><div class="wrap"><div class="none">Lade …</div></div>`;
+    this.box = this.root.querySelector(".wrap");
+    this.offen = null;          // welche Liste hat gerade ein Eingabefeld
+    this.sicher = null;         // Chip, der auf die zweite Bestaetigung wartet
+    this.meldung = null;        // { liste, text, art: ok|err }
+    this.root.addEventListener("click", (ev) => this._klick(ev));
+    this.root.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input[data-liste]")) { ev.preventDefault(); this._hinzu(ev.target.dataset.liste); } if (ev.key === "Escape") { this.offen = null; this._render(true); } });
+  }
+  set hass(h) {
+    this.h = h;
+    if (!this._labelsAngefragt) { this._labelsAngefragt = true; labelsLaden(h).then(() => this._render(true)); }
+    const st = regelSensor(h, this.c.regeln);
+    const sig = st ? `${st.last_updated}|${h.user && h.user.is_admin}` : "x";
+    if (sig !== this.sig) { this.sig = sig; this._render(); }
+  }
+  get st() { return this.h && regelSensor(this.h, this.c.regeln); }
+  get admin() { return !!(this.h && this.h.user && this.h.user.is_admin); }
+  _render(zwingend) {
+    if (!this.h) return;
+    /* nicht neu zeichnen, waehrend jemand tippt (ausser nach eigener Aktion) */
+    if (!zwingend && this.root.activeElement && this.root.activeElement.tagName === "INPUT") return;
+    const st = this.st;
+    if (!st) { this.box.innerHTML = `<div class="banner bad"><ha-icon icon="mdi:database-alert"></ha-icon><div>Regel-Sensor ${esc(this.c.regeln || "")} nicht gefunden – Langzeitspeicher ab 0.1.12 nötig.</div></div>`; return; }
+    if (["unavailable", "unknown"].includes(st.state) || !Array.isArray(st.attributes.inc_entities)) {
+      this.box.innerHTML = `<div class="banner bad"><ha-icon icon="mdi:database-alert"></ha-icon><div>Regel-Sensor ${esc(st.entity_id)} ist gerade nicht verfügbar (${esc(st.state)}) – die Regeln können nicht gelesen werden. Integration Langzeitspeicher prüfen.</div></div>`;
+      return;
+    }
+    const offenWert = this.offen && this.root.querySelector(`input[data-liste="${this.offen}"]`);
+    const merk = offenWert ? offenWert.value : "";
+    try { this.box.innerHTML = this._html(st.attributes, st); } catch (e) { this.box.innerHTML = `<div class="banner bad">${esc(e.message || e)}</div>`; return; }
+    if (this.offen) { const i = this.root.querySelector(`input[data-liste="${this.offen}"]`); if (i) { i.value = merk; i.focus(); } }
+  }
+  /* Chips + Hinzufuegen fuer eine Liste */
+  _liste(a, liste, art, klasse, titel) {
+    const werte = a[liste] || [], ed = this.admin;
+    const chips = werte.length ? werte.map((v) => {
+      const sure = this.sicher === `${liste}|${v}`;
+      const name = art === "werte" && v === "" ? "(leer)" : anzeigeName(this.h, art, v);
+      const tip = name !== v ? `${name} · ${v}` : v;
+      return `<span class="chip ${klasse}${sure ? " sure" : ""}${ed ? "" : " ro"}" title="${esc(tip)}"><span>${esc(sure ? "entfernen?" : name)}</span>${ed ? `<button data-weg="${esc(liste)}" data-wert="${esc(v)}" title="${sure ? "Ja, entfernen" : "Entfernen"}">${sure ? "✓" : "×"}</button>` : ""}</span>`;
+    }).join("") : `<span class="none">–</span>`;
+    const offen = this.offen === liste;
+    const dl = offen ? `<datalist id="dl-${esc(liste)}">${auswahl(this.h, art).slice(0, 3000).map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join("")}</datalist>` : "";
+    const add = offen ? `<div class="addrow"><input data-liste="${esc(liste)}" list="dl-${esc(liste)}" placeholder="${esc(ART[art].ph)}" autocomplete="off">
+        <button data-hinzu="${esc(liste)}">Hinzufügen</button><button class="x" data-zu="1">Abbrechen</button></div>${dl}` : "";
+    const msg = this.meldung && this.meldung.liste === liste ? `<div class="msg ${this.meldung.art}">${esc(this.meldung.text)}</div>` : "";
+    return `<div class="row"><div class="rl"><ha-icon icon="${ART[art].icon}"></ha-icon>${esc(titel || ART[art].name)}
+      ${ed && !offen ? `<button class="add" data-auf="${esc(liste)}">+ hinzufügen</button>` : ""}</div>
+      <div class="chips">${chips}</div>${add}${msg}</div>`;
+  }
+  _klick(ev) {
+    const t = ev.composedPath().find((x) => x && x.dataset && (x.dataset.weg != null || x.dataset.auf || x.dataset.hinzu || x.dataset.zu || x.dataset.setze || x.dataset.e || x.dataset.pruefe));
+    if (!t) { if (this.sicher) { this.sicher = null; this._render(true); } return; }
+    ev.stopPropagation();
+    const d = t.dataset;
+    if (d.e) { this.el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: d.e }, bubbles: true, composed: true })); return; }
+    if (d.auf) { this.offen = d.auf; this.meldung = null; this.sicher = null; this._render(true); return; }
+    if (d.zu) { this.offen = null; this._render(true); return; }
+    if (d.hinzu) { this._hinzu(d.hinzu); return; }
+    if (d.weg != null) {
+      const k = `${d.weg}|${d.wert}`;
+      if (this.sicher !== k) { this.sicher = k; this._render(true); clearTimeout(this._sicherT); this._sicherT = setTimeout(() => { if (this.sicher === k) { this.sicher = null; this._render(true); } }, 4000); return; }
+      this.sicher = null;
+      this._dienst("regel_aendern", { liste: d.weg, aktion: "entfernen", werte: [d.wert] }, d.weg, "Entfernt.");
+      return;
+    }
+    if (d.setze) { this._dienst("regel_setzen", { feld: d.setze, wert: d.wert === "true" ? true : d.wert === "false" ? false : d.wert }, null, null); return; }
+    if (d.pruefe && this._pruefen) this._pruefen();
+  }
+  _hinzu(liste) {
+    const i = this.root.querySelector(`input[data-liste="${liste}"]`);
+    const art = LISTENART(liste), r = aufloesen(this.h, art, i ? i.value : "");
+    if (r.fehler) { this.meldung = { liste, text: r.fehler, art: "err" }; this._render(true); return; }
+    if ((this.st.attributes[liste] || []).includes(r.wert)) { this.meldung = { liste, text: "Steht schon in der Liste.", art: "err" }; this._render(true); return; }
+    this.offen = null;
+    this._dienst("regel_aendern", { liste, aktion: "hinzufuegen", werte: [r.wert] }, liste, `Hinzugefügt: ${anzeigeName(this.h, art, r.wert)}`);
+  }
+  async _dienst(dienst, daten, liste, okText) {
+    const a = this.st.attributes;
+    try {
+      await this.h.callService(a.dienst_domain, dienst, { entry_id: a.entry_id, ...daten });
+      this.meldung = liste && okText ? { liste, text: okText, art: "ok" } : null;
+    } catch (e) {
+      const t = /unauthorized/i.test(String(e && (e.code || e.message))) ? "Nur Administratoren können Regeln ändern." : `Fehler: ${(e && e.message) || e}`;
+      this.meldung = { liste: liste || "_", text: t, art: "err" };
+    }
+    this._render(true);
+    clearTimeout(this._msgT);
+    this._msgT = setTimeout(() => { this.meldung = null; this._render(); }, 5000);
+  }
+  _seg(feld, wert, opts) {
+    return `<div class="seg">${opts.map(([v, n]) => `<button ${this.admin ? `data-setze="${feld}" data-wert="${esc(v)}"` : "disabled"} class="${String(wert) === String(v) ? "on" : ""}">${esc(n)}</button>`).join("")}</div>`;
+  }
+  _fehlerZeile() { return this.meldung && this.meldung.liste === "_" ? `<div class="msg err">${esc(this.meldung.text)}</div>` : ""; }
+  _fuss() { return `<div class="foot">${this.admin ? "Änderungen wirken sofort · Entfernen: × und dann ✓" : "Nur Anzeige – ändern können Administratoren"}</div>`; }
+}
+
+/* ---------- lzs-filter ---------- */
+const ZEILEN = [["entities"], ["labels"], ["devices"], ["areas"], ["domains"], ["globs"]];
+class LzsFilter extends LzsBasis {
+  _html(a) {
+    const beta = a.beta && a.beta_modus && a.beta_modus !== "durchgehend"
+      ? `<div class="banner warn"><ha-icon icon="mdi:test-tube"></ha-icon><div>Beta-Modus „${esc(a.beta_modus)}“${a.beta_modus === "nur_label" ? ` – geschrieben wird nur, was das Label „${esc(anzeigeName(this.h, "labels", a.beta_label))}“ hat` : " – die Regeln gelten nur im Zeitfenster"}. Die Regeln unten sind trotzdem eingestellt und greifen im Produktivbetrieb.</div></div>` : "";
+    const spalte = (pre, cls, icon, titel, sub) => `<div class="col ${cls}"><h4><ha-icon icon="${icon}"></ha-icon>${titel}<span class="n">${ZEILEN.reduce((n, [k]) => n + (a[`${pre}_${k}`] || []).length, 0)} Regeln</span></h4>
+      <div class="sub">${sub}</div>${ZEILEN.map(([k]) => this._liste(a, `${pre}_${k}`, k, cls)).join("")}</div>`;
+    return `<div class="head"><h3><ha-icon icon="mdi:filter-cog-outline"></ha-icon>Was wird gespeichert</h3>
+        <div class="r"><div class="kpi"><b>${fmt(a.nach_filterregeln)}</b><span>von ${fmt(a.entitaeten_gesamt)} Entitäten${a.beta ? ` · Beta schreibt ${fmt(a.gespeichert)}` : ""}</span></div>
+        ${this._seg("standard", a.standard, [["alles", "Rest speichern"], ["nichts", "Rest nicht speichern"]])}</div></div>
+      <div class="hint">Rangfolge: einzelne Entität vor Label/Gerät/Bereich vor Domain/Muster vor Standard. Auf gleicher Ebene gewinnt Ausschließen. Was in eine Spalte kommt, verschwindet aus der anderen.</div>
+      ${beta}${this._fehlerZeile()}
+      <div class="cols">${spalte("inc", "inc", "mdi:database-plus-outline", "Einschließen", "Wird gespeichert, auch wenn der Standard „nicht speichern“ ist.")}
+        ${spalte("exc", "exc", "mdi:database-remove-outline", "Ausschließen", "Wird nie gespeichert – z. B. Sammel-Sensoren, deren Werte schon einzeln vorliegen.")}</div>${this._fuss()}`;
+  }
+}
+
+/* ---------- lzs-luecken ---------- */
+const MODI = [
+  ["uebergang", "mdi:minus-circle-outline", "Lücke markieren", "Erster ungültiger Wert nach einem gültigen wird als Lücke gespeichert, Wiederholungen nicht. Lücken bleiben im Graphen sichtbar."],
+  ["null", "mdi:null", "Jedes Mal NULL", "Jeder ungültige Wert wird als NULL gespeichert (mehr Zeilen, gleiche Lücke)."],
+  ["verwerfen", "mdi:delete-outline", "Verwerfen", "Ungültige Werte werden nicht gespeichert – die Linie läuft durch, Ausfälle sind unsichtbar."],
+];
+class LzsLuecken extends LzsBasis {
+  _html(a) {
+    const std = a.ungueltig_modus;
+    const karten = MODI.map(([m, icon, n, t]) => `<div class="mode${std === m ? " on" : ""}${this.admin ? "" : " ro"}" ${this.admin && std !== m ? `data-setze="ungueltig_modus" data-wert="${m}"` : ""}>
+        <b><ha-icon icon="${icon}"></ha-icon>${n}${std === m ? " · Standard" : ""}</b><div>${t}</div></div>`).join("");
+    const warn = std === "verwerfen" ? `<div class="banner warn"><ha-icon icon="mdi:eye-off-outline"></ha-icon><div>Standard „Verwerfen“: Bei allen Entitäten ohne eigene Regel bleiben Ausfälle unsichtbar. Für sichtbare Lücken den Standard auf „Lücke markieren“ stellen.</div></div>` : "";
+    const sp = (pre, cls, icon, titel) => `<div class="col ${cls}"><h4><ha-icon icon="${icon}"></ha-icon>${titel}<span class="n">${(a[`${pre}_entitaeten`] || []).length + (a[`${pre}_labels`] || []).length}</span></h4>
+      ${this._liste(a, `${pre}_entitaeten`, "entities", cls)}${this._liste(a, `${pre}_labels`, "labels", cls)}</div>`;
+    return `<div class="head"><h3><ha-icon icon="mdi:chart-timeline-variant-shimmer"></ha-icon>Lücken bei ungültigen Werten</h3></div>
+      <div class="hint">Gilt für Werte wie unavailable/unknown. Entität vor Label vor Standard; bei mehreren Labels gewinnt „markieren“.</div>
+      <div class="modes">${karten}</div>${warn}${this._fehlerZeile()}
+      <div class="cols">${sp("markieren", "mark", "mdi:minus-circle-outline", "Lücke markieren")}${sp("null", "null", "mdi:null", "Jedes Mal NULL")}${sp("verwerfen", "drop", "mdi:delete-outline", "Verwerfen")}</div>
+      <div class="cols" style="margin-top:10px"><div class="col">${this._liste(a, "ungueltige_werte", "werte", "")}</div></div>${this._fuss()}`;
+  }
+}
+
+/* ---------- lzs-attribute ---------- */
+class LzsAttribute extends LzsBasis {
+  _html(a) {
+    const an = a.attribute_speichern !== false;
+    const n = ["attribute_entitaeten", "attribute_labels", "attribute_muster"].reduce((x, k) => x + (a[k] || []).length, 0);
+    const sw = `<div class="switch${an ? " on" : ""}${this.admin ? "" : " ro"}" ${this.admin ? `data-setze="attribute_speichern" data-wert="${an ? "false" : "true"}"` : ""}><div class="t"></div>${an ? "Attribute für die Auswahl speichern" : "Attribute aus (für alle)"}</div>`;
+    const info = !an ? `<div class="banner info"><ha-icon icon="mdi:information-outline"></ha-icon><div>Hauptschalter aus: Es werden keine Attribute gespeichert, auch nicht für die Auswahl.</div></div>`
+      : n === 0 ? `<div class="banner ok"><ha-icon icon="mdi:check-circle-outline"></ha-icon><div>Nichts ausgewählt – es werden nur Werte gespeichert, keine Attribute.</div></div>` : "";
+    return `<div class="head"><h3><ha-icon icon="mdi:tag-text-outline"></ha-icon>Attribute</h3><div class="r">${sw}</div></div>
+      <div class="hint">Standard: keine Attribute. Sinnvoll für Einstellungen ohne eigenen Sensor (Thermostat-Sollwert, Rollladenposition). Attribute gibt es nur an den Rohdaten, also etwa 10 Tage.</div>
+      ${info}${this._fehlerZeile()}
+      <div class="cols"><div class="col mark"><h4><ha-icon icon="mdi:tag-check-outline"></ha-icon>Attribute speichern für<span class="n">${n}</span></h4>
+        ${this._liste(a, "attribute_entitaeten", "entities", "mark")}${this._liste(a, "attribute_labels", "labels", "mark")}${this._liste(a, "attribute_muster", "globs", "mark", "Muster (z. B. climate.*)")}</div></div>${this._fuss()}`;
+  }
+}
+
+/* ---------- lzs-pruefen ---------- */
+const MODUS_TXT = { uebergang: "Lücke markieren", null: "jedes Mal NULL", verwerfen: "verwerfen" };
+class LzsPruefen extends LzsBasis {
+  constructor(c, el) {
+    super(c, el);
+    this.ergebnisse = [];
+    this.root.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && ev.target.matches("input[data-pruef]")) { ev.preventDefault(); this._pruefen(); } });
+  }
+  set hass(h) { const neu = !this.h; super.hass = h; if (neu) this._render(true); }
+  _html() {
+    const dl = `<datalist id="dl-pruef">${Object.keys(this.h.states).sort().map((e) => `<option value="${esc(e)}">${esc(this.h.states[e].attributes.friendly_name || "")}</option>`).join("")}</datalist>`;
+    const res = this.ergebnisse.map((r) => {
+      if (r.fehler) return `<div class="card"><div class="t1"><ha-icon icon="mdi:alert" class="no"></ha-icon>${esc(r.entity_id)}</div><div class="msg err">${esc(r.fehler)}</div></div>`;
+      const ja = r.wird_geschrieben, name = anzeigeName(this.h, "entities", r.entity_id);
+      const labels = (r.labels || []).map((l) => anzeigeName(this.h, "labels", l)).join(", ") || "–";
+      return `<div class="card"><div class="t1" data-e="${esc(r.entity_id)}" style="cursor:pointer"><ha-icon icon="${ja ? "mdi:database-check" : "mdi:database-off-outline"}" class="${ja ? "yes" : "no"}"></ha-icon>${esc(name)}<span class="id">${esc(r.entity_id)}</span></div>
+        <table>
+          <tr><td>Wird geschrieben</td><td class="${ja ? "yes" : "no"}">${ja ? "ja" : "nein"}${r.beta_modus ? ` <span style="font-weight:400;opacity:.7">(Beta: ${esc(r.beta_modus)})</span>` : ""}</td></tr>
+          <tr><td>Nach den Regeln</td><td><span class="${r.nach_regeln ? "yes" : "no"}">${r.nach_regeln ? "speichern" : "nicht speichern"}</span> – ${esc(r.grund)}</td></tr>
+          <tr><td>Bei Ausfall</td><td>${esc(MODUS_TXT[r.luecken] || r.luecken)} – ${esc(r.luecken_grund)}</td></tr>
+          <tr><td>Attribute</td><td>${r.attribute ? "ja" : "nein"} – ${esc(r.attribute_grund)}</td></tr>
+          <tr><td>Verdichtung</td><td>${r.art === "letzter" ? "letzter Wert (Zähler/Zustand)" : "Mittelwert"}</td></tr>
+          <tr><td>Labels</td><td>${esc(labels)}</td></tr>
+          <tr><td>Bereich / Gerät</td><td>${esc(r.bereich ? anzeigeName(this.h, "areas", r.bereich) : "–")} / ${esc(r.geraet ? anzeigeName(this.h, "devices", r.geraet) : "–")}</td></tr>
+          ${r.vorhanden ? "" : `<tr><td></td><td class="no">Entität existiert gerade nicht</td></tr>`}
+        </table></div>`;
+    }).join("");
+    return `<div class="head"><h3><ha-icon icon="mdi:help-circle-outline"></ha-icon>Warum (nicht) gespeichert?</h3></div>
+      <div class="ask"><input data-pruef list="dl-pruef" placeholder="Entität oder Name …" autocomplete="off"><button data-pruefe="1">Prüfen</button></div>${dl}
+      ${this.meldung && this.meldung.liste === "_p" ? `<div class="msg err">${esc(this.meldung.text)}</div>` : ""}
+      <div class="res">${res}</div>`;
+  }
+  async _pruefen() {
+    const i = this.root.querySelector("input[data-pruef]"), r = aufloesen(this.h, "entities", i ? i.value : "");
+    if (r.fehler) { this.meldung = { liste: "_p", text: r.fehler, art: "err" }; this._render(true); return; }
+    const a = this.st.attributes;
+    try {
+      const antw = await this.h.connection.sendMessagePromise({ type: "call_service", domain: a.dienst_domain, service: "regel_erklaeren",
+        service_data: { entry_id: a.entry_id, entity_id: [r.wert] }, return_response: true });
+      const x = antw && antw.response && antw.response[r.wert];
+      this.ergebnisse = [x || { entity_id: r.wert, fehler: "Keine Antwort." }, ...this.ergebnisse.filter((e) => e.entity_id !== r.wert)].slice(0, 4);
+      this.meldung = null;
+    } catch (e) { this.meldung = { liste: "_p", text: `Fehler: ${(e && e.message) || e}`, art: "err" }; }
+    this._render(true);
+    const ni = this.root.querySelector("input[data-pruef]"); if (ni) { ni.value = ""; ni.focus(); }
+  }
+}
+
+/* ---------- Registrierung ---------- */
+const FELD_REGELN = { name: "regeln", label: "Regel-Sensor (leer = automatisch)", selector: { entity: { domain: "sensor" } } };
+const ED = (label) => ({ label: `Langzeitspeicher: ${label}`, group: "Langzeitspeicher", groupIcon: "mdi:database-cog-outline", fields: [FELD_REGELN] });
+REG.modules["lzs-filter"] = LzsFilter;
+REG.modules["lzs-luecken"] = LzsLuecken;
+REG.modules["lzs-attribute"] = LzsAttribute;
+REG.modules["lzs-pruefen"] = LzsPruefen;
+REG.editors["lzs-filter"] = { ...ED("Was wird gespeichert"), blank: () => ({ type: "lzs-filter" }) };
+REG.editors["lzs-luecken"] = { ...ED("Lücken"), blank: () => ({ type: "lzs-luecken" }) };
+REG.editors["lzs-attribute"] = { ...ED("Attribute"), blank: () => ({ type: "lzs-attribute" }) };
+REG.editors["lzs-pruefen"] = { ...ED("Warum gespeichert?"), blank: () => ({ type: "lzs-pruefen" }) };
+REG.lzs = { ver: VER };
+REG.ver = (REG.ver || 0) + 1;
+
+});
 
 /* ===== energie-atlas-gruppen ===== */
 /* energie-atlas-gruppen – Teil von Energie-Atlas */
