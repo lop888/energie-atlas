@@ -16,6 +16,8 @@ Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin frei kombinierbar
 - **Aussehen** – Deckkraft von Karte, Kacheln und Rahmen, Unschärfe, Milchglas-Effekt, Hintergrund- und Kachelfarbe, Textfarbe für dunkle Designs
 - **Ehrliche Daten** – Lücken bleiben sichtbar und werden nicht weginterpoliert; ist ein Sensor nicht erreichbar, zeigt die Card „–“ oder einen Hinweis statt 0, „aus“ oder „alles in Ordnung“
 - **Optionale Felder** – Pflichtfelder sind im Editor mit * markiert; leere optionale Felder blenden das zugehörige Element aus
+- **Vorlagen** – Sigenergy- und Marstek-Module sind mit den Entitätsnamen der jeweiligen Integrationen vorbelegt; alle anderen Module starten leer
+- **Verträge** – die Vertragskarten lesen ihre Helfer (Abrechnungsbeginn, Preise, Abschläge …) aus `helfer:` im YAML
 
 | Farbe & Milchglas | Dunkel |
 |---|---|
@@ -98,7 +100,7 @@ Neben den Basis-Modulen bringt die Datei rund 75 fertige Themen-Module mit. Im E
 | Server & Netzwerk | Internet, Netzwerk-Topologie, Switch-Ports, Router/Mesh, Backup-Laufwerke |
 | Aquarium, Finanzen | Temperatur/Heizung/Pumpe; Rechnungen & Fälligkeiten (Speicher: eine To-do-Liste) |
 | Allrounder | Sankey-Fluss, Fluss-Raster, Fläche gestapelt, Baum/Verteilung, Heiz-/Kühlkreis, Kacheln mit Gauges |
-| Langzeitspeicher | Regeln einer eigenen Speicher-Integration anzeigen und bearbeiten (Vorlage, braucht einen passenden Regel-Sensor) |
+| Langzeitspeicher | Regeln einer eigenen Speicher-Integration anzeigen und bearbeiten, Index-Gedächtnis (letzte Änderungen an Einheit/Klasse/IDs) – Vorlage, braucht passende Sensoren der Integration |
 
 Manche Themen-Module sind auf bestimmte Integrationen zugeschnitten (z. B. Sigenergy, Marstek, FRITZ!, Ecowitt, BSH-Gezeiten, Vitodens-Therme) und zeigen ohne passende Entitäten nur „–“. Heizungs-Schema, Netzwerk-Topologie, Finanzen und Langzeitspeicher sind als Vorlage gedacht.
 
