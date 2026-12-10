@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.1.1 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.2.0 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -10994,10 +10994,22 @@ customElements.whenDefined("energie-atlas-editor").then(() => {
 });
 
 /* ===== energie-atlas-lzs ===== */
-/* energie-atlas-lzs – Teil von Energie-Atlas */
+/* energie-atlas-lzs v1.3 – Teil von Energie-Atlas
+ * Module für die Integration Langzeitspeicher (https://github.com/lop888/langzeitspeicher):
+ *   lzs-filter     Was wird gespeichert: Einschließen / Ausschließen, Standard, Anzahl gespeichert
+ *   lzs-luecken    Ungültige Werte: Standard-Modus, Listen markieren / NULL / verwerfen
+ *   lzs-attribute  Attribute nur für Ausgewählte
+ *   lzs-pruefen    Warum wird eine Entität (nicht) gespeichert? (Dienst regel_erklaeren, zeigt Profile)
+ *   lzs-logbuch    Index-Gedächtnis: letzte Änderungen an Einheit/Klasse/Art/IDs (ab Integration 0.1.23)
+ *   lzs-ausfaelle  Ausfälle der Sensoren 24 h / 7 / 30 Tage, Rangliste, ausgeblendete (Fehler-Entitäten, SQL 013/842)
+ *   lzs-ausnahmen  Ausfall-Liste: Muster ausblenden (ab Integration 0.1.26)
+ *   lzs-profile    Profile mit Priorität, Zeitfenster, Mindestdauer (ab Integration 0.1.29)
+ * Quelle: Sensor "Regeln" der Integration (leer = automatisch gefunden). Ändern über die Dienste
+ * der Integration, nur für Administratoren. Abschnitte lassen sich zuklappen (Zustand je Browser).
+ */
 customElements.whenDefined("energie-atlas").then(() => {
 const REG = window.energieAtlas;
-const VER = "1.0";
+const VER = "1.3";
 const { esc } = REG.util;
 const fmt = (v) => (v == null || isNaN(v) ? "–" : Number(v).toLocaleString("de-DE"));
 
@@ -11028,11 +11040,15 @@ const ART = {
   domains: { ein: "Domain", icon: "mdi:format-list-bulleted-type", name: "Domains", ph: "z. B. sensor" },
   globs: { ein: "Muster", icon: "mdi:asterisk", name: "Muster", ph: "z. B. sensor.tp_link_*" },
   werte: { ein: "Wert", icon: "mdi:alert-circle-outline", name: "Gilt als ungültig", ph: "z. B. unavailable" },
+  ausnahmen: { ein: "Muster", icon: "mdi:eye-off-outline", name: "Ausgeblendet", ph: "z. B. sensor.wetterstation_*" },
+  ziele: { ein: "Ziel", icon: "mdi:target", name: "Entitäten und Muster", ph: "Entität oder Muster, z. B. sensor.wechselrichter_*" },
 };
 /* Liste -> Art der Werte (fuer Namen, Auswahlliste, Pruefung) */
 const LISTENART = (liste) => {
   if (liste === "ungueltige_werte") return "werte";
   if (liste === "attribute_muster") return "globs";
+  if (liste === "fehler_ausnahmen") return "ausnahmen";
+  if (liste === "immer_senden" || liste === "nie_senden") return "ziele";
   const m = /_(entities|labels|devices|areas|domains|globs|entitaeten)$/.exec(liste);
   if (!m) return "werte";
   return m[1] === "entitaeten" ? "entities" : m[1];
@@ -11051,6 +11067,7 @@ function auswahl(h, art) {
   if (art === "areas") return Object.values(h.areas || {}).map((a) => [a.area_id, a.name]).sort((a, b) => a[1].localeCompare(b[1], "de"));
   if (art === "domains") return [...new Set(Object.keys(h.states).map((e) => e.split(".")[0]))].sort().map((d) => [d, ""]);
   if (art === "werte") return [["unknown", ""], ["unavailable", ""], ["", "(leer)"], ["None", ""], ["nan", ""]];
+  if (art === "ziele") return auswahl(h, "entities");
   return [];
 }
 /* Eingabe -> gespeicherter Wert (ID). Name oder ID wird akzeptiert. Fehlertext bei Unbekanntem. */
@@ -11059,6 +11076,13 @@ function aufloesen(h, art, text) {
   if (art === "werte") return { wert: t };
   if (!t) return { fehler: "Bitte etwas eingeben." };
   if (art === "globs") return t.includes("*") || t.includes("?") ? { wert: t } : { fehler: "Ein Muster braucht * oder ? (z. B. sensor.tp_*)." };
+  if (art === "ziele") {
+    if (t.includes("*")) return /^[a-z_]+\.[a-z0-9_*]+$/.test(t) ? { wert: t } : { fehler: "Muster: domain.objekt, nur Kleinbuchstaben, Ziffern, _ und * (z. B. sensor.wechselrichter_*)." };
+    const e = auswahl(h, "entities"), id = e.find((x) => x[0] === t) || e.find((x) => x[1] && x[1].toLowerCase() === t.toLowerCase());
+    if (id) return { wert: id[0] };
+    return /^[a-z_]+\.[a-z0-9_]+$/.test(t) ? { wert: t } : { fehler: `Entität „${t}“ nicht gefunden.` };
+  }
+  if (art === "ausnahmen") return /^[a-z_]+\.[a-z0-9_*]+$/.test(t) ? { wert: t } : { fehler: "Form domain.objekt, nur Kleinbuchstaben, Ziffern, _ und * (z. B. sensor.wetterstation_*)." };
   if (art === "domains") return /^[a-z_]+$/.test(t) ? { wert: t } : { fehler: "Domain nur aus Kleinbuchstaben und _ (z. B. sensor)." };
   const liste = auswahl(h, art);
   const id = liste.find((x) => x[0] === t) || liste.find((x) => x[1] && x[1].toLowerCase() === t.toLowerCase());
@@ -11068,7 +11092,7 @@ function aufloesen(h, art, text) {
 
 const STYLE = `
   :host { display:block; }
-  .wrap { color:var(--ea-text,var(--primary-text-color,#000)); font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
+  .wrap { color:var(--ea-text,#000); font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
   .head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:10px; }
   .head h3 { margin:0; font-size:15px; font-weight:700; display:flex; align-items:center; gap:8px; }
   .head h3 ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); }
@@ -11113,7 +11137,7 @@ const STYLE = `
   .none { font-size:11px; opacity:.45; }
   .add { font:inherit; font-size:11px; border:1px solid var(--ea-tr2,rgba(0,0,0,.15)); border-radius:8px; background:rgba(var(--ea-krgb,255,255,255),.35); padding:1px 7px; cursor:pointer; color:inherit; }
   .addrow { display:flex; gap:6px; margin-top:6px; }
-  .addrow input { flex:1; min-width:0; font:inherit; font-size:12px; border:1px solid var(--ea-tr2,rgba(0,0,0,.2)); border-radius:8px; padding:4px 8px; background:rgba(var(--ea-krgb,255,255,255),.7); color:var(--ea-text,var(--primary-text-color,#000)); }
+  .addrow input { flex:1; min-width:0; font:inherit; font-size:12px; border:1px solid var(--ea-tr2,rgba(0,0,0,.2)); border-radius:8px; padding:4px 8px; background:rgba(var(--ea-krgb,255,255,255),.7); color:var(--ea-text,#000); }
   .addrow button { font:inherit; font-size:12px; border:0; border-radius:8px; padding:4px 10px; background:var(--ea-akzent,#000080); color:#fff; cursor:pointer; }
   .addrow button.x { background:var(--ea-tr,rgba(0,0,0,.12)); color:inherit; }
   .msg { font-size:11px; margin-top:4px; } .msg.err { color:#a11a1a; font-weight:600; } .msg.ok { color:#1b7a1b; }
@@ -11130,7 +11154,7 @@ const STYLE = `
   .switch.on .t { background:#43a047; } .switch.on .t::after { left:19px; }
   .switch.ro { cursor:default; }
   .ask { display:flex; gap:6px; flex-wrap:wrap; }
-  .ask input { flex:1; min-width:180px; font:inherit; font-size:13px; border:1px solid var(--ea-tr2,rgba(0,0,0,.2)); border-radius:8px; padding:6px 10px; background:rgba(var(--ea-krgb,255,255,255),.7); color:var(--ea-text,var(--primary-text-color,#000)); }
+  .ask input { flex:1; min-width:180px; font:inherit; font-size:13px; border:1px solid var(--ea-tr2,rgba(0,0,0,.2)); border-radius:8px; padding:6px 10px; background:rgba(var(--ea-krgb,255,255,255),.7); color:var(--ea-text,#000); }
   .ask button { font:inherit; font-size:13px; border:0; border-radius:8px; padding:6px 14px; background:var(--ea-akzent,#000080); color:#fff; cursor:pointer; }
   .res { margin-top:10px; display:grid; gap:8px; }
   .card { border-radius:12px; padding:10px 12px; background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.2)); }
@@ -11141,7 +11165,29 @@ const STYLE = `
   .card td { padding:3px 4px; vertical-align:top; } .card td:first-child { opacity:.65; width:38%; }
   .yes { color:#1b7a1b; font-weight:700; } .no { color:#a11a1a; font-weight:700; }
   @media (max-width: 480px) { .kpi b { font-size:20px; } }
+  .head.klapp { cursor:pointer; user-select:none; }
+  .head .pf { --mdc-icon-size:22px; opacity:.6; }
+  .head .kw { --mdc-icon-size:18px; color:#e08a00; }
+  .koerper.zu { display:none; }
 `;
+/* ---------- Klappen (v1.2): Zustand je Browser in localStorage, ohne Speicher einfach zugeklappt ---------- */
+const klappKey = (typ, c) => `ea-lzs-zu-${typ}-${(c && c.name) || ""}`;
+function klappZu(typ, c) {
+  try { const v = window.localStorage.getItem(klappKey(typ, c)); if (v !== null) return v === "1"; } catch (e) { /* kein Speicher */ }
+  return !(c && c.offen === true);
+}
+function klappSetzen(typ, c, zu) { try { window.localStorage.setItem(klappKey(typ, c), zu ? "1" : "0"); } catch (e) { /* egal */ } }
+const klappPfeil = (zu) => `<ha-icon class="pf" icon="${zu ? "mdi:chevron-down" : "mdi:chevron-up"}"></ha-icon>`;
+/* Kopf angeklickt: Koerper und Pfeil umschalten, ohne neu zu zeichnen */
+function klappUmschalten(root, typ, c) {
+  const k = root.querySelector(".koerper"), pf = root.querySelector(".head .pf");
+  if (!k) return null;
+  const zu = !k.classList.contains("zu");
+  k.classList.toggle("zu", zu);
+  if (pf) pf.setAttribute("icon", zu ? "mdi:chevron-down" : "mdi:chevron-up");
+  klappSetzen(typ, c, zu);
+  return zu;
+}
 
 /* ---------- Grundklasse: eigener Shadow-Root, Rendern nur bei Aenderung, Dienstaufrufe ---------- */
 class LzsBasis {
@@ -11149,7 +11195,7 @@ class LzsBasis {
     this.c = c || {};
     this.el = el;
     this.root = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.root.innerHTML = `<style>${STYLE}</style><div class="wrap"><div class="none">Lade …</div></div>`;
+    this.root.innerHTML = `<style>${STYLE}${typeof PROFIL_STYLE === "string" ? PROFIL_STYLE : ""}</style><div class="wrap"><div class="none">Lade …</div></div>`;
     this.box = this.root.querySelector(".wrap");
     this.offen = null;          // welche Liste hat gerade ein Eingabefeld
     this.sicher = null;         // Chip, der auf die zweite Bestaetigung wartet
@@ -11200,10 +11246,11 @@ class LzsBasis {
       <div class="chips">${chips}</div>${add}${msg}</div>`;
   }
   _klick(ev) {
-    const t = ev.composedPath().find((x) => x && x.dataset && (x.dataset.weg != null || x.dataset.auf || x.dataset.hinzu || x.dataset.zu || x.dataset.setze || x.dataset.e || x.dataset.pruefe));
+    const t = ev.composedPath().find((x) => x && x.dataset && (x.dataset.weg != null || x.dataset.auf || x.dataset.hinzu || x.dataset.zu || x.dataset.setze || x.dataset.e || x.dataset.pruefe || x.dataset.klapp));
     if (!t) { if (this.sicher) { this.sicher = null; this._render(true); } return; }
     ev.stopPropagation();
     const d = t.dataset;
+    if (d.klapp && this.klappTyp) { this.zu = !this.zu; klappSetzen(this.klappTyp, this.c, this.zu); this._render(true); return; }
     if (d.e) { this.el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: d.e }, bubbles: true, composed: true })); return; }
     if (d.auf) { this.offen = d.auf; this.meldung = null; this.sicher = null; this._render(true); return; }
     if (d.zu) { this.offen = null; this._render(true); return; }
@@ -11252,18 +11299,20 @@ class LzsBasis {
 /* ---------- lzs-filter ---------- */
 const ZEILEN = [["entities"], ["labels"], ["devices"], ["areas"], ["domains"], ["globs"]];
 class LzsFilter extends LzsBasis {
+  constructor(c, el) { super(c, el); this.klappTyp = "lzs-filter"; this.zu = klappZu(this.klappTyp, this.c); }
   _html(a) {
     const beta = a.beta && a.beta_modus && a.beta_modus !== "durchgehend"
       ? `<div class="banner warn"><ha-icon icon="mdi:test-tube"></ha-icon><div>Beta-Modus „${esc(a.beta_modus)}“${a.beta_modus === "nur_label" ? ` – geschrieben wird nur, was das Label „${esc(anzeigeName(this.h, "labels", a.beta_label))}“ hat` : " – die Regeln gelten nur im Zeitfenster"}. Die Regeln unten sind trotzdem eingestellt und greifen im Produktivbetrieb.</div></div>` : "";
     const spalte = (pre, cls, icon, titel, sub) => `<div class="col ${cls}"><h4><ha-icon icon="${icon}"></ha-icon>${titel}<span class="n">${ZEILEN.reduce((n, [k]) => n + (a[`${pre}_${k}`] || []).length, 0)} Regeln</span></h4>
       <div class="sub">${sub}</div>${ZEILEN.map(([k]) => this._liste(a, `${pre}_${k}`, k, cls)).join("")}</div>`;
-    return `<div class="head"><h3><ha-icon icon="mdi:filter-cog-outline"></ha-icon>Was wird gespeichert</h3>
+    return `<div class="head klapp" data-klapp="1"><h3><ha-icon icon="mdi:filter-cog-outline"></ha-icon>Was wird gespeichert</h3>
         <div class="r"><div class="kpi"><b>${fmt(a.nach_filterregeln)}</b><span>von ${fmt(a.entitaeten_gesamt)} Entitäten${a.beta ? ` · Beta schreibt ${fmt(a.gespeichert)}` : ""}</span></div>
-        ${this._seg("standard", a.standard, [["alles", "Rest speichern"], ["nichts", "Rest nicht speichern"]])}</div></div>
+        ${this.zu ? "" : this._seg("standard", a.standard, [["alles", "Rest speichern"], ["nichts", "Rest nicht speichern"]])}${klappPfeil(this.zu)}</div></div>
+      <div class="koerper${this.zu ? " zu" : ""}">
       <div class="hint">Rangfolge: einzelne Entität vor Label/Gerät/Bereich vor Domain/Muster vor Standard. Auf gleicher Ebene gewinnt Ausschließen. Was in eine Spalte kommt, verschwindet aus der anderen.</div>
       ${beta}${this._fehlerZeile()}
       <div class="cols">${spalte("inc", "inc", "mdi:database-plus-outline", "Einschließen", "Wird gespeichert, auch wenn der Standard „nicht speichern“ ist.")}
-        ${spalte("exc", "exc", "mdi:database-remove-outline", "Ausschließen", "Wird nie gespeichert – z. B. Sammel-Sensoren, deren Werte schon einzeln vorliegen.")}</div>${this._fuss()}`;
+        ${spalte("exc", "exc", "mdi:database-remove-outline", "Ausschließen", "Wird nie gespeichert – z. B. Sammel-Sensoren, deren Werte schon einzeln vorliegen.")}</div>${this._fuss()}</div>`;
   }
 }
 
@@ -11274,6 +11323,7 @@ const MODI = [
   ["verwerfen", "mdi:delete-outline", "Verwerfen", "Ungültige Werte werden nicht gespeichert – die Linie läuft durch, Ausfälle sind unsichtbar."],
 ];
 class LzsLuecken extends LzsBasis {
+  constructor(c, el) { super(c, el); this.klappTyp = "lzs-luecken"; this.zu = klappZu(this.klappTyp, this.c); }
   _html(a) {
     const std = a.ungueltig_modus;
     const karten = MODI.map(([m, icon, n, t]) => `<div class="mode${std === m ? " on" : ""}${this.admin ? "" : " ro"}" ${this.admin && std !== m ? `data-setze="ungueltig_modus" data-wert="${m}"` : ""}>
@@ -11281,11 +11331,13 @@ class LzsLuecken extends LzsBasis {
     const warn = std === "verwerfen" ? `<div class="banner warn"><ha-icon icon="mdi:eye-off-outline"></ha-icon><div>Standard „Verwerfen“: Bei allen Entitäten ohne eigene Regel bleiben Ausfälle unsichtbar. Für sichtbare Lücken den Standard auf „Lücke markieren“ stellen.</div></div>` : "";
     const sp = (pre, cls, icon, titel) => `<div class="col ${cls}"><h4><ha-icon icon="${icon}"></ha-icon>${titel}<span class="n">${(a[`${pre}_entitaeten`] || []).length + (a[`${pre}_labels`] || []).length}</span></h4>
       ${this._liste(a, `${pre}_entitaeten`, "entities", cls)}${this._liste(a, `${pre}_labels`, "labels", cls)}</div>`;
-    return `<div class="head"><h3><ha-icon icon="mdi:chart-timeline-variant-shimmer"></ha-icon>Lücken bei ungültigen Werten</h3></div>
+    return `<div class="head klapp" data-klapp="1"><h3><ha-icon icon="mdi:chart-timeline-variant-shimmer"></ha-icon>Lücken bei ungültigen Werten</h3>
+        <div class="r"><div class="kpi"><span>Standard: ${esc(MODUS_TXT[std] || std)}</span></div>${klappPfeil(this.zu)}</div></div>
+      <div class="koerper${this.zu ? " zu" : ""}">
       <div class="hint">Gilt für Werte wie unavailable/unknown. Entität vor Label vor Standard; bei mehreren Labels gewinnt „markieren“.</div>
       <div class="modes">${karten}</div>${warn}${this._fehlerZeile()}
       <div class="cols">${sp("markieren", "mark", "mdi:minus-circle-outline", "Lücke markieren")}${sp("null", "null", "mdi:null", "Jedes Mal NULL")}${sp("verwerfen", "drop", "mdi:delete-outline", "Verwerfen")}</div>
-      <div class="cols" style="margin-top:10px"><div class="col">${this._liste(a, "ungueltige_werte", "werte", "")}</div></div>${this._fuss()}`;
+      <div class="cols" style="margin-top:10px"><div class="col">${this._liste(a, "ungueltige_werte", "werte", "")}</div></div>${this._fuss()}</div>`;
   }
 }
 
@@ -11326,6 +11378,11 @@ class LzsPruefen extends LzsBasis {
           <tr><td>Nach den Regeln</td><td><span class="${r.nach_regeln ? "yes" : "no"}">${r.nach_regeln ? "speichern" : "nicht speichern"}</span> – ${esc(r.grund)}</td></tr>
           <tr><td>Bei Ausfall</td><td>${esc(MODUS_TXT[r.luecken] || r.luecken)} – ${esc(r.luecken_grund)}</td></tr>
           <tr><td>Attribute</td><td>${r.attribute ? "ja" : "nein"} – ${esc(r.attribute_grund)}</td></tr>
+          ${r.fehler_ausgeblendet != null ? `<tr><td>Ausfall-Liste</td><td>${r.fehler_ausgeblendet ? "Ausnahme – keine Fehler-Entität" : "wird gezählt"}${r.fehler_entitaet ? ` · ${esc(r.fehler_entitaet)}` : ""}</td></tr>` : ""}
+          ${r.profil_werte ? `<tr><td>Profil Werte</td><td>${esc(r.profil_werte)}</td></tr>` : ""}
+          ${r.profil_attribute ? `<tr><td>Profil Attribute</td><td>${esc(r.profil_attribute)}</td></tr>` : ""}
+          ${r.profil_fehler ? `<tr><td>Profil Fehler</td><td>${esc(r.profil_fehler)}</td></tr>` : ""}
+          ${(r.profile_treffer || []).length ? `<tr><td>Profile</td><td>${esc(r.profile_treffer.join(" · "))}</td></tr>` : ""}
           <tr><td>Verdichtung</td><td>${r.art === "letzter" ? "letzter Wert (Zähler/Zustand)" : "Mittelwert"}</td></tr>
           <tr><td>Labels</td><td>${esc(labels)}</td></tr>
           <tr><td>Bereich / Gerät</td><td>${esc(r.bereich ? anzeigeName(this.h, "areas", r.bereich) : "–")} / ${esc(r.geraet ? anzeigeName(this.h, "devices", r.geraet) : "–")}</td></tr>
@@ -11350,6 +11407,19 @@ class LzsPruefen extends LzsBasis {
     } catch (e) { this.meldung = { liste: "_p", text: `Fehler: ${(e && e.message) || e}`, art: "err" }; }
     this._render(true);
     const ni = this.root.querySelector("input[data-pruef]"); if (ni) { ni.value = ""; ni.focus(); }
+  }
+}
+
+/* ---------- lzs-ausnahmen (06.12.2026): Ausfall-Liste – Muster ausblenden (Integration ab 0.1.26) ---------- */
+class LzsAusnahmen extends LzsBasis {
+  _html(a) {
+    if (!("fehler_ausnahmen" in a)) return `<div class="banner bad"><ha-icon icon="mdi:eye-off-outline"></ha-icon><div>Die Integration kennt noch keine Ausnahmen – Langzeitspeicher ab 0.1.26 nötig.</div></div>`;
+    const n = (a.fehler_ausnahmen || []).length;
+    return `<div class="head"><h3><ha-icon icon="mdi:eye-off-outline"></ha-icon>${esc(this.c.name || "Ausfall-Liste: ausblenden")}</h3>
+        <div class="r"><div class="kpi"><b>${fmt(n)}</b><span>Muster</span></div></div></div>
+      <div class="hint">Sensoren, die nur durch ihr Abfrage- oder Sendeintervall kurz ungültig werden, z. B. sensor.wetterstation_*. Für sie werden keine Fehler-Entitäten mehr geschrieben, schon gespeicherte bleiben in Ausfall-Liste und Rangliste ausgeblendet. Nach dem Entfernen wird ab dann wieder gezählt.</div>
+      ${this._fehlerZeile()}<div class="cols"><div class="col drop"><h4><ha-icon icon="mdi:eye-off-outline"></ha-icon>Ausgeblendet<span class="n">${n}</span></h4>
+        ${this._liste(a, "fehler_ausnahmen", "ausnahmen", "drop", "Muster (nur * als Platzhalter)")}</div></div>${this._fuss()}`;
   }
 }
 
@@ -11392,10 +11462,12 @@ class LzsLogbuch {
       @media (max-width: 520px) { .lt .z { white-space:normal; } .lt .w { white-space:normal; } }
     </style><div class="wrap"><div class="none">Lade …</div></div>`;
     this.box = this.root.querySelector(".wrap");
+    this.zu = klappZu("lzs-logbuch", this.c);
     this.root.addEventListener("click", (ev) => {
-      const t = ev.composedPath().find((x) => x && x.dataset && x.dataset.e);
+      const t = ev.composedPath().find((x) => x && x.dataset && (x.dataset.e || x.dataset.klapp));
       if (!t) return;
       ev.stopPropagation();
+      if (t.dataset.klapp) { const z = klappUmschalten(this.root, "lzs-logbuch", this.c); if (z !== null) this.zu = z; return; }
       this.el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: t.dataset.e }, bubbles: true, composed: true }));
     });
   }
@@ -11434,13 +11506,371 @@ class LzsLogbuch {
         <td class="w"><ha-icon icon="${icon}"></ha-icon>${esc(was)}</td><td class="v">${wert}${e.notiz ? `<span class="n">${esc(e.notiz)}</span>` : ""}</td></tr>`;
     }).join("");
     const fuss = [`DB ${esc(a.datenbank || "–")}`, a.offen ? `${fmt(a.offen)} offen` : "", a.verworfen ? `<span class="no">${fmt(a.verworfen)} verworfen</span>` : ""].filter(Boolean).join(" · ");
-    this.box.innerHTML = `<div class="head"><h3><ha-icon icon="mdi:book-clock-outline"></ha-icon>${esc(this.c.name || "Index-Gedächtnis")}</h3>
-        <div class="r"><div class="kpi"><b>${fmt(a.eintraege_gesamt)}</b><span>Einträge · letzte Änderung ${esc(logDatum(zuletzt))}</span></div></div></div>
+    this.box.innerHTML = `<div class="head klapp" data-klapp="1"><h3><ha-icon icon="mdi:book-clock-outline"></ha-icon>${esc(this.c.name || "Index-Gedächtnis")}</h3>
+        <div class="r"><div class="kpi"><b>${fmt(a.eintraege_gesamt)}</b><span>Einträge · letzte Änderung ${esc(logDatum(zuletzt))}</span></div>${klappPfeil(this.zu)}</div></div>
+      ${banner}<div class="koerper${this.zu ? " zu" : ""}">
       <div class="hint">Änderungen an Einheit, Geräteklasse, Statistik-Art, Verdichtung, Umbenennen und Entfernen der gespeicherten Entitäten. Wird nie gekürzt.</div>
-      ${banner}${rows ? `<table class="lt">${rows}</table>` : `<div class="none">Noch keine Einträge.</div>`}
-      <div class="foot">${fuss}</div>`;
+      ${rows ? `<table class="lt">${rows}</table>` : `<div class="none">Noch keine Einträge.</div>`}
+      <div class="foot">${fuss}</div></div>`;
   }
 }
+
+/* ---------- lzs-ausfaelle (06.12.2026): Fehler-Entitaeten – wer faellt am haeufigsten aus (30 Tage) ---------- */
+function ausfallSensor(h, wunsch) {
+  if (wunsch) return h.states[wunsch] || null;
+  for (const st of Object.values(h.states)) {
+    const a = st.attributes;
+    if (st.entity_id.startsWith("sensor.") && a && "rangliste" in a && "fehler_entitaeten" in a) return st;
+  }
+  /* Sensor ausgefallen: keine Attribute mehr, aber am Namen erkennbar */
+  return Object.values(h.states).find((st) => st.entity_id.startsWith("sensor.lzs") && st.entity_id.endsWith("_ausfalle")) || null;
+}
+/* Minuten -> lesbare Dauer */
+const dauer = (m) => {
+  if (m == null || isNaN(m)) return "–";
+  const n = Number(m);
+  if (n < 1) return `${Math.round(n * 60)} s`;
+  if (n < 60) return `${n.toLocaleString("de-DE", { maximumFractionDigits: 1 })} min`;
+  if (n < 1440) return `${(n / 60).toLocaleString("de-DE", { maximumFractionDigits: 1 })} h`;
+  return `${(n / 1440).toLocaleString("de-DE", { maximumFractionDigits: 1 })} d`;
+};
+class LzsAusfaelle {
+  constructor(c, el) {
+    this.c = c || {};
+    this.el = el;
+    this.root = el.shadowRoot || el.attachShadow({ mode: "open" });
+    this.root.innerHTML = `<style>${STYLE}
+      .mini { display:grid; gap:8px; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); margin-bottom:10px; }
+      .mini div { border-radius:10px; padding:6px 10px; background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.2)); }
+      .mini b { display:block; font-size:18px; font-variant-numeric:tabular-nums; } .mini span { font-size:11px; opacity:.65; }
+      .mini .warnz b { color:#a11a1a; }
+      .lt { width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }
+      .lt th { text-align:left; font-weight:600; font-size:11px; opacity:.6; padding:2px 4px 4px; }
+      .lt td { padding:5px 4px; vertical-align:top; border-top:1px solid var(--ea-tr,rgba(0,0,0,.06)); }
+      .lt .r { text-align:right; white-space:nowrap; width:1%; }
+      .lt .p { opacity:.55; width:1%; }
+      .lt .e { min-width:0; overflow-wrap:anywhere; } .lt .e b { font-weight:600; cursor:pointer; } .lt .e .id { display:block; font-size:11px; opacity:.55; }
+      .lauf { display:inline-block; font-size:10px; font-weight:700; color:#fff; background:#db4437; border-radius:6px; padding:0 5px; margin-left:4px; vertical-align:1px; }
+      @media (max-width: 520px) { .lt .opt { display:none; } }
+    </style><div class="wrap"><div class="none">Lade …</div></div>`;
+    this.box = this.root.querySelector(".wrap");
+    this.zu = klappZu("lzs-ausfaelle", this.c);
+    this.root.addEventListener("click", (ev) => {
+      const t = ev.composedPath().find((x) => x && x.dataset && (x.dataset.e || x.dataset.klapp));
+      if (!t) return;
+      ev.stopPropagation();
+      if (t.dataset.klapp) { const z = klappUmschalten(this.root, "lzs-ausfaelle", this.c); if (z !== null) this.zu = z; return; }
+      this.el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: t.dataset.e }, bubbles: true, composed: true }));
+    });
+  }
+  set hass(h) {
+    this.h = h;
+    const st = ausfallSensor(h, this.c.sensor);
+    const sig = st ? `${st.last_updated}` : "x";
+    if (sig !== this.sig) { this.sig = sig; this._render(st); }
+  }
+  _render(st) {
+    if (!st) { this.box.innerHTML = `<div class="banner bad"><ha-icon icon="mdi:alert-octagon-outline"></ha-icon><div>Ausfall-Sensor ${esc(this.c.sensor || "")} nicht gefunden – nötig sind SQL 842–845 der Integration Langzeitspeicher und ein SQL-Sensor mit fehler_board() (Beispiel in deren README).</div></div>`; return; }
+    const a = st.attributes || {};
+    if (["unavailable", "unknown"].includes(st.state) || !("rangliste" in a)) {
+      this.box.innerHTML = `<div class="banner bad"><ha-icon icon="mdi:database-alert"></ha-icon><div>Ausfall-Sensor ${esc(st.entity_id)} ist nicht verfügbar (${esc(st.state)}) – keine Aussage möglich.</div></div>`;
+      return;
+    }
+    let liste = a.rangliste;
+    if (typeof liste === "string") { try { liste = JSON.parse(liste); } catch (e) { liste = null; } }
+    if (!Array.isArray(liste)) liste = [];
+    const max = Math.max(1, Math.min(10, Number(this.c.anzahl) || 10));
+    const leer = !Number(a.fehler_entitaeten);
+    const banner = leer ? `<div class="banner info"><ha-icon icon="mdi:information-outline"></ha-icon><div>Noch keine Fehler-Entitäten. Sie entstehen beim ersten echten Ausfall eines Sensors (nach der Startsperre).</div></div>` : "";
+    const rows = liste.slice(0, max).map((x, i) => {
+      const id = String(x.entity_id || "");
+      const name = this.h.states[id] ? this.h.states[id].attributes.friendly_name || id : id;
+      return `<tr><td class="p">${i + 1}.</td><td class="e"><b data-e="${esc(id)}">${esc(name)}</b>${x.laeuft ? `<span class="lauf">läuft</span>` : ""}${name !== id ? `<span class="id">${esc(id)}</span>` : ""}</td>
+        <td class="r">${fmt(x.anzahl)}×</td><td class="r">${esc(dauer(x.gesamt_min))}</td><td class="r opt">${esc(dauer(x.laengster_min))}</td>
+        <td class="r opt">${esc(logDatum(logZeit(x.letzter_beginn)))}</td></tr>`;
+    }).join("");
+    const kpi = (wert, text, warn) => `<div class="${warn ? "warnz" : ""}"><b>${fmt(wert)}</b><span>${text}</span></div>`;
+    const lauf = Number(a.laufend) || 0;
+    let aus = a.ausnahmen;
+    if (typeof aus === "string") { try { aus = JSON.parse(aus); } catch (e) { aus = null; } }
+    const muster = Array.isArray(aus) ? aus.map((x) => x && x.muster).filter(Boolean) : [];
+    const fuss = [`${fmt(a.fehler_entitaeten)} Fehler-Entitäten`, `${fmt(a.fehler_zeilen)} Zeilen (~${fmt(a.fehler_kb)} KB)`,
+      a.letzter_beginn ? `letzter Ausfall ${esc(logDatum(logZeit(a.letzter_beginn)))}` : "",
+      muster.length ? `<span title="${esc(muster.join(", "))}">${fmt(a.ausgeblendet_30d)} ausgeblendet (Ausnahmen: ${esc(muster.join(", "))})</span>` : ""].filter(Boolean).join(" · ");
+    this.box.innerHTML = `<div class="head klapp" data-klapp="1"><h3><ha-icon icon="mdi:alert-octagon-outline"></ha-icon>${esc(this.c.name || "Ausfälle")}</h3>
+        <div class="r"><div class="kpi"><b>${fmt(st.state)}</b><span>Ausfälle · 30 Tage${lauf > 0 ? ` · <span class="no">${fmt(lauf)} laufen gerade</span>` : ""}</span></div>${klappPfeil(this.zu)}</div></div>
+      <div class="koerper${this.zu ? " zu" : ""}">
+      <div class="hint">Aus den Fehler-Entitäten (#f1g): ein Ausfall = Sensor unknown/unavailable bis wieder gültig. Gesamt zählt nur die 30 Tage, längster die volle Dauer.</div>
+      <div class="mini">${kpi(a.ausfaelle_24h, "24 Stunden")}${kpi(a.ausfaelle_7d, "7 Tage")}${kpi(lauf, "laufen gerade", lauf > 0)}${kpi(a.betroffen_30d, "Sensoren betroffen")}</div>
+      ${banner}${rows ? `<table class="lt"><tr><th></th><th>Sensor</th><th class="r">Anzahl</th><th class="r">Gesamt</th><th class="r opt">Längster</th><th class="r opt">Zuletzt</th></tr>${rows}</table>`
+        : leer ? "" : `<div class="none">Keine Ausfälle in den letzten 30 Tagen.</div>`}
+      <div class="foot">${fuss}</div></div>`;
+  }
+}
+
+/* ---------- lzs-profile (07.12.2026): Profile mit Prio, Zeitfenster, Mindestdauer + Immer/Nie senden (Integration ab 0.1.29) ---------- */
+const WAS_TXT = { entitaet: "Werte", attribute: "Attribute", fehler: "Fehler" };
+const WAS_HILFE = {
+  entitaet: "Ob die Werte des Sensors gespeichert werden.",
+  attribute: "Ob die Attribute mit gespeichert werden.",
+  fehler: "Ob Ausfälle (unknown/unavailable) als Fehler-Entität #f1g gezählt werden. Die Werte selbst bleiben unberührt.",
+};
+const BEZUG = [["uhr", "Uhrzeit"], ["untergang", "Sonnenuntergang"], ["aufgang", "Sonnenaufgang"]];
+const LEERES_PROFIL = () => ({ id: "", name: "", prio: null, art: "sperre", was: "fehler", wann: { typ: "immer" }, mindestdauer: 0, ziele: [] });
+const freiePrios = (profile, eigene) => { const b = new Set(profile.map((p) => Number(p.prio)).filter((n) => n !== Number(eigene))); const f = []; for (let n = 1; n <= 99; n++) if (!b.has(n)) f.push(n); return f; };
+const vorschlagPrio = (profile) => { const b = new Set(profile.map((p) => Number(p.prio))); for (let n = 10; n <= 90; n += 10) if (!b.has(n)) return n; const f = freiePrios(profile); return f.length ? f[f.length - 1] : null; };
+class LzsProfile extends LzsBasis {
+  constructor(c, el) {
+    super(c, el);
+    this.zu = klappZu("lzs-profile", this.c);   // ganze Karte (v1.2)
+    this.auf = new Set();          // aufgeklappte Profile
+    this.edit = null;              // { id|"" (neu), form }
+    this.zielOffen = null;         // Profil-ID mit offenem Ziel-Eingabefeld
+    this.warnung = null;           // { pid, ziel, text[], knopf } – wartet auf "Trotzdem"
+    this.weg = null;               // Profil, das auf das zweite Löschen wartet
+    this.trefferAuf = new Set();
+    this.root.addEventListener("input", (ev) => this._feld(ev));
+    this.root.addEventListener("change", (ev) => this._feld(ev));
+    this.root.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && ev.target.matches("input[data-pziel]")) { ev.preventDefault(); this._zielPruefen(ev.target.dataset.pziel); }
+    });
+  }
+  get _profile() { const a = this.st && this.st.attributes; return (a && Array.isArray(a.profile)) ? a.profile : []; }
+  _feld(ev) {
+    const t = ev.target; if (!this.edit || !t.dataset || !t.dataset.f) return;
+    const f = this.edit.form, k = t.dataset.f;
+    const v = t.type === "number" ? (t.value === "" ? "" : Number(t.value)) : t.value;
+    if (k === "name") f.name = v;
+    else if (k === "prio") f.prio = Number(v);
+    else if (k === "mindestdauer") f.mindestdauer = v === "" ? 0 : Math.max(0, Math.round(v));
+    else if (k === "wann") { f.wann = v === "fenster" ? { typ: "fenster", beginn: { bezug: "untergang", versatz: 0 }, ende: { bezug: "aufgang", versatz: 0 } } : { typ: "immer" }; this._render(true); }
+    else if (/^(beginn|ende)_(bezug|zeit|versatz)$/.test(k)) {
+      const [pkt, teil] = k.split("_"); const p = f.wann[pkt];
+      if (teil === "bezug") { f.wann[pkt] = v === "uhr" ? { bezug: "uhr", zeit: "22:00" } : { bezug: v, versatz: 0 }; this._render(true); }
+      else if (teil === "zeit") p.zeit = v; else p.versatz = v === "" ? 0 : Math.round(v);
+    }
+  }
+  _punkt(f, pkt) {
+    const p = f.wann[pkt] || {};
+    return `<div class="pkt"><span>${pkt === "beginn" ? "Beginn" : "Ende"}</span>
+      <select data-f="${pkt}_bezug">${BEZUG.map(([v, n]) => `<option value="${v}" ${p.bezug === v ? "selected" : ""}>${n}</option>`).join("")}</select>
+      ${p.bezug === "uhr" ? `<input type="time" data-f="${pkt}_zeit" value="${esc(p.zeit || "")}">`
+        : `<input type="number" step="5" data-f="${pkt}_versatz" value="${esc(p.versatz || 0)}" title="Minuten, negativ = vorher"><span class="einh">min ±</span>`}</div>`;
+  }
+  _formular(prof) {
+    const f = this.edit.form, neu = !this.edit.id;
+    const prios = freiePrios(prof, neu ? null : f.prio);
+    const md = f.art === "sperre" && f.was === "fehler";
+    const knopf = (feld, wert, opts) => `<div class="seg">${opts.map(([v, n]) => `<button data-pf="${feld}" data-wert="${v}" class="${wert === v ? "on" : ""}">${n}</button>`).join("")}</div>`;
+    return `<div class="form">
+      <div class="fz"><label>Name</label><input data-f="name" value="${esc(f.name || "")}" placeholder="z. B. Growatt nachts"></div>
+      <div class="fz"><label>Prio</label><select data-f="prio">${prios.map((n) => `<option value="${n}" ${Number(f.prio) === n ? "selected" : ""}>${n}</option>`).join("")}</select>
+        <span class="einh">1 = wichtigste · nur freie Prios</span></div>
+      <div class="fz"><label>Art</label>${knopf("art", f.art, [["sperre", "Sperre"], ["freigabe", "Freigabe"]])}</div>
+      <div class="fz"><label>Was</label>${knopf("was", f.was, [["entitaet", "Werte"], ["attribute", "Attribute"], ["fehler", "Fehler"]])}</div>
+      <div class="sub2">${esc(WAS_HILFE[f.was] || "")}</div>
+      <div class="fz"><label>Wann</label><select data-f="wann"><option value="immer" ${f.wann.typ !== "fenster" ? "selected" : ""}>immer</option><option value="fenster" ${f.wann.typ === "fenster" ? "selected" : ""}>Zeitfenster</option></select></div>
+      ${f.wann.typ === "fenster" ? this._punkt(f, "beginn") + this._punkt(f, "ende") + `<div class="sub2">Ende vor Beginn = über Mitternacht (z. B. Sonnenuntergang bis Sonnenaufgang).</div>` : ""}
+      ${md ? `<div class="fz"><label>Mindestdauer</label><input type="number" min="0" max="3600" data-f="mindestdauer" value="${esc(f.mindestdauer || 0)}"><span class="einh">s · 0 = Fehler gar nicht weitergeben, sonst erst ab so langem Ausfall</span></div>` : ""}
+      ${this.meldung && this.meldung.liste === "_form" ? `<div class="msg ${this.meldung.art}">${esc(this.meldung.text)}</div>` : ""}
+      <div class="knoepfe"><button class="gross" data-pa="speichern">${neu ? "Profil anlegen" : "Speichern"}</button><button class="x" data-pa="abbrechen">Abbrechen</button></div></div>`;
+  }
+  _html(a) {
+    if (!("profile" in a)) return `<div class="banner bad"><ha-icon icon="mdi:shield-alert-outline"></ha-icon><div>Die Integration kennt noch keine Profile – Langzeitspeicher ab 0.1.29 nötig.</div></div>`;
+    const prof = this._profile, ed = this.admin;
+    const aktiv = prof.filter((p) => p.aktiv).length;
+    const konf = Array.isArray(a.profil_konflikte) ? a.profil_konflikte : [];
+    const konfBanner = konf.length ? `<div class="banner bad"><ha-icon icon="mdi:alert-octagon"></ha-icon><div>Widerspruch: ${konf.length} Sensor(en) stehen in „Immer senden“ UND „Nie senden“ – es gilt „Nie senden“. ${esc(konf.slice(0, 3).map((k) => k.entity_id).join(", "))}</div></div>` : "";
+    const fest = `<div class="cols">
+      <div class="col inc"><h4><ha-icon icon="mdi:database-lock-outline"></ha-icon>Immer senden<span class="n">${fmt(((a.profil_listen || {}).immer_senden || {}).treffer)} Sensoren</span></h4>
+        <div class="sub">Werte und Fehler immer normal – kein Profil greift.</div>${this._liste(a, "immer_senden", "ziele", "inc")}</div>
+      <div class="col exc"><h4><ha-icon icon="mdi:database-off-outline"></ha-icon>Nie senden<span class="n">${fmt(((a.profil_listen || {}).nie_senden || {}).treffer)} Sensoren</span></h4>
+        <div class="sub">Nichts wird gespeichert – auch keine Fehler. Gilt vor allem anderen.</div>${this._liste(a, "nie_senden", "ziele", "exc")}</div></div>`;
+    const zeilen = prof.map((p) => this._profilZeile(p, prof)).join("");
+    const neu = this.edit && !this.edit.id ? `<div class="pz offen"><div class="pk"><span class="prio">${esc(this.edit.form.prio ?? "–")}</span><b>Neues Profil</b></div>${this._formular(prof)}</div>` : "";
+    const stand = a.profil_stand || {};
+    const fuss = [stand.fehler_kurz_verworfen ? `${fmt(stand.fehler_kurz_verworfen)} kurze Ausfälle weggelassen` : "",
+      stand.fehler_verzoegert ? `${fmt(stand.fehler_verzoegert)} nach Mindestdauer geschrieben` : "",
+      stand.fehler_im_fenster ? `${fmt(stand.fehler_im_fenster)} Fehler im Fenster gesperrt` : "",
+      stand.werte_im_fenster ? `${fmt(stand.werte_im_fenster)} Sensoren mit gesperrten Werten` : ""].filter(Boolean).join(" · ");
+    const warnZu = konf.length || prof.some((p) => this._hinweise(p).some(([k]) => k !== "info"));
+    return `<div class="head klapp" data-klapp="1"><h3><ha-icon icon="mdi:shield-half-full"></ha-icon>${esc(this.c.name || "Profile")}</h3>
+        <div class="r">${warnZu ? `<ha-icon class="kw" icon="mdi:alert" title="Hinweise in den Profilen"></ha-icon>` : ""}<div class="kpi"><b>${fmt(prof.length)}</b><span>Profile · ${fmt(aktiv)} gerade aktiv</span></div>
+        ${ed && !this.edit && !this.zu ? `<button class="add" data-pa="neu">+ Profil anlegen</button>` : ""}${klappPfeil(this.zu)}</div></div>
+      <div class="koerper${this.zu ? " zu" : ""}">
+      <div class="hint">Reihenfolge: Nie senden › Immer senden › gerade aktives Profil mit der kleinsten Prio-Zahl › bisherige Regeln. Pro Sensor und Bereich (Werte / Attribute / Fehler) gilt genau ein Profil. Eine Rückmeldung „wieder gültig“ geht immer durch, ein Ausfall bleibt nie offen hängen.</div>
+      ${konfBanner}${this._fehlerZeile()}${fest}
+      <div class="pliste">${neu}${zeilen || (neu ? "" : `<div class="none">Noch keine Profile.</div>`)}</div>
+      <div class="foot">${fuss ? `seit HA-Start: ${fuss} · ` : ""}${ed ? "Klick auf ein Profil klappt es auf" : "Nur Anzeige – ändern können Administratoren"}</div></div>`;
+  }
+  _hinweise(p) {
+    const h = [];
+    if (!p.gueltig) h.push(["bad", "Profil ist ungültig und wird nicht angewendet – bitte bearbeiten."]);
+    const ue = Object.entries(p.ueberdeckt || {});
+    if (p.ueberdeckt_anzahl) h.push(["warn", `Ohne Wirkung bei ${p.ueberdeckt_anzahl} Sensor(en): ${ue.map(([id, l]) => { const q = this._profile.find((x) => x.id === id); return `${l.length}× durch „${q ? q.name : id}“ (Prio ${q ? q.prio : "?"})`; }).join(", ")} – solange dieses Profil aktiv ist.`]);
+    if ((p.feste_liste || []).length) h.push(["warn", `${p.feste_liste.length} Sensor(en) stehen in „Immer/Nie senden“ – dort wirkt das Profil nicht.`]);
+    for (const d of p.doppelt || []) h.push(["warn", `Doppelt: ${d}`]);
+    for (const l of p.leer || []) h.push(["info", `Trifft derzeit nichts: ${l}`]);
+    return h;
+  }
+  _profilZeile(p, prof) {
+    const auf = this.auf.has(p.id), ed = this.admin, h = this._hinweise(p);
+    const warn = h.some(([k]) => k === "bad") ? " bad" : h.some(([k]) => k === "warn") ? " warn" : "";
+    const status = !p.gueltig ? `<span class="tag rot">ungültig</span>` : p.aktiv ? `<span class="tag an">aktiv</span>` : `<span class="tag aus">ruht</span>`;
+    const kopf = `<div class="pk" data-pauf="${esc(p.id)}"><span class="prio">${esc(p.prio)}</span><b>${esc(p.name)}</b>${status}
+      ${warn ? `<ha-icon class="wi${warn}" icon="mdi:alert"></ha-icon>` : ""}<span class="kurz">${esc(p.kurz)}</span><span class="tr">${fmt(p.treffer)} Sensoren</span>
+      <ha-icon class="pfeil" icon="${auf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></div>`;
+    if (!auf) return `<div class="pz${warn}">${kopf}</div>`;
+    if (this.edit && this.edit.id === p.id) return `<div class="pz offen${warn}">${kopf}${this._formular(prof)}</div>`;
+    const hinw = h.map(([k, t]) => `<div class="banner ${k}"><ha-icon icon="${k === "info" ? "mdi:information-outline" : "mdi:alert"}"></ha-icon><div>${esc(t)}</div></div>`).join("");
+    const z = p.zaehler || {};
+    const zaehl = [z.fehler_kurz ? `${fmt(z.fehler_kurz)} kurze Ausfälle weggelassen` : "", z.fehler_lang ? `${fmt(z.fehler_lang)} nach Mindestdauer geschrieben` : "",
+      z.fehler_gesperrt ? `${fmt(z.fehler_gesperrt)} Ausfälle im Fenster gesperrt` : "", z.werte_gesperrt ? `${fmt(z.werte_gesperrt)} Werte gesperrt` : ""].filter(Boolean).join(" · ");
+    const chips = (p.ziele || []).length ? p.ziele.map((v) => {
+      const sure = this.sicher === `pz|${p.id}|${v}`; const name = v.includes("*") ? v : anzeigeName(this.h, "entities", v);
+      return `<span class="chip ${p.art === "sperre" ? "exc" : "inc"}${sure ? " sure" : ""}${ed ? "" : " ro"}" title="${esc(v)}"><span>${esc(sure ? "entfernen?" : name)}</span>${ed ? `<button data-pzweg="${esc(p.id)}" data-wert="${esc(v)}">${sure ? "✓" : "×"}</button>` : ""}</span>`;
+    }).join("") : `<span class="none">– noch keine Ziele, das Profil wirkt nirgends</span>`;
+    const offen = this.zielOffen === p.id;
+    const w = this.warnung && this.warnung.pid === p.id ? `<div class="warnbox"><ha-icon icon="mdi:alert"></ha-icon><div>${this.warnung.text.map((t) => `<div>${esc(t)}</div>`).join("")}
+        <div class="knoepfe"><button class="gelb" data-pa="trotzdem">${esc(this.warnung.knopf)}</button><button class="x" data-pa="nicht">Abbrechen</button></div></div></div>` : "";
+    const add = offen ? `<div class="addrow"><input data-pziel="${esc(p.id)}" list="dl-pz" placeholder="${esc(ART.ziele.ph)}" autocomplete="off">
+        <button data-pzhinzu="${esc(p.id)}">Prüfen und eintragen</button><button class="x" data-pa="zielzu">Abbrechen</button></div>
+        <datalist id="dl-pz">${auswahl(this.h, "entities").slice(0, 3000).map(([v, n]) => `<option value="${esc(v)}">${esc(n)}</option>`).join("")}</datalist>` : "";
+    const msg = this.meldung && this.meldung.liste === `pz|${p.id}` ? `<div class="msg ${this.meldung.art}">${esc(this.meldung.text)}</div>` : "";
+    const uebMap = {}; for (const [id, l] of Object.entries(p.ueberdeckt || {})) for (const e of l) uebMap[e] = id;
+    const trAuf = this.trefferAuf.has(p.id);
+    const trListe = trAuf ? `<div class="trl">${(p.treffer_liste || []).map((e) => { const q = uebMap[e] && this._profile.find((x) => x.id === uebMap[e]);
+      return `<span class="te${uebMap[e] ? " grau" : ""}" data-e="${esc(e)}" title="${esc(e)}">${esc(anzeigeName(this.h, "entities", e))}${q ? ` <i>(gilt: ${esc(q.name)})</i>` : ""}</span>`; }).join("")}${p.treffer > (p.treffer_liste || []).length ? `<span class="none">… und ${fmt(p.treffer - p.treffer_liste.length)} weitere</span>` : ""}</div>` : "";
+    const loeschen = this.weg === p.id ? `<button class="rot" data-pa="loeschen" data-pid="${esc(p.id)}">Wirklich löschen: „${esc(p.name)}“</button>` : `<button class="x" data-pa="loeschen" data-pid="${esc(p.id)}">Löschen</button>`;
+    return `<div class="pz offen${warn}">${kopf}<div class="pinhalt">${hinw}
+      <div class="row"><div class="rl"><ha-icon icon="${ART.ziele.icon}"></ha-icon>Ziele${ed && !offen ? `<button class="add" data-pa="zielauf" data-pid="${esc(p.id)}">+ hinzufügen</button>` : ""}</div>
+        <div class="chips">${chips}</div>${add}${w}${msg}</div>
+      <div class="row"><div class="rl" data-pa="treffer" data-pid="${esc(p.id)}" style="cursor:pointer"><ha-icon icon="mdi:format-list-bulleted"></ha-icon>Betroffene Sensoren (${fmt(p.treffer)})
+        <ha-icon icon="${trAuf ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></div>${trListe}</div>
+      ${zaehl ? `<div class="sub2">seit HA-Start: ${esc(zaehl)}</div>` : ""}
+      ${ed ? `<div class="knoepfe"><button data-pa="bearbeiten" data-pid="${esc(p.id)}">Regeln bearbeiten</button>${loeschen}</div>` : ""}</div></div>`;
+  }
+  _klick(ev) {
+    const t = ev.composedPath().find((x) => x && x.dataset && (x.dataset.pa || x.dataset.pauf || x.dataset.pf || x.dataset.pzweg || x.dataset.pzhinzu || x.dataset.klapp
+      || x.dataset.weg != null || x.dataset.auf || x.dataset.hinzu || x.dataset.zu || x.dataset.e));
+    if (t && t.dataset.klapp) { ev.stopPropagation(); this.zu = !this.zu; klappSetzen("lzs-profile", this.c, this.zu); this._render(true); return; }
+    if (t && !(t.dataset.pa || t.dataset.pauf || t.dataset.pf || t.dataset.pzweg || t.dataset.pzhinzu)) return super._klick(ev);
+    if (!t) { if (this.weg) { this.weg = null; this._render(true); } return super._klick(ev); }
+    ev.stopPropagation();
+    const d = t.dataset, prof = this._profile;
+    if (d.pauf) { if (this.auf.has(d.pauf)) this.auf.delete(d.pauf); else this.auf.add(d.pauf); this._render(true); return; }
+    if (d.pf) { const f = this.edit.form; f[d.pf] = d.wert; if (!(f.art === "sperre" && f.was === "fehler")) f.mindestdauer = 0; this._render(true); return; }
+    if (d.pzweg != null && d.pzweg !== undefined && d.pzweg !== "") {
+      const k = `pz|${d.pzweg}|${d.wert}`;
+      if (this.sicher !== k) { this.sicher = k; this._render(true); clearTimeout(this._sicherT); this._sicherT = setTimeout(() => { if (this.sicher === k) { this.sicher = null; this._render(true); } }, 4000); return; }
+      this.sicher = null; this._dienst("profil_ziel", { id: d.pzweg, aktion: "entfernen", werte: [d.wert] }, `pz|${d.pzweg}`, "Entfernt."); return;
+    }
+    if (d.pzhinzu) { this._zielPruefen(d.pzhinzu); return; }
+    switch (d.pa) {
+      case "neu": this.edit = { id: "", form: { ...LEERES_PROFIL(), prio: vorschlagPrio(prof) } }; this.meldung = null; break;
+      case "bearbeiten": { const p = prof.find((x) => x.id === d.pid); this.edit = { id: p.id, form: JSON.parse(JSON.stringify({ ...LEERES_PROFIL(), ...p })) }; this.meldung = null; break; }
+      case "abbrechen": this.edit = null; this.meldung = null; break;
+      case "speichern": this._speichern(); return;
+      case "loeschen": if (this.weg !== d.pid) { this.weg = d.pid; break; } this.weg = null; this.auf.delete(d.pid); this._dienst("profil_loeschen", { id: d.pid }, "_", null); return;
+      case "zielauf": this.zielOffen = d.pid; this.warnung = null; this.meldung = null; break;
+      case "zielzu": this.zielOffen = null; this.warnung = null; break;
+      case "treffer": if (this.trefferAuf.has(d.pid)) this.trefferAuf.delete(d.pid); else this.trefferAuf.add(d.pid); break;
+      case "nicht": this.warnung = null; break;
+      case "trotzdem": { const w = this.warnung; this.warnung = null; this.zielOffen = null; this._dienst("profil_ziel", { id: w.pid, aktion: "hinzufuegen", werte: [w.ziel] }, `pz|${w.pid}`, `Eingetragen: ${w.ziel}`); return; }
+      default: break;
+    }
+    this._render(true);
+  }
+  async _antwort(dienst, daten) {
+    const a = this.st.attributes;
+    const r = await this.h.connection.sendMessagePromise({ type: "call_service", domain: a.dienst_domain, service: dienst,
+      service_data: { entry_id: a.entry_id, ...daten }, return_response: true });
+    return (r && r.response) || {};
+  }
+  async _zielPruefen(pid) {
+    const i = this.root.querySelector(`input[data-pziel="${pid}"]`);
+    const r = aufloesen(this.h, "ziele", i ? i.value : "");
+    if (r.fehler) { this.meldung = { liste: `pz|${pid}`, text: r.fehler, art: "err" }; this._render(true); return; }
+    const p = this._profile.find((x) => x.id === pid);
+    if ((p.ziele || []).includes(r.wert)) { this.meldung = { liste: `pz|${pid}`, text: "Steht schon in diesem Profil.", art: "err" }; this._render(true); return; }
+    let x;
+    try { x = await this._antwort("profil_pruefen", { ziel: r.wert, profil_id: pid }); }
+    catch (e) { this.meldung = { liste: `pz|${pid}`, text: `Prüfung fehlgeschlagen: ${(e && e.message) || e}`, art: "err" }; this._render(true); return; }
+    const text = [];
+    if ((x.doppelt || []).length) text.push(`Bringt nichts: ${r.wert} ist in diesem Profil schon durch ${x.doppelt.join(", ")} abgedeckt.`);
+    for (const o of x.andere_profile || []) {
+      const gewinnt = Number(o.prio) < Number(p.prio) ? `„${o.name}“` : "dieses Profil";
+      if (o.was === p.was) text.push(`ACHTUNG: ${o.anzahl} Sensor(en) stecken schon in „${o.name}“ (Prio ${o.prio}). Gewinnen wird ${gewinnt}.`);
+      else text.push(`Info: ${o.anzahl} Sensor(en) stecken auch in „${o.name}“ (anderer Bereich: ${WAS_TXT[o.was] || o.was}) – kein Konflikt.`);
+    }
+    if ((x.feste_liste || []).length) text.push(`${x.feste_liste.length} Sensor(en) stehen in „Immer/Nie senden“ – dort wirkt das Profil nicht.`);
+    if (!x.treffer) text.push("Trifft derzeit keinen Sensor.");
+    const ernst = text.some((t) => !t.startsWith("Info:"));
+    if (ernst) {
+      this.warnung = { pid, ziel: r.wert, text, knopf: x.treffer ? `Trotzdem eintragen (${x.treffer} Sensoren)` : "Trotzdem eintragen" };
+      this._render(true); return;
+    }
+    this.zielOffen = null;
+    this._dienst("profil_ziel", { id: pid, aktion: "hinzufuegen", werte: [r.wert] }, `pz|${pid}`, `Eingetragen: ${r.wert} (${x.treffer} Sensoren)${text.length ? " · " + text.join(" ") : ""}`);
+  }
+  async _speichern() {
+    const f = this.edit.form;
+    if (!String(f.name || "").trim()) { this.meldung = { liste: "_form", text: "Bitte einen Namen eingeben.", art: "err" }; this._render(true); return; }
+    if (!f.prio) { this.meldung = { liste: "_form", text: "Bitte eine Prio wählen.", art: "err" }; this._render(true); return; }
+    const profil = { name: f.name, prio: Number(f.prio), art: f.art, was: f.was, wann: f.wann, mindestdauer: Number(f.mindestdauer) || 0 };
+    if (this.edit.id) profil.id = this.edit.id;
+    if (this._busy) return;
+    this._busy = true;
+    try {
+      const r = await this._antwort("profil_setzen", { profil });
+      const id = this.edit.id || r.id;
+      this.edit = null; this.meldung = null;
+      if (id) { this.auf.add(id); if (!profil.id) this.zielOffen = id; }
+    } catch (e) {
+      this.meldung = { liste: "_form", text: /unauthorized/i.test(String(e && (e.code || e.message))) ? "Nur Administratoren können Profile ändern." : `${(e && e.message) || e}`, art: "err" };
+    } finally { this._busy = false; }
+    this._render(true);
+  }
+}
+const PROFIL_STYLE = `
+  .pliste { display:grid; gap:8px; margin-top:10px; }
+  .pz { border-radius:12px; background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.2)); }
+  .pz.warn { border:2px solid #f0a000; background:rgba(255,166,0,0.10); }
+  .pz.bad { border:2px solid #c62828; background:rgba(198,40,40,0.10); }
+  .pk { display:flex; align-items:center; gap:8px; padding:8px 12px; cursor:pointer; flex-wrap:wrap; }
+  .pk b { font-size:14px; }
+  .prio { min-width:26px; height:26px; border-radius:13px; background:var(--ea-akzent,#000080); color:#fff; font-weight:700; font-size:12px; display:inline-flex; align-items:center; justify-content:center; padding:0 6px; }
+  .tag { font-size:10px; font-weight:700; border-radius:6px; padding:1px 6px; text-transform:uppercase; }
+  .tag.an { background:#43a047; color:#fff; } .tag.aus { background:var(--ea-tr2,rgba(0,0,0,.18)); } .tag.rot { background:#c62828; color:#fff; }
+  .wi { --mdc-icon-size:20px; } .wi.warn { color:#e08a00; } .wi.bad { color:#c62828; }
+  .kurz { font-size:12px; opacity:.75; flex:1 1 220px; min-width:0; }
+  .tr { font-size:12px; opacity:.7; white-space:nowrap; }
+  .pfeil { --mdc-icon-size:20px; opacity:.6; margin-left:auto; }
+  .pinhalt { padding:0 12px 10px; }
+  .form { padding:0 12px 12px; display:grid; gap:8px; }
+  .fz { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .fz label { width:100px; font-size:12px; font-weight:600; opacity:.8; }
+  .fz input, .fz select, .pkt input, .pkt select { font:inherit; font-size:13px; border:1px solid var(--ea-tr2,rgba(0,0,0,.2)); border-radius:8px; padding:4px 8px; background:rgba(var(--ea-krgb,255,255,255),.7); color:var(--ea-text,#000); }
+  .fz input[data-f="name"] { flex:1; min-width:160px; }
+  .fz input[type=number], .pkt input[type=number] { width:80px; }
+  .pkt { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding-left:108px; }
+  .pkt > span:first-child { width:46px; font-size:12px; opacity:.7; }
+  .einh { font-size:11px; opacity:.6; }
+  .sub2 { font-size:11px; opacity:.65; line-height:1.35; margin:4px 0; }
+  .knoepfe { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; }
+  .knoepfe button, .addrow button.gelb { font:inherit; font-size:13px; border:0; border-radius:8px; padding:6px 12px; cursor:pointer; background:var(--ea-akzent,#000080); color:#fff; }
+  .knoepfe button.x { background:var(--ea-tr,rgba(0,0,0,.12)); color:inherit; }
+  .knoepfe button.gross { font-weight:700; }
+  .knoepfe button.rot { background:#c62828; font-weight:700; }
+  .knoepfe button.gelb { background:#f0a000; color:#000; font-weight:700; font-size:14px; padding:8px 14px; }
+  .warnbox { display:flex; gap:10px; margin-top:8px; padding:10px 12px; border-radius:10px; background:rgba(255,166,0,0.22); border:2px solid #f0a000; color:#5a3a00; font-size:13px; font-weight:600; }
+  .warnbox ha-icon { --mdc-icon-size:26px; color:#e08a00; flex:none; }
+  .warnbox > div > div { margin-bottom:4px; }
+  .trl { display:flex; flex-wrap:wrap; gap:4px; }
+  .te { font-size:11px; border-radius:8px; padding:2px 7px; background:rgba(0,0,128,0.07); cursor:pointer; }
+  .te.grau { opacity:.5; text-decoration:line-through; } .te i { font-style:normal; text-decoration:none; }
+  @media (max-width: 520px) { .pkt { padding-left:0; } .fz label { width:auto; } }
+`;
 
 /* ---------- Registrierung ---------- */
 const FELD_REGELN = { name: "regeln", label: "Regel-Sensor (leer = automatisch)", selector: { entity: { domain: "sensor" } } };
@@ -11450,20 +11880,31 @@ REG.modules["lzs-luecken"] = LzsLuecken;
 REG.modules["lzs-attribute"] = LzsAttribute;
 REG.modules["lzs-pruefen"] = LzsPruefen;
 REG.modules["lzs-logbuch"] = LzsLogbuch;
+REG.modules["lzs-ausfaelle"] = LzsAusfaelle;
+REG.modules["lzs-ausnahmen"] = LzsAusnahmen;
+REG.modules["lzs-profile"] = LzsProfile;
 REG.editors["lzs-filter"] = { ...ED("Was wird gespeichert"), blank: () => ({ type: "lzs-filter" }) };
 REG.editors["lzs-luecken"] = { ...ED("Lücken"), blank: () => ({ type: "lzs-luecken" }) };
 REG.editors["lzs-attribute"] = { ...ED("Attribute"), blank: () => ({ type: "lzs-attribute" }) };
 REG.editors["lzs-pruefen"] = { ...ED("Warum gespeichert?"), blank: () => ({ type: "lzs-pruefen" }) };
+REG.editors["lzs-ausnahmen"] = { ...ED("Ausfall-Liste ausblenden"), blank: () => ({ type: "lzs-ausnahmen" }) };
+REG.editors["lzs-profile"] = { label: "Langzeitspeicher: Profile", group: "Langzeitspeicher", groupIcon: "mdi:database-cog-outline",
+  fields: [FELD_REGELN, { name: "name", label: "Überschrift", selector: { text: {} } }],
+  blank: () => ({ type: "lzs-profile" }) };
 REG.editors["lzs-logbuch"] = { label: "Langzeitspeicher: Index-Gedächtnis", group: "Langzeitspeicher", groupIcon: "mdi:database-cog-outline",
   fields: [{ name: "logbuch", label: "Logbuch-Sensor (leer = automatisch)", selector: { entity: { domain: "sensor" } } },
     { name: "name", label: "Überschrift", selector: { text: {} } },
     { name: "anzahl", label: "Zeilen (1–10)", selector: { number: { min: 1, max: 10, mode: "box" } } }],
   blank: () => ({ type: "lzs-logbuch" }) };
+REG.editors["lzs-ausfaelle"] = { label: "Langzeitspeicher: Ausfälle (Fehler-Entitäten)", group: "Langzeitspeicher", groupIcon: "mdi:database-cog-outline",
+  fields: [{ name: "sensor", label: "Ausfall-Sensor (leer = automatisch)", selector: { entity: { domain: "sensor" } } },
+    { name: "name", label: "Überschrift", selector: { text: {} } },
+    { name: "anzahl", label: "Zeilen (1–10)", selector: { number: { min: 1, max: 10, mode: "box" } } }],
+  blank: () => ({ type: "lzs-ausfaelle" }) };
 REG.lzs = { ver: VER };
 REG.ver = (REG.ver || 0) + 1;
 
 });
-
 /* ===== energie-atlas-gruppen ===== */
 /* energie-atlas-gruppen – Teil von Energie-Atlas */
 (() => {

@@ -2,6 +2,18 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.2.0] – 2026-12-10
+
+Langzeitspeicher-Paket auf v1.3 (passend zur jetzt veröffentlichten Integration
+[Langzeitspeicher](https://github.com/lop888/langzeitspeicher)).
+
+### Neu
+- **Modul `lzs-ausfaelle`**: Ausfälle der Sensoren in 24 h / 7 / 30 Tagen, Rangliste der häufigsten, ausgeblendete Sensoren. Quelle: ein SQL-Sensor mit `fehler_board()` (SQL 842–845 der Integration).
+- **Modul `lzs-ausnahmen`**: Ausfall-Liste – Muster für Sensoren, deren Lücken keine Geräteausfälle sind, ausblenden (Integration ab 0.1.26).
+- **Modul `lzs-profile`**: Profile mit Priorität, Zeitfenster (auch nach Sonnenauf-/-untergang), Mindestdauer; „immer/nie senden“ (Integration ab 0.1.29).
+- `lzs-pruefen` zeigt zusätzlich, welches Profil greift und ob ein Sensor in der Ausfall-Liste ausgeblendet ist.
+- Alle Langzeitspeicher-Module lassen sich am Kopf zuklappen; der Zustand wird je Browser gemerkt (`offen: true` = beim Laden offen).
+
 ## [1.1.1] – 2026-12-06
 
 Prüf- und Fehlerbehebungsrunde. Schwerpunkt: kein Wert mehr still als 0, „grün“ oder „keine Alarme“, wenn Daten fehlen – und sauberes Aufräumen beim Board-Wechsel.
