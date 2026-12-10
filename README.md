@@ -100,9 +100,9 @@ Neben den Basis-Modulen bringt die Datei rund 75 fertige Themen-Module mit. Im E
 | Server & Netzwerk | Internet, Netzwerk-Topologie, Switch-Ports, Router/Mesh, Backup-Laufwerke |
 | Aquarium, Finanzen | Temperatur/Heizung/Pumpe; Rechnungen & Fälligkeiten (Speicher: eine To-do-Liste) |
 | Allrounder | Sankey-Fluss, Fluss-Raster, Fläche gestapelt, Baum/Verteilung, Heiz-/Kühlkreis, Kacheln mit Gauges |
-| Langzeitspeicher | Regeln einer eigenen Speicher-Integration anzeigen und bearbeiten, Index-Gedächtnis (letzte Änderungen an Einheit/Klasse/IDs) – Vorlage, braucht passende Sensoren der Integration |
+| Langzeitspeicher | Regeln der Integration [Langzeitspeicher](https://github.com/lop888/langzeitspeicher) anzeigen und bearbeiten (was wird gespeichert, Lücken, Attribute, „warum wird X (nicht) gespeichert?“), Index-Gedächtnis (letzte Änderungen an Einheit/Klasse/IDs) |
 
-Manche Themen-Module sind auf bestimmte Integrationen zugeschnitten (z. B. Sigenergy, Marstek, FRITZ!, Ecowitt, BSH-Gezeiten, Vitodens-Therme) und zeigen ohne passende Entitäten nur „–“. Heizungs-Schema, Netzwerk-Topologie, Finanzen und Langzeitspeicher sind als Vorlage gedacht.
+Manche Themen-Module sind auf bestimmte Integrationen zugeschnitten (z. B. Sigenergy, Marstek, FRITZ!, Ecowitt, BSH-Gezeiten, Vitodens-Therme) und zeigen ohne passende Entitäten nur „–“. Heizungs-Schema, Netzwerk-Topologie und Finanzen sind als Vorlage gedacht. Die Langzeitspeicher-Module brauchen die Integration [Langzeitspeicher](https://github.com/lop888/langzeitspeicher) (PostgreSQL/TimescaleDB als LTSS-Ersatz); sie finden deren Sensoren selbst.
 
 ## Änderungen
 
