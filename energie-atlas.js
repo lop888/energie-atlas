@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.2.0 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.2.1 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -369,13 +369,16 @@ function resolveRange(spec) {
   const now = Date.now(), N = new Date(now), Y = N.getFullYear(), M = N.getMonth();
   const day0 = (y, m, d) => new Date(y, m, d).getTime(), today = day0(Y, M, N.getDate());
   const wk = (() => { const x = new Date(today); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x.getTime(); })();
-  const R = (t0, t1, label, rolling) => ({ t0, t1: Math.min(t1, now), label, live: t1 >= now - 60e3, rolling: !!rolling });
+  /* v1.1.3: ein Zeitraum, der erst in der Zukunft beginnt (y:2099), ist ungueltig – vorher Start nach Ende und "live" */
+  /* v1.1.7: live heisst "Ende noch nicht erreicht" (vorher galt ein Zeitraum noch 60 s nach seinem Ende als live – "gestern" um 00:00:30 zeigte den aktuellen Wert statt Ø) */
+  const R = (t0, t1, label, rolling) => (t0 > now ? null : { t0, t1: Math.min(t1, now), label, live: t1 >= now, rolling: !!rolling });
   let m;
   if ((m = /^last:(\d+)(h|d|mo)$/.exec(spec))) {
     const n = +m[1]; if (!(n > 0)) return null;
     if (m[2] === "h") return R(now - n * 3600e3, now, `letzte ${n} h`, true);
     if (m[2] === "d") return R(now - n * 864e5, now, `letzte ${n} Tage`, true);
-    const x = new Date(now); x.setMonth(x.getMonth() - n); return R(x.getTime(), now, `letzte ${n} Monate`, true);
+    const x = new Date(now), tag = x.getDate(); x.setDate(1); x.setMonth(x.getMonth() - n); x.setDate(Math.min(tag, new Date(x.getFullYear(), x.getMonth() + 1, 0).getDate()));   /* v1.1.2: 31.03. - 1 Monat = 28.02., nicht 03.03. */
+    return R(x.getTime(), now, `letzte ${n} Monate`, true);
   }
   switch (spec) {
     case "today": return R(today, now, "heute");
@@ -400,46 +403,90 @@ function rangeOpts() {
   for (let y = Y; y > Y - 6; y--) o.push([`y:${y}`, `Jahr: ${y}`]);
   return o;
 }
+/* ---------- v1.1.7: gemeinsame Zeitraumauswertung (Graph, Kachel, Matrix, Gauge) ----------
+   HA richtet day/month-Abfragen auf Kalendergrenzen aus und liefert bei hour/5minute jede Zeile, deren BEGINN im
+   Fenster liegt – auch wenn sie danach weiterlaeuft. Vorher wurde jede gelieferte Zeile voll gezaehlt (15. Juni im
+   Monatsraster = ganzer Juni, Messung am 1. Juli zaehlte zum Juni, laufender Monat ohne die letzten Minuten).
+   Jetzt zaehlen nur Zeilen, die VOLLSTAENDIG im Zeitraum liegen. Die Raender werden mit dem naechstfeineren Raster
+   aufgefuellt (Tag -> Stunde -> 5 min). Wo es keine feinen Daten mehr gibt (5-min-Statistik nur ca. 10 Tage), bleibt
+   der Rand eine Luecke – nichts wird hochgerechnet oder anteilig verteilt (Entscheidung Markus 14.12.2026).
+   Mittelwerte werden nach Dauer gewichtet (Sommerzeit-Tag 23 h / 25 h). */
+const ZR_PER = ["month", "day", "hour", "5minute"];
+const ZR_MIN = { month: 28 * 864e5, day: 23 * 3600e3, hour: 3600e3, "5minute": 300e3 };
+async function zrZeilen(h, id, t0, t1, ab, types) {
+  const out = [], luecken = [];
+  const schritt = async (a, b, li) => {
+    if (!(b > a)) return;
+    const per = ZR_PER[li];
+    if (!per) { luecken.push([a, b]); return; }
+    if (b - a < ZR_MIN[per]) return schritt(a, b, li + 1);
+    const res = (await h.callWS({ type: "recorder/statistics_during_period", start_time: new Date(a).toISOString(), end_time: new Date(b).toISOString(), statistic_ids: [id], period: per, types })) || {};
+    const rows = (res[id] || []).filter((r) => ts(r.start) >= a && ts(r.end) <= b).sort((x, y) => ts(x.start) - ts(y.start));
+    if (!rows.length) return schritt(a, b, li + 1);
+    for (const r of rows) out.push(r);
+    await schritt(a, ts(rows[0].start), li + 1);
+    await schritt(ts(rows[rows.length - 1].end), b, li + 1);
+  };
+  await schritt(t0, t1, Math.max(0, ZR_PER.indexOf(ab)));
+  out.sort((x, y) => ts(x.start) - ts(y.start));
+  /* Luecken unter 5 min (laufendes 5-min-Raster, Sekundenrest) sind keine fehlende Genauigkeit */
+  return { rows: out, luecke: luecken.reduce((s, [a, b]) => s + (b - a >= 300e3 ? b - a : 0), 0) };
+}
+/* Zusammenfassen gelieferter Zeilen: change = Summe, mean = nach Dauer gewichtet, min/max ueber die Zeilen */
+function zrWert(rows, kind) {
+  if (kind === "change") { const x = rows.filter((r) => r.change != null); return x.length ? x.reduce((s, r) => s + r.change, 0) : null; }
+  if (kind === "max" || kind === "min") {
+    const x = rows.map((r) => (kind === "max" ? r.max ?? r.mean : r.min ?? r.mean)).filter((y) => y != null);
+    return !x.length ? null : kind === "max" ? Math.max(...x) : Math.min(...x);
+  }
+  let sw = 0, sd = 0;
+  for (const r of rows) { const v = r.mean != null ? r.mean : r.state; if (v == null) continue; const d = ts(r.end) - ts(r.start); if (d > 0) { sw += v * d; sd += d; } }
+  return sd ? sw / sd : null;
+}
+const zrStart = (span) => (span > 400 * 864e5 ? "month" : span > 3 * 864e5 ? "day" : "hour");
 /* Statistik-Werte über einen Zeitraum (Verbrauch eines Zählers, Mittel/Min/Max), gecacht für alle Karten */
 const STAT = {
   c: {},
-  get(h, id, spec, kind) {
+  get(h, id, spec, kind, mod) {
     if (!id || !spec) return null;
     const key = `${id}|${spec}|${kind}`, now = Date.now();
     let e = this.c[key];
-    if (e && e.at && now - e.at < e.ttl) return e.v;
-    if (!e) e = this.c[key] = { v: undefined };
+    if (!e) e = this.c[key] = { v: undefined, subs: new Set() };
+    if (mod) e.subs.add(mod);   /* v1.1.7: nach dem Abruf neu zeichnen, auch ohne weiteres HA-Update */
+    if (e.at && now - e.at < e.ttl) {
+      /* v1.1.7: Fehlerpause gilt immer; sonst nur Kalender-Zeitraeume auf Verschiebung pruefen. 1.1.6 verglich auch bei
+         rollenden Fenstern ("letzte 24 h") den Beginn – der aendert sich jede Sekunde: 21 statt 1 Abruf bei 20 Updates */
+      if (e.err) return e.v;
+      const R0 = resolveRange(spec);
+      if (!R0 || R0.rolling || (R0.t0 === e.t0 && !(e.live && !R0.live))) return e.v;   /* live -> abgeschlossen: einmal bis zum echten Ende */
+    }
     if (!e.loading) { e.loading = true; this.load(h, id, spec, kind, e); }
     return e.v;
   },
   async load(h, id, spec, kind, e) {
     try {
-      const R = resolveRange(spec); if (!R) { e.v = null; e.ttl = 3600e3; return; }
-      const span = R.t1 - R.t0, per = R.rolling ? (span <= 35 * 864e5 ? "hour" : "day") : span <= 3 * 864e5 ? "hour" : span <= 400 * 864e5 ? "day" : "month";
-      const q = async (period, a, b, types) => ((await h.callWS({ type: "recorder/statistics_during_period", start_time: new Date(a).toISOString(), end_time: new Date(b).toISOString(), statistic_ids: [id], period, types })) || {})[id] || [];
-      if (kind === "change") {
-        let rows = (await q(per, R.t0, R.t1, ["change"])).filter((r) => r.change != null), v = rows.length ? rows.reduce((s, r) => s + r.change, 0) : null;
-        if (R.live) {
-          let end = rows.length ? ts(rows[rows.length - 1].end) : R.t0;
-          for (const p of ["hour", "5minute"]) {
-            if (Date.now() - end < 60e3) break;
-            const r2 = (await q(p, end, R.t1, ["change"])).filter((r) => r.change != null);
-            if (r2.length) { v = (v || 0) + r2.reduce((s, r) => s + r.change, 0); end = ts(r2[r2.length - 1].end); }
-          }
-        }
-        e.v = v;
-      } else {
-        const rows = await q(per, R.t0, R.t1, ["mean", "min", "max"]);
-        const x = rows.map((r) => (kind === "max" ? r.max ?? r.mean : kind === "min" ? r.min ?? r.mean : r.mean)).filter((y) => y != null);
-        e.v = !x.length ? null : kind === "max" ? Math.max(...x) : kind === "min" ? Math.min(...x) : x.reduce((a, b) => a + b, 0) / x.length;
-      }
+      const R = resolveRange(spec); if (!R) { e.v = null; e.ttl = 3600e3; e.err = false; return; }
+      e.t0 = R.t0; e.live = R.live;
+      const { rows, luecke } = await zrZeilen(h, id, R.t0, R.t1, zrStart(R.t1 - R.t0), kind === "change" ? ["change"] : ["mean", "min", "max"]);
+      e.v = zrWert(rows, kind); e.luecke = luecke; e.err = false;
       e.ttl = R.live ? 5 * 60e3 : 3600e3;
-    } catch (err) { e.v = null; e.ttl = 60e3; } finally { e.at = Date.now(); e.loading = false; }
+    } catch (err) { e.v = null; e.ttl = 60e3; e.err = true; } finally {
+      e.at = Date.now(); e.loading = false;
+      for (const m of e.subs) { if (m._gone) e.subs.delete(m); else { nachholenAus(m); nachholen(m, 0); } }
+    }
   },
 };
 
+/* v1.1.3: gedrosselte Module holen das letzte HA-Update nach, und Werte, die noch laden ("…"),
+   werden ohne fremdes HA-Update nachgezeichnet. Vorher blieb bei ruhigem HA der alte Wert bzw. "…" stehen. */
+function nachholen(m, ms) {
+  if (m._nachT || m._gone) return;
+  m._nachT = setTimeout(() => { m._nachT = null; const h = m._h || m.h; if (!m._gone && h) m.hass = h; }, Math.max(50, ms) + 20);
+}
+const nachholenAus = (m) => { clearTimeout(m._nachT); m._nachT = null; };
+
 /* ---------- Kachel-Werte (wie srv-panel) ---------- */
-function tileVal(h, t) {
+function tileVal(h, t, mod) {
   const fm = t.format || "state";
   if (fm === "updates") {
     const ux = Object.keys(h.states).filter((e) => e.startsWith("update."));
@@ -450,7 +497,7 @@ function tileVal(h, t) {
   const s = t.entity ? h.states[t.entity] : null;
   const dec = t.decimals === "" || t.decimals == null ? null : Number(t.decimals);
   if (t.range && t.entity) {
-    const r = STAT.get(h, t.entity, t.range, "change");
+    const r = STAT.get(h, t.entity, t.range, "change", mod);
     if (r === undefined) return { text: "…", metric: null };
     if (r == null) return NA;
     const u = t.unit != null && t.unit !== "" ? t.unit : (s && s.attributes.unit_of_measurement) || "";
@@ -475,6 +522,7 @@ function tileVal(h, t) {
     }
     case "ago": { const ms = Date.parse(s.state); if (isNaN(ms)) return NA; const hr = (Date.now() - ms) / 3600e3; return { text: relH(hr, "vor"), metric: hr }; }
     case "until": { const ms = Date.parse(s.state); if (isNaN(ms)) return NA; const hr = Math.max(0, (ms - Date.now()) / 3600e3); return { text: ms < Date.now() - 60e3 ? "abgelaufen" : relH(hr, "in"), metric: hr }; }
+    case "ampel": { const m = { gruen: 0, gelb: 1, rot: 2 }; if (!Object.prototype.hasOwnProperty.call(m, s.state)) return { text: s.state, metric: null }; return { text: t["text_" + s.state] || ["grün", "gelb", "rot"][m[s.state]], metric: m[s.state] }; }
     case "backup_state": {
       const m = { backed_up: "gesichert", in_progress: "läuft", failed: "Fehler", idle: "bereit" };
       return { text: m[s.state] || s.state, metric: s.state === "failed" ? 2 : s.state === "in_progress" ? 1 : 0 };
@@ -610,17 +658,22 @@ class TilesMod {
     this.box = el.firstChild; this.last = 0;
   }
   set hass(h) {
+    this._h = h;
     const now = Date.now();
-    if (this.last && now - this.last < 2000) return;
+    if (this.last && now - this.last < 2000) { nachholen(this, 2000 - (now - this.last)); return; }
     this.last = now;
+    let laedt = false;
     const html = (this.c.tiles || []).map((t) => {
-      const r = tileVal(h, t), col = tileCol(t, r), blink = t.color === "onoff" && r.metric === 0;
+      const r = tileVal(h, t, this), col = tileCol(t, r), blink = t.color === "onoff" && r.metric === 0;
+      if (r.text === "…") laedt = true;
       return `<div class="tile${blink ? " blink" : ""}" data-e="${esc(t.entity)}" title="${esc(t.name)}"${kd(t)}>
         <ha-icon icon="${esc(t.icon || "mdi:information-outline")}" style="color:${col}"></ha-icon>
         <div class="tn">${esc(t.name)}</div><div class="tv num">${esc(r.text)}</div></div>`;
     }).join("");
     if (html !== this._sig) { this._sig = html; this.box.innerHTML = html; }
+    if (laedt) nachholen(this, 1000);
   }
+  onDisconnect() { nachholenAus(this); }
 }
 
 const GTYPES = [["dot", "Tempo-Punkte (Halbkreis + Vergleich 1 h)"], ["arc", "Halbkreis"], ["ring", "Ring 270°"], ["needle", "Tacho mit Zeiger"],
@@ -652,8 +705,10 @@ class GaugesMod {
     }
   }
   set hass(h) { this.h = h; for (const e of this.els) e.hass = h; for (const n of this.nat) this.drawN(n, h); }
+  onDisconnect() { nachholenAus(this); }
   drawN(n, h) {
-    const { g, st, segs } = n, s = h.states[g.entity], rv = g.range ? STAT.get(h, g.entity, g.range, g.agg || "mean") : null;
+    const { g, st, segs } = n, s = h.states[g.entity], rv = g.range ? STAT.get(h, g.entity, g.range, g.agg || "mean", this) : null;
+    if (g.range && rv === undefined) nachholen(this, 1000);   /* v1.1.3: Statistik laedt noch */
     const v = g.range ? (rv == null ? NaN : rv) : s ? parseFloat(s.state) : NaN, ok = !isNaN(v);
     const min = nf(g.min, 0), max = nf(g.max, 100), dec = nf(g.decimals, 1);
     const unit = g.unit != null && g.unit !== "" ? g.unit : (s && s.attributes.unit_of_measurement) || "";
@@ -698,6 +753,7 @@ class GaugesMod {
 
 const GSTYLES = [["line", "Linie"], ["area", "Fläche"], ["step", "Stufen (Linie)"], ["step_area", "Stufen (Fläche)"], ["bar", "Balken (nebeneinander)"],
   ["stack_area", "Fläche gestapelt"], ["stack_bar", "Balken gestapelt"], ["points", "Punkte"], ["band", "Min/Max-Band + Mittelwert"]];
+const GRAPH_MAX_PUNKTE = 10000;
 class GraphMod {
   constructor(c, el, ctx) {
     this.c = c; this.ds = (ctx && ctx.ds) || {}; this.at = 0; this.loading = false; this.data = null; this.errMsg = null;
@@ -713,7 +769,7 @@ class GraphMod {
     const sel = el.querySelector(".rp");
     if (sel) {
       sel.addEventListener("click", (e) => e.stopPropagation());
-      sel.addEventListener("change", (e) => { e.stopPropagation(); this.range = sel.value; this.data = null; this.sv.innerHTML = `<div class="ld">Lade Verlauf…</div>`; this.mm.innerHTML = ""; this.at = 0; if (this.h) { this.hass = this.h; } });
+      sel.addEventListener("change", (e) => { e.stopPropagation(); this.range = sel.value; this.data = null; this.sv.innerHTML = `<div class="ld">Lade Verlauf…</div>`; this.mm.innerHTML = ""; this._gvs = null; this.gv.innerHTML = `<span class="big">–</span>`; this.at = 0; if (this.h) { this.hass = this.h; } });
     }
   }
   ser() { return (this.c.series || []).filter((s) => s && s.entity); }
@@ -729,30 +785,48 @@ class GraphMod {
     const fac = nf(s0 && s0.factor, nf(this.c.factor, 1));
     const RG = resolveRange(this.range), live = !RG || RG.live;
     if (live && !(s0 && s0.change)) { const gh = isNaN(v) ? `<span class="big">–</span>` : `<span class="big num">${fmt(v * fac, nf(this.c.decimals, 1))}</span><span class="gu">${esc(this.unit())}</span>`; if (gh !== this._gvs) { this._gvs = gh; this.gv.innerHTML = gh; } }
-    if (!this.loading && (!this.at || (live && Date.now() - this.at > 5 * 60e3))) this.fetch();
+    /* v1.1.6: Kalender-Zeitraum hat sich verschoben (z. B. "gestern" nach Mitternacht) -> neu laden */
+    const verschoben = RG && !RG.rolling && this._t0 !== undefined && RG.t0 !== this._t0;
+    /* v1.1.7: ein Zeitraum, der beim letzten Abruf noch lief und jetzt abgeschlossen ist (fester Tag nach Mitternacht), einmal bis zum echten Ende laden */
+    const abgeschlossen = this.data && this.data.live && RG && !RG.live;
+    if (!this.loading && (!this.at || verschoben || abgeschlossen || (live && Date.now() - this.at > 5 * 60e3) || (this.errMsg && Date.now() - this.at > 60e3))) this.fetch();   /* v1.1.2: nach Fehler auch bei festem Zeitraum neuer Versuch */
   }
   async fetch() {
     this.loading = true;
     const h = this.h, g = this.c, ser = this.ser(), rq = this.range;
     let ids = [];
     try {
+      /* v1.1.3: unbekannter oder kuenftiger Zeitraum ist ein sichtbarer Konfigurationsfehler (vorher still: letzte Stunden bzw. Start nach Ende) */
+      if (this.range && !resolveRange(this.range)) throw new Error(`Zeitraum „${this.range}“ ist unbekannt oder liegt in der Zukunft`);
       const now = Date.now(), RG = resolveRange(this.range) || { t0: now - nf(g.hours, 24) * 3600e3, t1: now, live: true };
+      this._t0 = RG.t0;
       const span = RG.t1 - RG.t0, recent = RG.t0 > now - 9 * 864e5;
-      const period = g.period || (span <= 2.05 * 864e5 && recent ? "5minute" : span <= 35 * 864e5 ? "hour" : span <= 800 * 864e5 ? "day" : "month");
-      const edges = [];
-      if (period === "5minute" || period === "hour") {
-        const bms = (period === "hour" ? 60 : Math.max(5, Math.round(60 / nf(g.points_per_hour, 4)))) * 60e3;
-        for (let t = Math.floor(RG.t0 / bms) * bms; t < RG.t1; t += bms) edges.push(t);
-        if (!edges.length) edges.push(Math.floor(RG.t0 / bms) * bms);
-        edges.push(edges[edges.length - 1] + bms);
-      } else {
-        const d = new Date(RG.t0); d.setHours(0, 0, 0, 0); if (period === "month") d.setDate(1);
-        while (d.getTime() < RG.t1) { edges.push(d.getTime()); if (period === "day") d.setDate(d.getDate() + 1); else d.setMonth(d.getMonth() + 1); }
-        edges.push(d.getTime());
-      }
+      let period = g.period || (span <= 2.05 * 864e5 && recent ? "5minute" : span <= 35 * 864e5 ? "hour" : span <= 800 * 864e5 ? "day" : "month");
+      const raster = (per) => {
+        const e = [];
+        if (per === "5minute" || per === "hour") {
+          const bms = (per === "hour" ? 60 : Math.max(5, Math.round(60 / nf(g.points_per_hour, 4)))) * 60e3;
+          if (Math.ceil((RG.t1 - Math.floor(RG.t0 / bms) * bms) / bms) > GRAPH_MAX_PUNKTE) return null;   /* tatsaechliche Rasterzahl samt Ausrichtung */
+          for (let t = Math.floor(RG.t0 / bms) * bms; t < RG.t1; t += bms) e.push(t);
+          if (!e.length) e.push(Math.floor(RG.t0 / bms) * bms);
+          e.push(e[e.length - 1] + bms);
+        } else {
+          const d = new Date(RG.t0); d.setHours(0, 0, 0, 0); if (per === "month") d.setDate(1);
+          while (d.getTime() < RG.t1) { e.push(d.getTime()); if (e.length > GRAPH_MAX_PUNKTE) return null; if (per === "day") d.setDate(d.getDate() + 1); else d.setMonth(d.getMonth() + 1); }
+          e.push(d.getTime());
+        }
+        return e;
+      };
+      /* v1.1.3: hoechstens GRAPH_MAX_PUNKTE Rasterpunkte – sonst naechstgroeberes Raster, mit Hinweis */
+      const PERS = ["5minute", "hour", "day", "month"], wunsch = period;
+      let edges = raster(period);
+      while (!edges && PERS.indexOf(period) < PERS.length - 1) { period = PERS[PERS.indexOf(period) + 1]; edges = raster(period); }
+      if (!edges) throw new Error(`Zeitraum zu lang für den Graphen (über ${GRAPH_MAX_PUNKTE} Monate)`);   /* v1.1.3: auch das Monatsraster ist begrenzt */
       const t0 = edges[0], n = edges.length - 1, end = Math.min(edges[n], now);
       const idx = (t) => { if (t < edges[0] || t >= edges[n]) return -1; let lo = 0, hi = n - 1; while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (edges[mid] <= t) lo = mid; else hi = mid - 1; } return lo; };
-      const sIso = new Date(t0).toISOString(), eIso = new Date(end).toISOString();
+      /* v1.1.6: abgefragt wird genau der gewaehlte Zeitraum, das (nach aussen gerundete) Raster dient nur dem Zeichnen.
+         Vorher: 15. Juni im Monatsraster -> ganzer Juni summiert; letzte 24 h im Tagesraster -> ueber 43 h abgefragt */
+      const sIso = new Date(Math.max(t0, RG.t0)).toISOString(), eIso = new Date(Math.min(end, RG.t1)).toISOString();
       /* v0.13: externe Quelle (DB-Server) je Linie; Fehler/Zeitueberschreitung/leer -> intern, mit Hinweis */
       const ext = {}, notes = [], DS = this.ds || {};
       const extIds = [...new Set(ser.filter((s) => s.quelle === "extern" && !s.change).map((s) => s.entity))];
@@ -786,12 +860,21 @@ class GraphMod {
         else if (ext[s.entity] === null) notes.push({ k: "warn", w: true, c, t: `${qn(s)}extern ohne Daten · intern` });
         else notes.push({ k: "db", c, t: `${qn(s)}DB-Server · ${bLbl}` });
       });
+      if (period !== wunsch) notes.push({ k: "warn", w: true, c: null, t: `Raster ${{ "5minute": "5 min", hour: "Stunde", day: "Tag", month: "Monat" }[period]} statt ${{ "5minute": "5 min", hour: "Stunde", day: "Tag" }[wunsch] || wunsch} (sonst über ${GRAPH_MAX_PUNKTE} Punkte)` });
       this.qnote = notes;
       let res = {}, hist = {};
-      if (ids.length) res = await h.callWS({ type: "recorder/statistics_during_period", start_time: sIso, end_time: eIso, statistic_ids: ids, period, types: ["mean", "min", "max", "state", "change"] });
+      /* v1.1.7: gemeinsame Zeitraumauswertung – nur vollstaendig im Zeitraum liegende Zeilen, Raender feiner, sonst Luecke */
+      const qa = Math.max(t0, RG.t0), qb = Math.min(end, RG.t1);
+      for (const id of ids) {
+        const z = await zrZeilen(h, id, qa, qb, period, ["mean", "min", "max", "state", "change"]);
+        if (z.rows.length) res[id] = z.rows;
+        if (z.luecke >= 3600e3 && ser.some((s) => s.entity === id && s.change)) notes.push({ k: "warn", w: true, c: null, t: `${ser.length > 1 ? id + ": " : ""}Rand ohne feine Statistik – ${fmt(z.luecke / 3600e3, 0)} h nicht enthalten (keine Hochrechnung)` });
+      }
       const val = (r) => (r.mean != null ? r.mean : r.state);
       const missing = ids.filter((id) => !(res[id] && res[id].some((r) => val(r) != null || r.change != null)));
-      if (missing.length) hist = await h.callWS({ type: "history/history_during_period", start_time: sIso, end_time: eIso, entity_ids: missing, minimal_response: true, no_attributes: true, significant_changes_only: false });
+      /* 13.12.2026: Zaehler (change) ohne Langzeitstatistik nicht aus Rohstaenden rechnen - History nur fuer Momentanwerte */
+      const histIds = missing.filter((id) => ser.some((s) => s.entity === id && !s.change && !useExt(s))), ohne = [];
+      if (histIds.length) hist = await h.callWS({ type: "history/history_during_period", start_time: sIso, end_time: eIso, entity_ids: histIds, minimal_response: true, no_attributes: true, significant_changes_only: false });
       const series = ser.map((s) => {
         const fac = nf(s.factor, nf(g.factor, 1)), o = new Array(n).fill(null), lo = new Array(n).fill(null), hi = new Array(n).fill(null);
         const mm = (k, a, b) => { if (a == null) return; lo[k] = lo[k] == null ? a : Math.min(lo[k], a); hi[k] = hi[k] == null ? b : Math.max(hi[k], b); };
@@ -806,24 +889,32 @@ class GraphMod {
           const sum = new Array(n).fill(0), cnt = new Array(n).fill(0);
           for (const r of res[s.entity]) {
             const rv = s.change ? r.change : val(r); if (rv == null) continue;
-            const k = idx(ts(r.start));
-            if (k >= 0) { sum[k] += rv; cnt[k]++; mm(k, (r.min != null ? r.min : rv) * fac, (r.max != null ? r.max : rv) * fac); }
+            const k = idx(ts(r.start)), d = s.change ? 1 : Math.max(1, ts(r.end) - ts(r.start));   /* v1.1.7: Mittel nach Dauer gewichtet */
+            if (k >= 0) { sum[k] += rv * d; cnt[k] += d; mm(k, (r.min != null ? r.min : rv) * fac, (r.max != null ? r.max : rv) * fac); }
           }
           for (let k = 0; k < n; k++) if (cnt[k]) o[k] = (s.change ? sum[k] : sum[k] / cnt[k]) * fac;
+        } else if (s.change) {
+          /* 13.12.2026: keine Aenderungsstatistik -> kein Verbrauch (Rohstaende waeren Zaehlerstaende, keine Differenzen) */
+          ohne.push(s.name || s.entity);
+          notes.push({ k: "warn", w: true, c: ser.length > 1 ? s.color || DEFC[ser.indexOf(s) % 4] : null, t: `${qn(s)}keine Verbrauchsstatistik im Zeitraum – Verbrauch nicht berechnet` });
         } else {
           const pts = (hist[s.entity] || []).map((p) => ({ t: p.lu != null ? p.lu * 1000 : Date.parse(p.last_updated || p.last_changed), v: parseFloat(p.s != null ? p.s : p.state) })).sort((a, b) => a.t - b.t);
+          /* v1.1.7: Zeitmittel = Wert x Gueltigkeitsdauer (vorher Mittel der Meldungen: 23:59 h 0 W + 1 min 1.440 W ergab 720 W statt 1 W);
+             ungueltige Zustaende sind Luecken und zaehlen nicht mit */
           let j = 0, last = null;
           for (let k = 0; k < n; k++) {
-            const a = edges[k], b = edges[k + 1]; let sm = 0, ct = 0;
+            const a = edges[k], b = Math.min(edges[k + 1], now); let iw = 0, dw = 0, cur = a;
             if (a > now) { o[k] = null; continue; }
             if (last != null) mm(k, last * fac, last * fac);
-            while (j < pts.length && pts[j].t < b) {
-              const p = pts[j];
-              if (isNaN(p.v)) last = null; else { last = p.v; if (p.t >= a) { sm += p.v; ct++; mm(k, p.v * fac, p.v * fac); } }
+            while (j < pts.length && pts[j].t < edges[k + 1]) {
+              const p = pts[j], tp = Math.min(Math.max(p.t, a), b);
+              if (last != null && tp > cur) { iw += last * (tp - cur); dw += tp - cur; }
+              if (tp > cur) cur = tp;
+              if (isNaN(p.v)) last = null; else { last = p.v; if (p.t >= a) mm(k, p.v * fac, p.v * fac); }
               j++;
             }
-            const v = ct ? sm / ct : last;
-            o[k] = v == null ? null : v * fac;
+            if (last != null && b > cur) { iw += last * (b - cur); dw += b - cur; }
+            o[k] = dw ? (iw / dw) * fac : null;
             if (o[k] == null) { lo[k] = null; hi[k] = null; }
           }
         }
@@ -831,7 +922,7 @@ class GraphMod {
         if (cap != null || ov != null) for (let k = 0; k < n; k++) if (o[k] != null) { if (cap != null) o[k] = Math.min(o[k], cap); if (ov != null) o[k] = Math.max(o[k] - ov, 0); }
         return { v: o, lo, hi };
       });
-      this.data = { edges, n, period, span, series, live: RG.live }; this.errMsg = null;
+      this.data = { edges, n, period, span, series, live: RG.live, ohne }; this.errMsg = null; this.qnote = notes;
     } catch (e) {
       this.errMsg = e.message || String(e);
     } finally {
@@ -842,10 +933,18 @@ class GraphMod {
   draw() {
     const g = this.c, sv = this.sv, mm = this.mm;
     if (this.qh) { const q = this.qnote || [], qs = q.map((x) => x.k + x.t).join("|"); if (qs !== this._qs) { this._qs = qs; this.qh.innerHTML = q.map((x) => qIcon(x.k, x.t, x.c)).join(""); this.qh.className = "qh" + (q.some((x) => x.w) ? " w" : ""); } }
-    if (this.errMsg) { sv.innerHTML = `<div class="err">Fehler: ${esc(this.errMsg)}</div>`; return; }
+    if (this.errMsg) { const c0 = this.ser()[0], RGx = resolveRange(this.range), liveJetzt = !this.range || (RGx && RGx.live);
+      /* v1.1.7: Live-Wert haengt am aktuellen Zeitraum, nicht an einer frueheren Antwort (vorher "–" beim ersten Fehler trotz gueltiger 42 W); alte Min/Max weg */
+      if (!liveJetzt || (c0 && c0.change)) { this._gvs = null; this.gv.innerHTML = `<span class="big">–</span>`; }
+      mm.innerHTML = "";
+      sv.innerHTML = `<div class="err">Fehler: ${esc(this.errMsg)}</div>`; return; }
     const D = this.data; if (!D) return;
     const ser = this.ser(), n = D.n;
-    if (!D.series.some((d) => d.v.some((v) => v != null))) { sv.innerHTML = `<div class="ld">keine Daten im Zeitraum</div>`; mm.innerHTML = ""; return; }
+    if (!D.series.some((d) => d.v.some((v) => v != null))) {
+      /* 13.12.2026: Zeitraumwert (Σ/Ø) gehoert zu den Daten - leer = "–"; ein Live-Wert bleibt */
+      if (!D.live || (ser[0] && ser[0].change)) { this._gvs = null; this.gv.innerHTML = `<span class="big">–</span>`; }
+      sv.innerHTML = `<div class="ld">${D.ohne && D.ohne.length ? `kein Verbrauch: keine Verbrauchsstatistik im Zeitraum für ${esc(D.ohne.join(", "))} – Rohstände werden nicht als Verbrauch gerechnet` : "keine Daten im Zeitraum"}</div>`; mm.innerHTML = ""; return;
+    }
     const sty = ser.map((s) => this.styleOf(s)), ax = ser.map((s) => (s.axis === "right" ? "r" : "l"));
     /* gestapelte Werte je Achse (Lücke einer Serie = sie traegt nichts bei und wird dort nicht gezeichnet) */
     const base = ser.map(() => new Array(n).fill(null)), top = ser.map(() => new Array(n).fill(null));
@@ -868,7 +967,8 @@ class GraphMod {
         if (/bar|area/.test(sty[i])) vals.push(0);
       });
       if (!vals.length) continue;
-      let lo = Math.min(...vals), hi = Math.max(...vals);
+      let lo = Infinity, hi = -Infinity;   /* v1.1.3: Schleife statt Math.min(...vals) – das bricht bei sehr vielen Werten mit RangeError ab */
+      for (const v of vals) { if (v < lo) lo = v; if (v > hi) hi = v; }
       if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
       const pad = (hi - lo) * 0.08; hi += pad; if (lo < 0 || !vals.includes(0)) lo -= pad;
       rng[a] = [lo, hi];
@@ -950,9 +1050,10 @@ class GraphMod {
 
 class MatrixMod {
   constructor(c, el) { this.c = c; this.el = el; this.sig = null; }
+  onDisconnect() { nachholenAus(this); }
   cell(row, cell, hl, colCfg) {
     const s = cell && cell.entity ? this.h.states[cell.entity] : null, rg = colCfg && colCfg.range;
-    const rv = rg && s ? STAT.get(this.h, cell.entity, rg, "change") : null;
+    const rv = rg && s ? STAT.get(this.h, cell.entity, rg, "change", this) : null;
     const v = rg ? (rv == null ? NaN : rv) : s ? parseFloat(s.state) : NaN;
     const cls = `v${hl ? " hl" : ""}`;
     if (!s || isNaN(v)) return { sig: rv === undefined ? "l" : "x", html: `<td class="${cls} na" data-e="${esc(cell && cell.entity)}">${rv === undefined && rg && s ? "…" : "–"}</td>` };
@@ -967,11 +1068,13 @@ class MatrixMod {
     const w = nf(cell.warn, null), b = nf(cell.bad, null);
     const col = b != null && v >= b ? COL.bad : w != null && v >= w ? COL.warn : w != null || b != null ? COL.ok : null;
     const dot = col ? `<span class="dot" style="background:${col}"></span>` : "";
-    return { sig: txt + col, html: `<td class="${cls}" data-e="${esc(cell.entity)}" title="${esc(s.attributes.friendly_name || cell.entity)}">${dot}${txt}${unit ? `<span class="u">${esc(unit)}</span>` : ""}</td>` };
+    /* v1.1.6: Schluessel = komplettes Zell-Markup (vorher txt + Farbe: 2 Wh -> 2 kWh blieb stehen) */
+    const html = `<td class="${cls}" data-e="${esc(cell.entity)}" title="${esc(s.attributes.friendly_name || cell.entity)}">${dot}${txt}${unit ? `<span class="u">${esc(unit)}</span>` : ""}</td>`;
+    return { sig: html, html };
   }
   set hass(h) {
     this.h = h;
-    const now = Date.now(); if (this._lt && now - this._lt < 1500) return; this._lt = now;
+    const now = Date.now(); if (this._lt && now - this._lt < 1500) { nachholen(this, 1500 - (now - this._lt)); return; } this._lt = now;
     const c = this.c, cols = c.columns || [], rows = c.rows || [], n = cols.length, nr = rows.length;
     const hlLast = c.highlight_last !== false && n > 1, hlRow = !!c.highlight_last_row && nr > 1;
     let sig = "";
@@ -981,6 +1084,7 @@ class MatrixMod {
       const ic = r.icon ? `<ha-icon icon="${esc(r.icon)}"></ha-icon>` : "";
       return `<tr${hlRow && ri === nr - 1 ? ' class="hr"' : ""}><td class="rl">${ic}${esc(r.label)}</td>${cells.map((x) => x.html).join("")}</tr>`;
     }).join("");
+    if (/(^|\||#)l(\||#)/.test(sig)) nachholen(this, 1000);   /* v1.1.3: Statistik-Zelle laedt noch */
     if (sig === this.sig) return;
     this.sig = sig;
     const head = cols.map((col, i) => `<th class="${hlLast && i === n - 1 ? "hl" : ""}">${col.icon ? `<ha-icon icon="${esc(col.icon)}"></ha-icon>` : ""}${esc(col.name)}</th>`).join("");
@@ -1001,9 +1105,11 @@ class BatteriesMod {
     if (!a && e.device_id && h.devices && h.devices[e.device_id]) a = h.devices[e.device_id].area_id;
     return a || null;
   }
+  onDisconnect() { nachholenAus(this); }
   set hass(h) {
+    this._h = h;
     const now = Date.now();
-    if (this.last && now - this.last < 5000) return;
+    if (this.last && now - this.last < 5000) { nachholen(this, 5000 - (now - this.last)); return; }
     this.last = now;
     const c = this.c, inc = c.areas || [], exA = c.exclude_areas || [], low = nf(c.low, 20), mid = nf(c.mid, 50);
     let ex = null; try { ex = c.exclude ? new RegExp(c.exclude, "i") : null; } catch (e) { ex = null; }
@@ -1106,7 +1212,7 @@ class EnergieAtlas extends HTMLElement {
   static getStubConfig() { return { title: "Neu", modules: [{ type: "tiles", columns: 3, tiles: [{ name: "Wert", icon: "mdi:information-outline", entity: "", format: "state", color: "none" }] }] }; }
   setConfig(c) {
     if (!c || (c.modules != null && !Array.isArray(c.modules))) throw new Error("modules muss eine Liste sein");
-    this._config = JSON.parse(JSON.stringify({ title: "", modules: [], ...c }));
+    this._config = JSON.parse(JSON.stringify({ title: "", ...c, modules: c.modules || [] }));   /* v1.1.2: modules: null -> leer statt Absturz */
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" });
       this.shadowRoot.addEventListener("click", (ev) => {
@@ -1181,7 +1287,7 @@ const FORMATS = [["state", "Zahl / Zustand"], ["since", "Laufzeit seit Zeitstemp
   ["year_since", "Jahre zurück → „seit Jahr“"], ["year_until", "Jahre voraus → „bis Jahr“"], ["onoff", "an / aus (Texte wählbar)"],
   ["version", "Update: installierte Version"], ["updates", "Anzahl offener Updates"], ["attr", "Attribut anzeigen"],
   ["ago", "vor … (Zeitstempel)"], ["until", "in … (Zeitstempel)"], ["backup_state", "Backup-Status"],
-  ["backup_latest", "Größe neuestes Backup"], ["backup_all", "Backups Google Drive"]];
+  ["backup_latest", "Größe neuestes Backup"], ["backup_all", "Backups Google Drive"], ["ampel", "Ampel gruen/gelb/rot (Farbe: state3)"]];
 const COLORS = [["none", "fest (Blau)"], ["up", "Ampel: höher = schlechter"], ["down", "Ampel: niedriger = schlechter"],
   ["onoff", "an = grün, aus = rot + Blinken"], ["flag", "> 0 = gelb, sonst grün"], ["state3", "0 grün · 1 gelb · 2 rot"]];
 const TYPES = { tiles: "Kacheln", gauges: "Gauges", graph: "Verlaufsgraph", matrix: "Tabelle", batteries: "Batterien" };
@@ -1200,7 +1306,9 @@ const TILE_F = [fld("name", "Name", TXT), fld("icon", "Icon", ICON), fld("entity
   fld("attribute", "Attribut (nur Format „Attribut“)", TXT), fld("decimals", "Nachkommastellen (leer = automatisch)", NUM(0, 6)),
   fld("range", "Zeitraum → zeigt Verbrauch des Zählers statt aktuellem Wert", RSEL("– aktueller Wert –")),
   fld("unit", "Einheit (leer = von der Entität)", TXT), fld("color", "Icon-Farbe", SEL(COLORS)),
-  fld("warn", "Schwelle gelb", ANY), fld("bad", "Schwelle rot", ANY), fld("text_on", "Text bei an", TXT), fld("text_off", "Text bei aus", TXT), fld("deckkraft", "Deckkraft dieser Kachel (%, leer = wie Modul)", PCT)];
+  fld("warn", "Schwelle gelb", ANY), fld("bad", "Schwelle rot", ANY), fld("text_on", "Text bei an", TXT), fld("text_off", "Text bei aus", TXT),
+  fld("text_gruen", "Text bei grün (nur Format „Ampel“)", TXT), fld("text_gelb", "Text bei gelb (nur Format „Ampel“)", TXT), fld("text_rot", "Text bei rot (nur Format „Ampel“)", TXT),
+  fld("deckkraft", "Deckkraft dieser Kachel (%, leer = wie Modul)", PCT)];
 const GAUGE_F = [fld("entity", "Entität", ENT), fld("name", "Titel", TXT), fld("style", "Gauge-Art", SEL([["", "wie Modul"], ...GTYPES])),
   fld("range", "Zeitraum → Wert über den Zeitraum statt aktuell (nicht bei Tempo-Punkten)", RSEL("– aktueller Wert –")),
   fld("agg", "Wert über den Zeitraum", SEL([["mean", "Mittelwert"], ["max", "Maximum"], ["min", "Minimum"]])),
@@ -1561,11 +1669,15 @@ function apply(root, m) {
       else t.appendChild(document.createTextNode(m.titel));
     }
   }
-  const subs = root.querySelectorAll(".sub"), d = m.fusszeile_aus ? "none" : "";
-  const foot = subs.length && !subs[subs.length - 1].nextElementSibling ? subs[subs.length - 1] : null;   /* nur eine echte Fusszeile (letztes Element) */
+  /* v1.1.2: Datenstand-/Fehlerhinweise (.ea-stale) sind keine Fusszeile – nie ausblenden oder ueberschreiben */
+  const isStale = (x) => x && x.classList && x.classList.contains("ea-stale");
+  const subs = [...root.querySelectorAll(".sub")].filter((x) => !isStale(x)), d = m.fusszeile_aus ? "none" : "";
+  const lastSub = subs[subs.length - 1];
+  let nx = lastSub ? lastSub.nextElementSibling : null; while (isStale(nx)) nx = nx.nextElementSibling;
+  const foot = lastSub && !nx ? lastSub : null;   /* nur eine echte Fusszeile (letztes Element, Hinweise dahinter zaehlen nicht) */
   if (foot && foot.style.display !== d) foot.style.display = d;
-  if (m.fusszeile && !m.fusszeile_aus && subs.length) {
-    const s = subs[subs.length - 1];
+  if (m.fusszeile && !m.fusszeile_aus && foot) {
+    const s = foot;
     if (s.textContent !== m.fusszeile) s.textContent = m.fusszeile;
   }
 }
@@ -2719,7 +2831,8 @@ class Base {
     if (!this._alive()) return;
     this._hass = hass;
     const now = Date.now();
-    if ((!this._raw && !(this._errAt && now - this._errAt < 60e3)) || (this._raw && now - this._fetched > REFETCH_MS)) this._load();
+    const pause = this._errAt && now - this._errAt < 60e3;   /* v1.1.2: Fehlerpause auch mit altem Cache (vorher bei jedem HA-Update neu abgefragt) */
+    if (!pause && (!this._raw || now - this._fetched > REFETCH_MS)) this._load();
     else if (now - this._lastRender > LIVE_MS) this._render();
   }
   _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
@@ -2740,7 +2853,8 @@ class Base {
       this._render();
     } catch (e) {
       delete CACHE[key]; this._errAt = Date.now();
-      this.box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`;
+      if (this._raw) this._render();   /* v1.1.2: alten Stand zeigen, Hinweis kommt aus _staleNote */
+      else this.box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`;
     } finally { this._loading = false; }
   }
   _render() {
@@ -2753,11 +2867,13 @@ class Base {
   _staleIds() { const c = this._config; return [[c.bezug, "Bezug"], [c.einspeisung, "Einspeisung"]]; }
   /* Statistik steht (Zaehler unavailable): sichtbar machen statt stumm alten Stand fortschreiben */
   _staleNote(box) {
+    box.querySelectorAll(".ea-stale").forEach((x) => x.remove());   /* v1.1.6: nicht anhaeufen */
     const old = this._staleIds().filter(([id]) => isSet(id)).map(([id, n]) => {
       const r = (this._raw[id] || []).filter((x) => x.sum != null), t = r.length ? Math.max(...r.map((x) => new Date(x.end).getTime())) : null;
       return t != null && Date.now() - t > 2 * DAY ? `${n} ${dshort(new Date(t))}` : null;
     }).filter(Boolean);
-    if (old.length) box.insertAdjacentHTML("beforeend", `<div class="sub bad" style="opacity:.9">Datenstand ${old.join(" · ")} – seither keine neue Statistik, Werte enden dort</div>`);
+    if (old.length) box.insertAdjacentHTML("beforeend", `<div class="sub bad ea-stale" style="opacity:.9">Datenstand ${old.join(" · ")} – seither keine neue Statistik, Werte enden dort</div>`);
+    if (this._errAt && this._errAt > (this._fetched || 0)) box.insertAdjacentHTML("beforeend", `<div class="sub bad ea-stale">Aktualisierung fehlgeschlagen – zeige Stand ${new Date(this._fetched).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}, neuer Versuch in 1 min</div>`);
   }
   _width(compact) { return Math.max(300, Math.min(1400, this._w || this.el.clientWidth || 640)); }
 }
@@ -6517,8 +6633,9 @@ class JahrMod {
     this._hass = hass;
     const now = Date.now(), id = this._config.entity;
     const changed = prev && prev.states[id] && hass.states[id] && prev.states[id].state !== hass.states[id].state;
-    const pause = !this._raw && this._errAt && now - this._errAt < 60e3;
-    if (!pause && (!this._raw || now - this._fetched > REFETCH_MS || changed)) this._load(changed);
+    const pause = this._errAt && now - this._errAt < 60e3;   /* v1.1.2: auch mit altem Cache */
+    /* 13.12.2026: fehlgeschlagener Abruf wird nach der Pause nachgeholt (vorher erst bei neuer Aenderung oder nach 30 min) */
+    if (!pause && (!this._raw || now - this._fetched > REFETCH_MS || changed || this._nachholen)) { const f = changed || this._nachholen; this._nachholen = false; this._load(f); }
     else if (now - this._lastRender > LIVE_MS) this._render();
   }
   _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
@@ -6538,8 +6655,9 @@ class JahrMod {
       this._fetched = Date.now();
       this._render();
     } catch (e) {
-      delete CACHE[key]; this._errAt = Date.now();
-      this.shadowRoot.querySelector(".glass").innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`;
+      delete CACHE[key]; this._errAt = Date.now(); this._nachholen = true;
+      if (this._raw) this._render();   /* v1.1.2: alten Stand zeigen, Hinweis im _render */
+      else this.shadowRoot.querySelector(".glass").innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`;
     } finally { this._loading = false; }
   }
   _pts() { const id = this._config.entity, s = this._hass && this._hass.states[id]; return series(this._raw[id], s ? parseFloat(s.state) : null); }
@@ -6553,8 +6671,11 @@ class JahrMod {
     const m = model(pts, Number(this._config.jahre) || 3), part = this._config.part;
     try {
       box.innerHTML = part === "kurve" ? this._renderKurve(m, compact) : part === "quartale" ? this._renderQuartale(pts, m, compact) : this._renderKpi(pts, m, compact);
-      const lag = Date.now() - m.last.t;   /* Statistik steht: sichtbar machen statt stumm alten Stand zeigen */
-      if (lag > 2 * DAY) box.insertAdjacentHTML("beforeend", `<div class="sub bad" style="opacity:.9">Datenstand ${new Date(m.last.t).toLocaleDateString("de-DE")} – seit ${Math.floor(lag / DAY)} Tagen keine neue Statistik, alle Werte enden dort</div>`);
+      box.querySelectorAll(".ea-stale").forEach((x) => x.remove());   /* v1.1.6: sonst bei uebersprungenem Markup jedes Mal ein Hinweis mehr */
+      /* v1.1.7: Alter nur aus dem letzten echten Recorder-Datensatz – der Live-Punkt fuer die Hochrechnung hat immer "jetzt" und liess die Warnung verschwinden */
+      const echt = series(this._raw[this._config.entity], null), tEcht = echt.length ? echt[echt.length - 1].t : m.last.t, lag = Date.now() - tEcht;
+      if (lag > 2 * DAY) box.insertAdjacentHTML("beforeend", `<div class="sub bad ea-stale" style="opacity:.9">Datenstand ${new Date(tEcht).toLocaleDateString("de-DE")} – seit ${Math.floor(lag / DAY)} Tagen keine neue Statistik, alle Werte enden dort</div>`);
+      if (this._errAt && this._errAt > (this._fetched || 0)) box.insertAdjacentHTML("beforeend", `<div class="sub bad ea-stale">Aktualisierung fehlgeschlagen – zeige Stand ${new Date(this._fetched).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}, neuer Versuch in 1 min</div>`);
     } catch (e) { box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
   }
   _pct(cur, prev) {
@@ -8699,7 +8820,11 @@ class Base {
   _render() {
     if (!this._hass) return;
     this._lastRender = Date.now();
-    try { this._box().innerHTML = this._html(this._hass, this._compact()); } catch (e) { this._box().innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
+    try {
+      this._box().innerHTML = this._html(this._hass, this._compact());
+      this._box().querySelectorAll(".ea-stale").forEach((x) => x.remove());   /* v1.1.6: nicht anhaeufen */
+      if (this._data && this._errAt && this._errAt > (this._fetched || 0)) this._box().insertAdjacentHTML("beforeend", `<div class="sub bad ea-stale">Aktualisierung fehlgeschlagen – zeige Stand ${new Date(this._fetched).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}, neuer Versuch in 1 min</div>`);   /* v1.1.2 */
+    } catch (e) { this._box().innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
   }
 }
 
@@ -8827,7 +8952,7 @@ class Pump extends Base {
 class Power extends Base {
   static get defaults() { return { ...super.defaults, stunden: 24 }; }
   _tick() {
-    if ((!this._data && !(this._errAt && Date.now() - this._errAt < 60e3)) || (this._data && Date.now() - this._fetched > 5 * 60e3)) this._load();
+    if (!(this._errAt && Date.now() - this._errAt < 60e3) && (!this._data || Date.now() - this._fetched > 5 * 60e3)) this._load();   /* v1.1.2: Fehlerpause auch mit altem Stand */
     else if (Date.now() - this._lastRender > 60e3) this._render();
   }
   async _load() {
@@ -8849,7 +8974,7 @@ class Power extends Base {
       this._span = [start.getTime(), end.getTime()];
       this._fetched = Date.now();
       this._render();
-    } catch (e) { this._errAt = Date.now(); this._box().innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
+    } catch (e) { this._errAt = Date.now(); if (this._data) this._render(); else this._box().innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
     finally { this._loading = false; }
   }
   _html(h, compact) {
@@ -8925,7 +9050,7 @@ class Power extends Base {
 class Week extends Power {
   static get defaults() { return { ...super.defaults, tage: 7 }; }
   _tick() {
-    if ((!this._data && !(this._errAt && Date.now() - this._errAt < 60e3)) || (this._data && Date.now() - this._fetched > 15 * 60e3)) this._load();
+    if (!(this._errAt && Date.now() - this._errAt < 60e3) && (!this._data || Date.now() - this._fetched > 15 * 60e3)) this._load();   /* v1.1.2: Fehlerpause auch mit altem Stand */
     else if (Date.now() - this._lastRender > 60e3) this._render();
   }
   async _load() {
@@ -8939,7 +9064,7 @@ class Week extends Power {
         statistic_ids: ser.map((x) => x.id), period: "day", types: ["change"] });
       this._fetched = Date.now();
       this._render();
-    } catch (e) { this._errAt = Date.now(); this._box().innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
+    } catch (e) { this._errAt = Date.now(); if (this._data) this._render(); else this._box().innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
     finally { this._loading = false; }
   }
   _html(h, compact) {
@@ -10688,8 +10813,8 @@ class Stacked extends Base {
   }
   render(h) {
     const c = this.c;
-    if ((!this.data && (!this._errAt || Date.now() - this._errAt > 60e3)) || (this.data && Date.now() - this.data.at > 5 * 60e3)) this.fetch();
-    if (this.err) return `<div class="inner sa"><div class="err">${esc(this.err)}</div></div>`;
+    if ((!this._errAt || Date.now() - this._errAt > 60e3) && (!this.data || Date.now() - this.data.at > 5 * 60e3)) this.fetch();   /* v1.1.2: Fehlerpause auch mit altem Stand */
+    if (this.err && !this.data) return `<div class="inner sa"><div class="err">${esc(this.err)}</div></div>`;
     if (!this.data) return `<div class="inner sa"><div class="ld">Lade Verlauf…</div></div>`;
     const ser = (c.series || []).filter((s) => s && s.entity), d = this.data, W = this.W - 16, H = clamp(nf(c.height, 160), 60, 600);
     const u = unitOf(h, ser[0] && ser[0].entity, c.unit), dec = c.decimals === "" || c.decimals == null ? null : Number(c.decimals);
@@ -10721,7 +10846,7 @@ class Stacked extends Base {
     const nowTxt = lk < 0 || lk >= d.n - 4 ? "jetzt" : `<b style="color:#a11a1a">zuletzt ${new Date(d.t0 + lk * d.step).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</b>`;
     const hrs = nf(c.hours, 24);
     this._view = { ser, d, cum, tot, W, u, dec, X, us };
-    return `<div class="inner sa"><div class="hd">${esc(c.name || "")}<span>${badU.length ? `<b style="color:#b26a00">Einheit passt nicht: ${esc(badU.join(", "))}</b> · ` : ""}${nowTxt} ${esc(lf.t)} ${esc(lf.u)} · max ${esc(mf.t)} ${esc(mf.u)} · ${hrs} h</span></div>
+    return `<div class="inner sa"><div class="hd">${esc(c.name || "")}<span>${this.err ? `<b style="color:#a11a1a">Aktualisierung fehlgeschlagen – letzter Stand · </b>` : ""}${badU.length ? `<b style="color:#b26a00">Einheit passt nicht: ${esc(badU.join(", "))}</b> · ` : ""}${nowTxt} ${esc(lf.t)} ${esc(lf.u)} · max ${esc(mf.t)} ${esc(mf.u)} · ${hrs} h</span></div>
       <svg viewBox="0 0 ${W} ${H}" height="${H}">${areas}<path d="${line}" stroke="${TX}" stroke-width="1.6" fill="none"/></svg>
       <div class="lg">${ser.map((s, i) => `<span class="ent" data-ent="${esc(s.entity)}"><i style="background:${s.color || DEF[i % DEF.length]}"></i>${esc(s.name || s.entity)}</span>`).join("")}<span><i style="background:${TX}"></i>Summe</span></div>
       <div class="sx"></div><div class="tt"></div></div>`;
@@ -11873,6 +11998,10 @@ const PROFIL_STYLE = `
 `;
 
 /* ---------- Registrierung ---------- */
+/* v1.2.1: ist schon ein neueres Langzeitspeicher-Zusatzpaket registriert (Ressource vor der Card geladen), nichts ueberschreiben */
+const verNum = (v) => String(v || "0").split(".").map((x) => Number(x) || 0);
+const neuer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < Math.max(x.length, y.length); i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+if (REG.lzs && neuer(REG.lzs.ver, VER)) return;
 const FELD_REGELN = { name: "regeln", label: "Regel-Sensor (leer = automatisch)", selector: { entity: { domain: "sensor" } } };
 const ED = (label) => ({ label: `Langzeitspeicher: ${label}`, group: "Langzeitspeicher", groupIcon: "mdi:database-cog-outline", fields: [FELD_REGELN] });
 REG.modules["lzs-filter"] = LzsFilter;

@@ -1,0 +1,6 @@
+{
+  "name": "energie-atlas-tests",
+  "private": true,
+  "description": "Laufzeittests: cd tests && npm ci && ./alle_tests.sh ../energie-atlas.js",
+  "dependencies": { "jsdom": "31.3.0" }
+}

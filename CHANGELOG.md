@@ -2,6 +2,100 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.2.1] – 2026-12-15
+
+Fasst die Korrekturen der Zwischenstände 1.1.2–1.1.7 (13.–15.12.2026) mit dem Langzeitspeicher-Paket v1.3 aus 1.2.0 zusammen. Schwerpunkt: Zeiträume, die genau stimmen.
+
+### Behoben (Überblick)
+- **Gemeinsame Zeitraumauswertung** für Graph, Kachel, Matrix und Gauge: nur ganz im Zeitraum liegende Recorder-Zeilen, Ränder feiner, sonst sichtbare Lücke (15. Juni im Monatsraster 24 statt 720 kWh; letzte 24 h 24 statt 43 kWh; Messungen am 1. Juli ändern keine Juni-Kennzahl).
+- **Mittelwerte nach Dauer gewichtet**, auch im History-Ersatzpfad.
+- **Statistik-Cache**: rollende Fenster laden nicht mehr bei jedem HA-Update; Neuzeichnen direkt nach dem Abruf; „gestern“ nach Mitternacht und fester Tag nach seinem Ende korrekt.
+- Graph-Abfragegrenzen, Punkte-Grenze, Matrix-Einheitenwechsel (Wh → kWh), Datenstand-Hinweise (nicht anhäufen, Alter nur aus echten Recorder-Daten), Ampel-Format `ampel` mit eigenen Texten, Fehleranzeigen.
+- Langzeitspeicher-Paket: ein vor der Card geladenes neueres Zusatzpaket wird nicht mehr überschrieben.
+
+### Tests
+- `tests/` liegt jetzt im Repo (`alle_tests.sh`, `package.json` mit jsdom), dazu `tests/recorder/` gegen einen echten HA-Recorder.
+
+Die Einzelheiten der Zwischenstände folgen hier:
+
+### Zwischenstand 1.1.7 – 2026-12-15
+
+Nachprüfung 14.12.2026 (zwei unabhängige KI-Prüfungen) mit echtem HA-Recorder. Tests: `tests/card_test6.js` (16 Prüfungen, gegen 1.1.6: 0/16) mit Recorder-Nachbildung `tests/rec_sim.js`; zusätzlich gegen den echten Recorder (HA 2026.2, SQLite): 5/5, gegen 1.1.6: 0/5.
+
+#### Behoben
+- **Gemeinsame Zeitraumauswertung für Graph, Kachel, Matrix und Gauge**: HA richtet Tages-/Monatsabfragen auf Kalendergrenzen aus und liefert Stunden-/5-min-Zeilen nach ihrem Beginn. 1.1.6 schickte zwar die richtigen Grenzen, zählte aber jede gelieferte Zeile voll. Jetzt zählen nur Zeilen, die vollständig im Zeitraum liegen; Ränder werden feiner nachgefragt (Tag → Stunde → 5 min). Wo es keine feinen Daten mehr gibt, bleibt der Rand eine Lücke (Hinweis im Graph ab 1 h) – nichts wird hochgerechnet oder verteilt.
+  - 15. Juni im Monatsraster: 24 statt 720 kWh; letzte 24 h im Tagesraster: 24 statt 43 kWh
+  - Messung am 1. Juli ändert keine Juni-Kachel/-Tabelle mehr (vorher 2.400 kWh), Juni-Maximum nicht vom Folgetag
+  - 8-kWh-Spitze kurz vor 19:30 zählt nicht mehr zu „letzte 24 h“, kurz danach zählt sie (auch im Stundenraster)
+  - „dieser Monat“ enthält die letzten Minuten wie „heute“ (vorher erst nach der Stundenverdichtung)
+- **Mittelwerte nach Dauer gewichtet**: Sommerzeit-Tag 23 h / 25 h zählt entsprechend; im History-Ersatzpfad Wert × Gültigkeitsdauer (23:59 h 0 W + 1 min 1.440 W = Ø 1 W statt 720 W).
+- **Regression 1.1.6 im Statistik-Cache**: rollende Fenster („letzte 24 h“) luden bei jedem HA-Update neu (21 statt 1 Abruf bei 20 Updates, auch während der Fehlerpause). Nur Kalenderzeiträume werden auf Verschiebung geprüft; die Fehlerpause gilt immer.
+- **Neuzeichnen nach Abrufende**: Kachel, Gauge und Matrix zeigen ein neues Statistik-Ergebnis sofort, nicht erst beim nächsten HA-Update.
+- **live → abgeschlossen**: Ein Zeitraum gilt nicht mehr 60 s über sein Ende hinaus als live („gestern“ um 00:00:30 zeigte den aktuellen Wert statt Ø). Ein fester Tag, der beim letzten Abruf noch lief, wird nach Mitternacht einmal bis zum echten Ende geladen.
+- **Graph-Fehleranzeige**: beim ersten Statistikfehler bleibt der gültige Live-Wert sichtbar; alte Min/Max verschwinden.
+- **Zähler: Datenstand-Warnung** richtet sich nur nach dem letzten echten Recorder-Datensatz – der Live-Punkt der Hochrechnung ließ sie verschwinden.
+- **Ladereihenfolge mit dem Langzeitspeicher-Zusatzpaket**: Ist das neuere Zusatzpaket vor der Card geladen, überschreibt die gebündelte ältere Fassung es nicht mehr (vorher Mischstand 1.0/1.3).
+
+#### Geändert
+- Abfrage- und Zeichenraster sind getrennt: ein Graph fragt je Linie bis zu ~5 Mal ab (Kern + Ränder). `card_test3.js` Test 9 prüft entsprechend das erste Abfrageraster.
+- Tests: `tests/package.json` legt jsdom fest, `alle_tests.sh` ist ausführbar und startet `card_test6.js`.
+
+#### Offen (bewusst später)
+- Zähler-Jahresmodule bündeln, Browser- vs. HA-Zeitzone, Band mit negativem Faktor, `modules: null` im Editor, Teilraster am Ende.
+
+### Zwischenstand 1.1.6 – 2026-12-14
+
+Prüfrunde 7 (14.12.2026, abends, zwei unabhängige KI-Prüfungen). Test: `tests/card_test5.js` (8 Prüfungen; gegen 1.1.5: 1/8).
+
+#### Behoben
+- **Graph fragt genau den gewählten Zeitraum ab**: Vorher diente das nach außen gerundete Zeichenraster auch als Abfragegrenze – ein einzelner Tag im Monatsraster summierte den ganzen Monat (1 kWh → 30 kWh), „letzte 24 h“ im Tagesraster fragte über 43 h ab. Das Raster dient jetzt nur dem Zeichnen.
+- **„gestern“ nach Mitternacht**: Graph und Statistik-Kacheln laden neu, sobald sich ein Kalender-Zeitraum verschoben hat (vorher blieb bis zu 1 h bzw. bis zum nächsten Neuladen der alte Tag stehen).
+- **Matrix erkennt Einheitenwechsel**: 2 Wh → 2.000 Wh blieb als „2 Wh“ stehen, weil Zahl und Farbe gleich blieben. Vergleichsschlüssel ist jetzt das komplette Zell-Markup.
+- **Datenstand-/Fehlerhinweise häufen sich nicht mehr** (Zähler, Strom-Jahr, Aquarium): Bei übersprungenem Markup wurde der Hinweis jedes Mal erneut angehängt (20 Darstellungen → 21 Hinweise).
+- **Ampel**: nur die eigenen Zustände `gruen`/`gelb`/`rot` (vorher galten geerbte Namen wie `constructor` als grün); Ampeltexte im visuellen Editor.
+
+#### Offen
+- Zähler-Jahresmodule teilen die erste Abfrage, laden aber bei jeder Zähleränderung einzeln neu (Messung: 31 Abfragen nach 10 Änderungen). Optimierung folgt separat.
+
+### Zwischenstand 1.1.5 – 2026-12-14
+
+#### Neu
+- **Kachel-Format `ampel`**: Zustand `gruen`/`gelb`/`rot` wird zu 0/1/2 und passt damit zur Farbe `state3`. Anzeige-Text frei per `text_gruen`/`text_gelb`/`text_rot` (sonst „grün“/„gelb“/„rot“), `unavailable` zeigt wie jede Kachel „–“, andere unbekannte Zustände erscheinen unverändert in Grau. Test: `tests/card_test4.js` (gegen 1.1.4: 3/7). Gedacht für die TLS-Ampel des Langzeitspeichers (0.1.38), passt für jede Ampel-Entität.
+
+### Zwischenstand 1.1.4 – 2026-12-13
+
+Prüfrunde 6 (13.12.2026, abends).
+
+#### Behoben
+- **Punkte-Grenze genau**: Die Grenze von 10.000 Rasterpunkten zählte die Ausrichtung des ersten Rasters nicht mit (10.000 h im Stundenraster ergaben 10.001 Punkte), und das Monatsraster war gar nicht begrenzt. Jetzt zählt die tatsächliche Rasterzahl; ein Zeitraum über 10.000 Monate ist ein sichtbarer Fehler.
+- Tests liegen jetzt im Paket (`tests/`), `card_test3.js` hat 10 Prüfungen.
+
+### Zwischenstand 1.1.3 – 2026-12-13
+
+Prüfrunde 5 (13.12.2026, abends): Befunde einer externen Prüfung, jeder mit Test nachgestellt (`tests/card_test3.js`; gegen 1.1.2 0/8).
+
+#### Behoben
+- **Gedrosselte Module holen das letzte Update nach**: Kacheln (2 s), Matrix (1,5 s) und Akkus (5 s) verwarfen HA-Updates im Drosselfenster. Kam danach keine weitere Änderung, blieb der alte Wert stehen. Jetzt wird das letzte Update am Ende des Fensters gezeichnet.
+- **Statistikwerte erscheinen ohne fremdes HA-Update**: Kacheln, eingebaute Gauges und Matrix-Zellen mit Zeitraum zeigten „…“ bzw. „–“, bis zufällig ein anderes HA-Update kam. Jetzt wird nach dem Laden nachgezeichnet.
+- **Lange Verlaufs-Zeiträume mit feinem Raster**: Höchstens 10.000 Rasterpunkte, sonst das nächstgröbere Raster mit Hinweis; Min/Max ohne `Math.min(...werte)` (warf bei sehr vielen Werten `RangeError`, der Graph blieb bei „Lade Verlauf…“ stehen).
+- **Zeitraum unbekannt oder in der Zukunft** (`range: y:2099`, Tippfehler): sichtbarer Fehler im Graph statt stiller Rückfall auf die letzten Stunden bzw. einer Abfrage mit Start nach Ende. Kacheln/Gauges zeigen dafür „–“.
+
+### Zwischenstand 1.1.2 – 2026-12-13
+
+Prüfrunde 13.12.2026: echte Fehler bei Ausfall des Recorders/der Statistik und bei Randfällen der Konfiguration.
+
+### Behoben – Nachprüfung im Browser (13.12.2026, morgens)
+- **Verlaufsgraph, Zähler (`change: true`) ohne Verbrauchsstatistik**: Der Ersatzweg über die History rechnete mit Zählerständen wie mit Momentanwerten, führte den letzten Stand in leere Intervalle fort und summierte alles (Test: Stände 100 → 103 kWh ergaben Σ 2.109 kWh statt 3). Jetzt kein Verbrauch aus Rohständen: Anzeige „–“ und Hinweis „keine Verbrauchsstatistik im Zeitraum“.
+- **Verlaufsgraph: Zeitraumwert blieb stehen**: Bei leerem Ergebnis, Fehler oder Zeitraumwechsel blieb oben der alte Σ/Ø-Wert neben „keine Daten im Zeitraum“. Jetzt „–“; ein ausdrücklicher Live-Wert (Graph ohne Zähler, laufender Zeitraum) bleibt.
+- **Zähler-Jahr: Neuversuch nach Fehler**: Scheiterte der durch eine Zähleränderung ausgelöste Abruf, kam der nächste erst bei einer weiteren Änderung oder nach 30 min – entgegen dem Hinweis „neuer Versuch in 1 min“. Jetzt wird er nach der 60-s-Pause nachgeholt.
+
+#### Behoben
+- **Fehlerpause auch mit altem Stand**: Scheiterte die Aktualisierung bei vorhandenem, aber veraltetem Cache, fragte die Card bei *jedem* HA-Update erneut ab (Test: 20 Updates = 20 Abfragen, jetzt 1) und ersetzte die Anzeige durch die Fehlermeldung. Jetzt 60 s Pause, der letzte Stand bleibt sichtbar mit Hinweis „Aktualisierung fehlgeschlagen – zeige Stand …“. Betrifft Strom-Jahr/Vertrag (Basis), Zähler-Jahr, Aquarium-Leistung/-Woche und Verlauf-Raster.
+- **Graph mit festem Zeitraum** (z. B. letzter Monat, fester Monat): nach einem Fehler beim Laden kein neuer Versuch mehr bis zum Neuladen der Seite. Jetzt neuer Versuch nach 60 s.
+- **Fußzeile vs. Datenstand-Hinweis**: `fusszeile_aus` blendete den roten Hinweis „Datenstand … – seither keine neue Statistik“ aus, `fusszeile` überschrieb ihn mit dem eigenen Text. Hinweise sind jetzt keine Fußzeile mehr und bleiben immer sichtbar.
+- **`modules: null`** im YAML: führte zu „c.modules is not iterable“, jetzt leere Card.
+- **`last:<n>mo` am Monatsende**: 31.03. minus 1 Monat ergab 03.03. (28 statt 31 Tage). Jetzt Tag auf das Monatsende begrenzt (28./29.02.).
+
 ## [1.2.0] – 2026-12-10
 
 Langzeitspeicher-Paket auf v1.3 (passend zur jetzt veröffentlichten Integration

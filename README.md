@@ -1,6 +1,6 @@
 # Energie-Atlas
 
-Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin frei kombinierbare Module – von Kacheln, Gauges, Graph und Tabelle bis zu rund 75 fertigen Themen-Modulen für Energie, Solar, Heizung, Wetter und mehr. Standardmäßig im Glas-Design, über Farbe, Deckkraft und Milchglas aber an jedes Dashboard anpassbar. Alles lässt sich im visuellen Editor einstellen, YAML ist optional.
+Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin frei kombinierbare Module – von Kacheln, Gauges, Graph und Tabelle bis zu rund 80 fertigen Themen-Modulen für Energie, Solar, Heizung, Wetter und mehr. Standardmäßig im Glas-Design, über Farbe, Deckkraft und Milchglas aber an jedes Dashboard anpassbar. Alles lässt sich im visuellen Editor einstellen, YAML ist optional.
 
 *A modular glass-style dashboard card for Home Assistant (UI in German).*
 
@@ -15,6 +15,7 @@ Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin frei kombinierbar
 - **Batterien** – alle Akkus (`device_class: battery`) automatisch, gefiltert nach Bereich, sortiert nach Ladestand
 - **Aussehen** – Deckkraft von Karte, Kacheln und Rahmen, Unschärfe, Milchglas-Effekt, Hintergrund- und Kachelfarbe, Textfarbe für dunkle Designs
 - **Ehrliche Daten** – Lücken bleiben sichtbar und werden nicht weginterpoliert; ist ein Sensor nicht erreichbar, zeigt die Card „–“ oder einen Hinweis statt 0, „aus“ oder „alles in Ordnung“
+- **Genaue Zeiträume** – Summen und Mittelwerte zählen nur Statistikzeilen, die ganz im gewählten Zeitraum liegen; die Ränder werden feiner nachgefragt (Tag → Stunde → 5 min). Wo es keine feinen Daten mehr gibt, bleibt der Rand eine Lücke mit Hinweis – nichts wird hochgerechnet. Mittelwerte sind nach Dauer gewichtet (Sommerzeit-Tage mit 23/25 h)
 - **Optionale Felder** – Pflichtfelder sind im Editor mit * markiert; leere optionale Felder blenden das zugehörige Element aus
 - **Vorlagen** – Sigenergy- und Marstek-Module sind mit den Entitätsnamen der jeweiligen Integrationen vorbelegt; alle anderen Module starten leer
 - **Verträge** – die Vertragskarten lesen ihre Helfer (Abrechnungsbeginn, Preise, Abschläge …) aus `helfer:` im YAML
@@ -108,6 +109,10 @@ Manche Themen-Module sind auf bestimmte Integrationen zugeschnitten (z. B. Sigen
 
 Siehe [CHANGELOG.md](CHANGELOG.md).
 
+## Tests
+
+Laufzeittests mit Node und jsdom: `cd tests && npm ci && ./alle_tests.sh ../energie-atlas.js`. `card_test6.js` prüft die Zeitraumauswertung gegen eine Nachbildung des HA-Recorders (`rec_sim.js`); `tests/recorder/` macht dasselbe gegen einen echten HA-Recorder (pytest-homeassistant-custom-component, SQLite) – Anleitung dort.
+
 ## Hinweise
 
 - Die **Tempo-Punkte**-Gauge (`dot-gauge-card`) ist im Paket enthalten.
@@ -116,7 +121,7 @@ Siehe [CHANGELOG.md](CHANGELOG.md).
 
 ## Herkunft
 
-Erstellt mit Claude (Anthropic) im Rahmen eines privaten Home-Assistant-Projekts. Ohne Gewähr, ohne Support – Fehlermeldungen und Ideen gern als Issue.
+Erstellt mit Claude (Anthropic) im Rahmen eines privaten Home-Assistant-Projekts. Seit Dezember 2026 zusätzlich mehrere unabhängige Prüfrunden durch andere KI-Modelle; jeder Befund wird zuerst als Test nachgestellt, dann behoben. Ohne Gewähr, ohne Support – Fehlermeldungen und Ideen gern als Issue.
 
 ## Lizenz
 
