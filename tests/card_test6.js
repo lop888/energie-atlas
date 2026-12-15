@@ -10,7 +10,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const ergebnisse = [];
 const ok = (n, b, i) => { ergebnisse.push(!!b); console.log(`${b ? "OK  " : "FEHL"} ${n}${i ? " – " + i : ""}`); };
-const ERWARTET = 16;
+const ERWARTET = 17;
 function fenster(start) {
   const dom = new JSDOM(`<!doctype html><body></body>`, { runScripts: "outside-only", pretendToBeVisual: true });
   const w = dom.window; w.ResizeObserver = class { observe() {} disconnect() {} };
@@ -164,6 +164,17 @@ const graph = (range, period, entity, change, more) => ({ modules: [{ type: "gra
     w.uhr(start + 20e3); el.hass = h(st + 1); await warte(200);
     const b = modRoot(el).querySelectorAll(".ea-stale").length;
     ok("Zähler: Datenstand-Warnung bleibt bei steigendem Live-Stand", a === 1 && b === 1, `${a} -> ${b}`);
+  }
+  // 16) v1.1.8: fehlende Stunde mitten im Zeitraum -> sichtbarer Hinweis (vorher still der nächsten Stunde zugeschlagen)
+  {
+    const now = L(2026, 11, 14, 19, 30), w = fenster(now);
+    const slots = zaehler(L(2026, 11, 12), now, () => 1 / 12);
+    for (let t = L(2026, 11, 14, 10); t < L(2026, 11, 14, 11); t += M5) slots.delete(t);
+    const rec = recSim({ slots, jetzt: () => w.jetzt() });
+    const el = await karte(w, graph("last:24h", "hour", "sensor.z", true), hass(rec, "sensor.z", 0, "kWh"));
+    await warte(300);
+    const qh = modRoot(el).querySelector(".qh"), tip = qh ? qh.innerHTML : "";
+    ok("Graph: Lücke mitten im Zeitraum wird angezeigt", /Lücke im Zeitraum/.test(tip), tip.slice(0, 120));
   }
   const n = ergebnisse.filter(Boolean).length;
   console.log(`\n${n}/${ergebnisse.length} bestanden (erwartet ${ERWARTET} Prüfungen)`);

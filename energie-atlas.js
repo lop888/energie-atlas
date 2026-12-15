@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.2.1 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.2.2 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -414,7 +414,7 @@ function rangeOpts() {
 const ZR_PER = ["month", "day", "hour", "5minute"];
 const ZR_MIN = { month: 28 * 864e5, day: 23 * 3600e3, hour: 3600e3, "5minute": 300e3 };
 async function zrZeilen(h, id, t0, t1, ab, types) {
-  const out = [], luecken = [];
+  const out = [], luecken = [], innen = [];
   const schritt = async (a, b, li) => {
     if (!(b > a)) return;
     const per = ZR_PER[li];
@@ -423,14 +423,21 @@ async function zrZeilen(h, id, t0, t1, ab, types) {
     const res = (await h.callWS({ type: "recorder/statistics_during_period", start_time: new Date(a).toISOString(), end_time: new Date(b).toISOString(), statistic_ids: [id], period: per, types })) || {};
     const rows = (res[id] || []).filter((r) => ts(r.start) >= a && ts(r.end) <= b).sort((x, y) => ts(x.start) - ts(y.start));
     if (!rows.length) return schritt(a, b, li + 1);
-    for (const r of rows) out.push(r);
+    for (let i = 0; i < rows.length; i++) {
+      /* v1.1.8: Luecke ZWISCHEN zwei Zeilen (fehlende Stunde/Tag) erkennen. Nicht feiner nachfragen: Die Zeile danach
+         enthaelt als change schon den Verbrauch der Luecke (HA rechnet gegen die letzte Summe) – feinere Werte waeren doppelt.
+         Stattdessen sichtbar machen (Hinweis) statt still einer Stunde zuzuschlagen. */
+      if (i && ts(rows[i].start) > ts(rows[i - 1].end)) innen.push([ts(rows[i - 1].end), ts(rows[i].start)]);
+      out.push(rows[i]);
+    }
     await schritt(a, ts(rows[0].start), li + 1);
     await schritt(ts(rows[rows.length - 1].end), b, li + 1);
   };
   await schritt(t0, t1, Math.max(0, ZR_PER.indexOf(ab)));
   out.sort((x, y) => ts(x.start) - ts(y.start));
   /* Luecken unter 5 min (laufendes 5-min-Raster, Sekundenrest) sind keine fehlende Genauigkeit */
-  return { rows: out, luecke: luecken.reduce((s, [a, b]) => s + (b - a >= 300e3 ? b - a : 0), 0) };
+  return { rows: out, luecke: luecken.reduce((s, [a, b]) => s + (b - a >= 300e3 ? b - a : 0), 0),
+    innen: innen.reduce((s, [a, b]) => s + (b - a), 0), innenAb: innen.length ? innen[0][0] : null };
 }
 /* Zusammenfassen gelieferter Zeilen: change = Summe, mean = nach Dauer gewichtet, min/max ueber die Zeilen */
 function zrWert(rows, kind) {
@@ -865,10 +872,13 @@ class GraphMod {
       let res = {}, hist = {};
       /* v1.1.7: gemeinsame Zeitraumauswertung – nur vollstaendig im Zeitraum liegende Zeilen, Raender feiner, sonst Luecke */
       const qa = Math.max(t0, RG.t0), qb = Math.min(end, RG.t1);
-      for (const id of ids) {
-        const z = await zrZeilen(h, id, qa, qb, period, ["mean", "min", "max", "state", "change"]);
+      /* v1.1.8: Linien parallel abfragen (vorher nacheinander) */
+      const zs = await Promise.all(ids.map((id) => zrZeilen(h, id, qa, qb, period, ["mean", "min", "max", "state", "change"])));
+      for (const [zi, id] of ids.entries()) {
+        const z = zs[zi];
         if (z.rows.length) res[id] = z.rows;
         if (z.luecke >= 3600e3 && ser.some((s) => s.entity === id && s.change)) notes.push({ k: "warn", w: true, c: null, t: `${ser.length > 1 ? id + ": " : ""}Rand ohne feine Statistik – ${fmt(z.luecke / 3600e3, 0)} h nicht enthalten (keine Hochrechnung)` });
+        if (z.innen > 0) notes.push({ k: "warn", w: true, c: null, t: `${ser.length > 1 ? id + ": " : ""}Lücke im Zeitraum (${fmt(z.innen / 3600e3, z.innen < 3600e3 ? 1 : 0)} h ohne Statistik ab ${new Date(z.innenAb).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })})${ser.some((s) => s.entity === id && s.change) ? " – der Wert danach enthält den Verbrauch der Lücke" : ""}` });
       }
       const val = (r) => (r.mean != null ? r.mean : r.state);
       const missing = ids.filter((id) => !(res[id] && res[id].some((r) => val(r) != null || r.change != null)));

@@ -11,7 +11,7 @@ const send = value => process.stdout.write(JSON.stringify(value) + '\n');
 
 (async () => {
   const cfg = JSON.parse(process.argv[2]);
-  const source = readFileSync(process.env.EA_BUNDLE);
+  const source = readFileSync(process.env.EA_BUNDLE || join(__dirname, '..', '..', 'energie-atlas.js'));
   const dom = new JSDOM('<!doctype html><body></body>', {runScripts: 'outside-only', pretendToBeVisual: true});
   const w = dom.window;
   const now = Date.parse(cfg.now), RealDate = w.Date;

@@ -75,7 +75,7 @@ async def test_peak(recorder_mock, hass, hass_ws_client, recorder_db_url, minute
     finally:
         await ws.close()
     side = 'outside' if not expected else 'inside'
-    out = dict(case=side, HA=version('homeassistant'), card_sha256=INPUT_SHA,
+    out = dict(case=side, HA=version('homeassistant'), card_sha256=sha256(BUNDLE.read_bytes()).hexdigest(),
                timezone='Europe/Berlin', fixture='file SQLite; injected 5-minute cumulative rows, native HA hourly rollup',
                db_counts=n, single_peak=dict(start=peak.astimezone(local(A).tzinfo).isoformat(),
                end=(peak+STEP).astimezone(local(A).tzinfo).isoformat(), change_kWh=8, otherwise_kWh=0),

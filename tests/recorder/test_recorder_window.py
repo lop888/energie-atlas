@@ -26,8 +26,8 @@ Q = Path(__file__).resolve().parent
 BERLIN = ZoneInfo('Europe/Berlin')
 ID = 'sensor.qa_energy'
 HOUR = timedelta(hours=1)
-BUNDLE = Q.parent / 'card/energie-atlas.js'
-INPUT_SHA = '110ba20f4d43aa7c3316011afa651416c83e2f8070916155388e6173c4f229ae'
+BUNDLE = Path(os.environ.get('EA_BUNDLE', Q.parent.parent / 'energie-atlas.js')).resolve()
+INPUT_SHA = None  # v1.1.8: der echte Hash kommt aus der Bridge (sha256 des geladenen Bundles)
 T = 'recorder/statistics_during_period'
 
 def local(s):
@@ -111,7 +111,8 @@ async def from_card(ws, now, spec, period):
         proc.stdin.close()
         g = m
         assert g['kind'] == 'graph', g
-        transcript = dict(request=reqs[0]['request'], response=reqs[0]['response'], alle=reqs)
+        transcript = dict(request=reqs[0]['request'], response=reqs[0]['response'], alle=reqs, card_sha256=g['sha256'])
+        assert g['sha256'] == sha256(BUNDLE.read_bytes()).hexdigest(), 'Bridge hat ein anderes Bundle geladen'
         assert await asyncio.wait_for(proc.wait(), 10) == 0, (await proc.stderr.read()).decode()
         return dict(origin='original graph callWS (JSDOM) -> local HA WS -> original graph',
                     config=cfg, **transcript, graph=g['graph'])
@@ -187,7 +188,7 @@ async def test_recorder_window(recorder_mock, hass, hass_ws_client, recorder_db_
         await ws.close()
     env = {n:version(n) for n in ('homeassistant','pytest-homeassistant-custom-component','pytest','SQLAlchemy')}
     env.update(python=platform.python_version(), sqlite=sqlite3.sqlite_version, timezone=BERLIN.key,
-               node=subprocess.check_output(['node','--version'], text=True).strip(), card_sha256=INPUT_SHA)
+               node=subprocess.check_output(['node','--version'], text=True).strip(), card_sha256=sha256(BUNDLE.read_bytes()).hexdigest())
     output = dict(case=case, environment=env, fixture_db_relative_to_qarecorder=db.relative_to(Q).as_posix(),
                   fixture='recorder_mock with persistent_database=True; known energy 1 kWh/h; baseline 1000 kWh',
                   import_interval_local=list(extent), stored=stored, exchanges=events)

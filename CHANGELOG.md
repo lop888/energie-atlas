@@ -2,6 +2,17 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.2.2] – 2026-12-15
+
+Nachprüfung 15.12.2026 (unabhängige KI-Prüfung, Stand 1.2.1).
+
+### Behoben
+- **Lücke mitten im Zeitraum sichtbar:** Fehlte eine Statistikzeile zwischen zwei vorhandenen (z. B. eine Stunde), zeigte der Graph dort nichts und die nächste Stunde den Verbrauch beider Stunden – ohne Hinweis. HA rechnet den Verbrauch der nächsten Zeile gegen die letzte bekannte Summe, die Summe stimmt also; nachfeinern würde doppelt zählen. Jetzt erscheint ein Hinweis „Lücke im Zeitraum … – der Wert danach enthält den Verbrauch der Lücke“. Test: `card_test6.js` Nr. 16 (gegen 1.2.1: rot).
+- **Tests:** `tests/package-lock.json` liegt bei (`npm ci` funktioniert); die Recorder-Tests weisen den echten SHA-256 des geprüften Bundles aus statt eines festen Werts.
+
+### Geändert
+- Graph fragt mehrere Linien parallel ab (vorher nacheinander).
+
 ## [1.2.1] – 2026-12-15
 
 Fasst die Korrekturen der Zwischenstände 1.1.2–1.1.7 (13.–15.12.2026) mit dem Langzeitspeicher-Paket v1.3 aus 1.2.0 zusammen. Schwerpunkt: Zeiträume, die genau stimmen.
