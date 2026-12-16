@@ -1,4 +1,4 @@
-// 1.2.0 (16.12.2026): klickbare Legende (Kern-Graph + Themen-Modul), Verbrauchs-Heatmap, Kostenüberblick.
+// 1.2.0/1.2.1 (16.12.2026): klickbare Legende, Attribut-Fenster für Attribut-Kacheln (Kern-Graph + Themen-Modul), Verbrauchs-Heatmap, Kostenüberblick.
 // TZ=Europe/Berlin node card_test7.js <bundle.js>   – Exitcode 0 nur, wenn alle ERWARTET Prüfungen bestehen.
 process.env.TZ = process.env.TZ || "Europe/Berlin";
 const fs = require("fs"); const { JSDOM } = require("jsdom");
@@ -8,7 +8,7 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const ergebnisse = [];
 const ok = (n, b, i) => { ergebnisse.push(!!b); console.log(`${b ? "OK  " : "FEHL"} ${n}${i != null ? " – " + i : ""}`); };
-const ERWARTET = 21;
+const ERWARTET = 25;
 function fenster(start) {
   const dom = new JSDOM(`<!doctype html><body></body>`, { runScripts: "outside-only", pretendToBeVisual: true, url: "http://localhost/" });
   const w = dom.window; w.ResizeObserver = class { observe() {} disconnect() {} };
@@ -104,6 +104,24 @@ function zStunden(von, bis, kwh, luecke) { const m = new Map(); let s = 0; for (
     ok("Kosten: laufender Monat bis gestern verglichen (+10 %)", /↑ 10 %/.test(z[0]) && /bis gestern/.test(z[0]), z[0]);
     ok("Kosten: November +10 % zum Vorjahresmonat", /↑ 10 %/.test(z[1]) && /Nov\. 25/.test(z[1]), z[1]);
     ok("Kosten: Oktober mit fehlendem Tag sichtbar, kein Prozentwert", /1 Tag ohne Daten/.test(z[2]) && /Vergleich unvollständig/.test(z[2]), z[2]);
+  }
+  /* ---------- 1.2.1: Attribut-Kachel öffnet das Attribut, nicht nur die Entität ---------- */
+  {
+    const now = L(2026, 11, 16, 18), w = fenster(now);
+    const verlauf = [10, 12, null, 15].map((x, i) => ({ s: x == null ? "unavailable" : "616", lu: (now - (4 - i) * 864e5) / 1000, a: x == null ? {} : { stufe_60_mb: x, erstellt: "2026-12-15" } }));
+    const ws = async (m) => (m.type === "history/history_during_period" ? { "sensor.g": verlauf } : {});
+    const h = { states: { "sensor.g": { state: "616", attributes: { friendly_name: "LZS Größe", stufe_60_mb: 15, erstellt: "2026-12-15" } } }, callWS: ws, connection: {} };
+    const el = await karte(w, { modules: [{ type: "tiles", tiles: [{ entity: "sensor.g", format: "attr", attribute: "stufe_60_mb", name: "Stunde · ab 30 T" }, { entity: "sensor.g", format: "state", name: "Gesamt" }] }] }, h);
+    let mehr = null; w.document.addEventListener("hass-more-info", (e) => { mehr = e.detail.entityId; });
+    const kach = modRoot(el).querySelectorAll(".tile");
+    klick(w, kach[0]); await warte(50);
+    const ap = el.shadowRoot.querySelector(".ap");
+    ok("Attribut-Kachel öffnet Attribut-Fenster statt Entität", !!ap && mehr === null && /15/.test(txt(ap.querySelector(".apv"))), ap ? txt(ap.querySelector(".apv")) : "kein Fenster");
+    ok("Attribut-Fenster zeigt Verlauf mit Lücke (2 Abschnitte)", !!ap && (ap.querySelector("path").getAttribute("d").match(/M/g) || []).length === 2);
+    klick(w, ap.querySelector("[data-m]")); await tick();
+    ok("Knopf „Entität öffnen“ öffnet die Entität", mehr === "sensor.g" && !el.shadowRoot.querySelector(".ap"));
+    mehr = null; klick(w, kach[1]); await tick();
+    ok("Zustands-Kachel öffnet weiterhin die Entität", mehr === "sensor.g" && !el.shadowRoot.querySelector(".ap"));
   }
   const n = ergebnisse.filter(Boolean).length;
   console.log(`\n${n}/${ergebnisse.length} bestanden (erwartet ${ERWARTET} Prüfungen)`);

@@ -11,8 +11,11 @@ Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https
 - **Verbrauchs-Heatmap** (`verbrauch-heatmap`, neues Paket `energie-atlas-kosten`): Jahre × Monate aus der Langzeitstatistik eines Zählers, Farbe nach Verbrauch (gemeinsame Skala oder je Jahr), laufender Monat schraffiert, Monate ohne Daten grau, Jahre ohne Daten werden weggelassen. Einstellbar: Anzahl Jahre oder alle verfügbaren, Farbe, optional Preis. Monat antippen zeigt Wert (und Kosten) im Kopf.
 - **Kostenüberblick** (`kosten-ueberblick`): Liste der letzten Monate mit Verbrauch, Kosten (Arbeitspreis, optional Grundpreis; laufender Monat anteilig) und Veränderung zum Vorjahresmonat oder Vormonat. Der laufende Monat wird nur über volle Tage (1. bis gestern) mit denselben Tagen des Vergleichsmonats verglichen – keine Hochrechnung. Tage ohne Statistik werden angezeigt; ist ein Monat unvollständig, gibt es keinen Prozentwert („Vergleich unvollständig“).
 
+### Behoben (Nachtrag 16.12., Attribut-Kacheln)
+- **Attribut-Kacheln öffnen das Attribut:** Ein Klick auf eine Kachel im Format „Attribut“ (z. B. „Stunde · ab 30 T“, „SQL-Schema“, „erstellt“) öffnete das HA-Detailfenster der Entität, das nur deren Zustand zeigt (z. B. immer „0.1.42“). Jetzt öffnet sich ein eigenes Fenster mit dem Attribut: angezeigter Wert, Verlauf der letzten 7 Tage (Zahlen als Stufenlinie mit Lücken, sonst die letzten Änderungen) und ein Knopf „Entität öffnen“. Das Fenster liegt im Zusatz-Paket `energie-atlas-kosten` (1.1), weil die Basis-Ressource in HA sonst die Größengrenze von 128 KB überschreitet; ohne das Paket bleibt es beim Detailfenster. Test: `card_test7.js` Nr. 22–25 (gegen den ersten 1.3.0-Stand: rot).
+
 ### Tests
-- `tests/card_test7.js` (21 Prüfungen): Legende im Graph und in einem Themen-Modul, Heatmap, Kostenüberblick. Gegen 1.2.2: rot.
+- `tests/card_test7.js` (25 Prüfungen): Legende im Graph und in einem Themen-Modul, Heatmap, Kostenüberblick. Gegen 1.2.2: rot.
 
 ## [1.2.2] – 2026-12-15
 

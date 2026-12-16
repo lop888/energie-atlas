@@ -674,7 +674,7 @@ class TilesMod {
     const html = (this.c.tiles || []).map((t) => {
       const r = tileVal(h, t, this), col = tileCol(t, r), blink = t.color === "onoff" && r.metric === 0;
       if (r.text === "…") laedt = true;
-      return `<div class="tile${blink ? " blink" : ""}" data-e="${esc(t.entity)}" title="${esc(t.name)}"${kd(t)}>
+      return `<div class="tile${blink ? " blink" : ""}" data-e="${esc(t.entity)}"${t.format === "attr" && t.attribute ? ` data-a="${esc(t.attribute)}"` : ""} title="${esc(t.name)}"${kd(t)}>
         <ha-icon icon="${esc(t.icon || "mdi:information-outline")}" style="color:${col}"></ha-icon>
         <div class="tn">${esc(t.name)}</div><div class="tv num">${esc(r.text)}</div></div>`;
     }).join("");
@@ -1278,6 +1278,7 @@ class EnergieAtlas extends HTMLElement {
       this.attachShadow({ mode: "open" });
       this.shadowRoot.addEventListener("click", (ev) => {
         const el = ev.composedPath().find((x) => x && x.dataset && x.dataset.e);
+        if (el && el.dataset.a && REG.util.attrFenster) { REG.util.attrFenster(this, el.dataset.e, el.dataset.a, el.title, (el.querySelector(".tv") || {}).textContent); return; }   /* v1.2.1: Attribut-Kachel zeigt das Attribut (Fenster im Zusatz-Paket) */
         if (el) this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: el.dataset.e }, bubbles: true, composed: true }));
       });
     }
@@ -1796,7 +1797,8 @@ customElements.whenDefined("energie-atlas").then(() => {
 })();
 
 /* ===== energie-atlas-kosten ===== */
-/* energie-atlas-kosten v1.0 (16.12.2026) – Teil von Energie-Atlas: Verbrauchs-Heatmap (Jahre × Monate) und Kostenüberblick je Monat.
+/* energie-atlas-kosten v1.1 (16.12.2026) – Teil von Energie-Atlas: Verbrauchs-Heatmap (Jahre × Monate), Kostenüberblick je Monat,
+ * Fenster für Attribut-Kacheln (Wert + Verlauf 7 Tage).
  * Eigenes Paket, damit die Basis-Ressource in HA unter der Größengrenze für Inline-Ressourcen bleibt. Braucht die Basis ab 1.2.0. */
 customElements.whenDefined("energie-atlas").then(() => {
 const REG = window.energieAtlas;
@@ -1975,6 +1977,54 @@ class KostenMod extends GlassBase {
       <div class="sub">${fuss}${this._err ? ` · <span class="bad">Aktualisierung fehlgeschlagen – letzter Stand</span>` : ""}</div>`;
   }
 }
+/* v1.2.1 (Paket 1.1): Fenster fuer Attribut-Kacheln des Kerns (REG.util.attrFenster) */
+const AP_CSS = `
+  .ap { position:fixed; inset:0; z-index:20; background:rgba(0,0,0,.3); display:flex; align-items:center; justify-content:center; }
+  .apb { background:var(--card-background-color,#fff); color:var(--primary-text-color,#000); border-radius:14px; padding:14px 16px; width:min(92vw,420px); box-shadow:0 8px 30px rgba(0,0,0,.3); }
+  .aph { display:flex; justify-content:space-between; font-size:16px; } .aph span, .apf span { cursor:pointer; } .aps { font-size:12px; opacity:.7; margin:2px 0 8px; }
+  .apv { font-size:24px; font-weight:700; word-break:break-word; margin-bottom:8px; } .apl { display:flex; justify-content:space-between; font-size:11px; opacity:.7; }
+  .apr { display:flex; justify-content:space-between; gap:12px; font-size:13px; padding:2px 0; } .apf { text-align:right; margin-top:10px; font-size:13px; color:var(--primary-color,#03a9f4); }
+`;
+/* v1.2.1: Fenster fuer Attribut-Kacheln – das Detailfenster von HA zeigt nur den Zustand der Entitaet, nicht das Attribut.
+   Zeigt Wert und Verlauf der letzten 7 Tage (Zahl: Stufenlinie, sonst letzte Aenderungen); Luecken bleiben Luecken. */
+async function attrFenster(card, id, a, name, anzeige) {
+  const h = card._hass, sr = card.shadowRoot; if (!h || !sr) return;
+  sr.querySelectorAll(".ap").forEach((x) => x.remove());
+  if (!sr.querySelector("style.apcss")) { const st = document.createElement("style"); st.className = "apcss"; st.textContent = AP_CSS; sr.appendChild(st); }
+  const s = h.states[id], txt = (v) => (v == null ? "–" : esc(typeof v === "object" ? JSON.stringify(v) : String(v))), v0 = s ? s.attributes[a] : null;
+  const d = document.createElement("div"); d.className = "ap";
+  d.innerHTML = `<div class="apb"><div class="aph"><b>${esc(name || a)}</b><span data-x="1">✕</span></div><div class="aps">${esc((s && s.attributes.friendly_name) || id)} · Attribut „${esc(a)}“</div>
+    <div class="apv num">${anzeige ? esc(anzeige) : txt(v0)}</div><div class="apg"><div class="ld">Lade Verlauf…</div></div><div class="apf"><span data-m="1">Entität öffnen</span></div></div>`;
+  d.addEventListener("click", (ev) => { ev.stopPropagation(); const p = ev.composedPath(), hat = (k) => p.some((x) => x && x.dataset && x.dataset[k]);
+    if (p[0] === d || hat("x")) d.remove();
+    else if (hat("m")) { d.remove(); card.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true })); } });
+  sr.appendChild(d);
+  const g = d.querySelector(".apg");
+  try {
+    const t1 = Date.now(), t0 = t1 - 7 * 864e5;
+    const r = await h.callWS({ type: "history/history_during_period", start_time: new Date(t0).toISOString(), end_time: new Date(t1).toISOString(), entity_ids: [id], minimal_response: false, no_attributes: false, significant_changes_only: false });
+    const pts = []; let vor;
+    for (const p of (r && r[id]) || []) {
+      const t = p.lu != null ? p.lu * 1000 : Date.parse(p.last_updated || p.last_changed), at = p.a || p.attributes, x = at ? at[a] : undefined, k = x === undefined ? "\u0000" : JSON.stringify(x);
+      if (k === vor) continue; vor = k; pts.push({ t, x, v: x == null ? null : parseFloat(x) });
+    }
+    const z = pts.filter((q) => q.v != null && !isNaN(q.v));
+    if (z.length >= 2 && z.length === pts.filter((q) => q.x != null).length) {
+      const W = 300, H = 70, lo = Math.min(...z.map((q) => q.v)), hi = Math.max(...z.map((q) => q.v)), sp = hi - lo || 1;
+      const X = (t) => (((Math.max(t, t0) - t0) / (t1 - t0)) * W).toFixed(1), Y = (v) => (H - 4 - ((v - lo) / sp) * (H - 8)).toFixed(1);
+      let path = "", an = false;
+      pts.forEach((q, i) => { const tn = i + 1 < pts.length ? pts[i + 1].t : t1; if (q.v == null || isNaN(q.v)) { an = false; return; } path += `${an ? "L" : "M"}${X(q.t)},${Y(q.v)}L${X(tn)},${Y(q.v)}`; an = true; });
+      g.innerHTML = `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:${H}px"><path d="${path}" fill="none" stroke="var(--ea-akzent,#000080)" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+        <div class="apl"><span>7 Tage · min ${fmt(lo)}</span><span>max ${fmt(hi)}</span></div>`;
+    } else {
+      const zt = (t) => new Date(t).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+      g.innerHTML = pts.length > 1 ? `<div class="apl" style="display:block">Änderungen in 7 Tagen:</div>${pts.slice(-6).reverse().map((q) => `<div class="apr"><span>${zt(q.t)}</span><b>${q.x === undefined ? "nicht verfügbar" : txt(q.x)}</b></div>`).join("")}`
+        : `<div class="apl" style="display:block">In den letzten 7 Tagen unverändert.</div>`;
+    }
+  } catch (e) { g.innerHTML = `<div class="err">Verlauf nicht abrufbar: ${esc(e.message || e)}</div>`; }
+}
+
+REG.util.attrFenster = attrFenster;
 REG.modules["verbrauch-heatmap"] = HeatMod;
 REG.modules["kosten-ueberblick"] = KostenMod;
 const ZAEHLER_E = { entity: { filter: [{ domain: "sensor", device_class: ["energy", "gas", "water"] }, { domain: "sensor" }] } };
