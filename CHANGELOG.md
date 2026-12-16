@@ -2,6 +2,18 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.3.0] – 2026-12-16
+
+### Neu
+- **Klickbare Legende in allen Diagrammen:** Ein Klick auf einen Legenden-Eintrag blendet die Linie (bzw. Reihe, Jahr, Gerät) aus oder wieder ein; die Skala rechnet ohne sie neu, Tooltips zeigen nur sichtbare Linien, im Verlaufsgraph folgen Kopfwert, Min/Max und Einheit der ersten sichtbaren Linie. Mindestens eine Linie bleibt immer sichtbar. Der Zustand wird je Browser gemerkt.
+  - Gemeinsamer Kern `REG.util.leg` (Verlaufsgraph und `GlassBase`), angeschlossen: Energie (Verlauf, 12 Monate), Strom (Monate je Jahr), Solar (Tagesverlauf inkl. SoC), Wechselrichter (Tagesverlauf), Sigenergy (Strings, Batterie: Laden/Entladen/SoC, letzte Tage), Marstek (alle Diagramme), Wasser & Gas (kumulierte Jahreskurve inkl. Hochrechnung), Wetter (Innen/Außen), Aquarium (Leistung, Energie je Tag), Netzwerk (Download/Upload), Allrounder (gestapelte Fläche).
+  - Optionen: Verlaufsgraph `legende_fest` (Legende nicht klickbar, Klick wie bisher) und je Linie `hidden` (beim Laden ausgeblendet); Themen-Module über das Anzeige-Paket `legende_fest` und `legende_aus` („Name1, Name2“).
+- **Verbrauchs-Heatmap** (`verbrauch-heatmap`, neues Paket `energie-atlas-kosten`): Jahre × Monate aus der Langzeitstatistik eines Zählers, Farbe nach Verbrauch (gemeinsame Skala oder je Jahr), laufender Monat schraffiert, Monate ohne Daten grau, Jahre ohne Daten werden weggelassen. Einstellbar: Anzahl Jahre oder alle verfügbaren, Farbe, optional Preis. Monat antippen zeigt Wert (und Kosten) im Kopf.
+- **Kostenüberblick** (`kosten-ueberblick`): Liste der letzten Monate mit Verbrauch, Kosten (Arbeitspreis, optional Grundpreis; laufender Monat anteilig) und Veränderung zum Vorjahresmonat oder Vormonat. Der laufende Monat wird nur über volle Tage (1. bis gestern) mit denselben Tagen des Vergleichsmonats verglichen – keine Hochrechnung. Tage ohne Statistik werden angezeigt; ist ein Monat unvollständig, gibt es keinen Prozentwert („Vergleich unvollständig“).
+
+### Tests
+- `tests/card_test7.js` (21 Prüfungen): Legende im Graph und in einem Themen-Modul, Heatmap, Kostenüberblick. Gegen 1.2.2: rot.
+
 ## [1.2.2] – 2026-12-15
 
 Nachprüfung 15.12.2026 (unabhängige KI-Prüfung, Stand 1.2.1).

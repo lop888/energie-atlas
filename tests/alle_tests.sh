@@ -15,6 +15,7 @@ lauf card_test3.js "$BUNDLE"
 lauf card_test4.js "$BUNDLE"
 lauf card_test5.js "$BUNDLE"
 lauf card_test6.js "$BUNDLE"
+lauf card_test7.js "$BUNDLE"
 lauf smoke_test.js "$BUNDLE"
 if [ -n "$KW" ]; then lauf kw_test.js "$BUNDLE" "$KW"; else echo "== kw_test.js übersprungen (kein Kaltwasser-Paket angegeben)"; fi
 exit $fehler

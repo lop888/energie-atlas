@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.2.2 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.3.0 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -615,6 +615,7 @@ const CSS = `
   .mm span { opacity:.8; }
   .lg { display:flex; justify-content:center; gap:16px; flex-wrap:wrap; font-size:13px; margin:6px 0 2px; }
   .lg i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; }
+  [data-li] { cursor:pointer; user-select:none; -webkit-tap-highlight-color:transparent; } [data-li].off { opacity:.38; text-decoration:line-through; }
   .sv { margin-top:4px; }
   svg.gs { display:block; width:100%; }
   .sc { position:absolute; font-size:10px; opacity:.6; background:rgba(var(--ea-rgb,255,255,255),.55); border-radius:3px; padding:0 2px; pointer-events:none; }
@@ -761,18 +762,62 @@ class GaugesMod {
 const GSTYLES = [["line", "Linie"], ["area", "Fläche"], ["step", "Stufen (Linie)"], ["step_area", "Stufen (Fläche)"], ["bar", "Balken (nebeneinander)"],
   ["stack_area", "Fläche gestapelt"], ["stack_bar", "Balken gestapelt"], ["points", "Punkte"], ["band", "Min/Max-Band + Mittelwert"]];
 const GRAPH_MAX_PUNKTE = 10000;
+/* v1.2.0: klickbare Legende – gemeinsam fuer Verlaufsgraph und alle Themen-Module.
+   Klick auf einen Legenden-Eintrag blendet die Linie aus/ein, die Skala rechnet ohne sie neu; gemerkt je Browser.
+   Konfig: legende_fest = Legende nicht klickbar (Klick wie bisher); je Linie hidden bzw. legende_aus = "Name1, Name2" = beim Laden ausgeblendet.
+   Mindestens eine Linie bleibt immer sichtbar. */
+const LEG = {
+  css: `[data-li] { cursor:pointer; user-select:none; -webkit-tap-highlight-color:transparent; } [data-li].off { opacity:.38; text-decoration:line-through; }`,
+  an: (c) => !(c && c.legende_fest),
+  liste: (c) => String((c && c.legende_aus) || "").split(/[,;]/).map((x) => x.trim().toLowerCase()).filter(Boolean),
+  init(o, c, names, vorgabe) {
+    names = names.map((x) => String(x == null ? "" : x));
+    const la = LEG.liste(c), vor = names.map((nm, i) => !!(vorgabe && vorgabe[i]) || la.includes(nm.trim().toLowerCase()));
+    const k = `ea-leg|${(c && c.type) || ""}|${(c && (c.name || c.title || c.titel)) || ""}|${names.join(",")}|${vor.map(Number).join("")}`;
+    if (o._legK !== k) {
+      o._legK = k; o._legN = names.length;
+      const a = new Set(); vor.forEach((x, i) => { if (x) a.add(i); });
+      if (LEG.an(c)) { try { const v = JSON.parse(localStorage.getItem(k) || "null"); if (Array.isArray(v)) { a.clear(); v.forEach((i) => { if (i >= 0 && i < names.length) a.add(i); }); } } catch (e) { /* kein Speicher: Vorgabe */ } }
+      if (a.size >= names.length) a.clear();
+      o._leg = a;
+    }
+    o._legC = c;
+    return o._leg;
+  },
+  aus: (o, i) => !!(o && o._leg && o._leg.has(i)),
+  tog(o, i) {
+    const a = o && o._leg; if (!a || !(i >= 0 && i < o._legN)) return false;
+    if (a.has(i)) a.delete(i); else { if (o._legN - a.size <= 1) return false; a.add(i); }
+    try { localStorage.setItem(o._legK, JSON.stringify([...a])); } catch (e) { /* egal */ }
+    return true;
+  },
+  /* Attribute fuer einen Legenden-Eintrag; alt = bisherige Attribute (z. B. Klick oeffnet Details), wenn nicht klickbar */
+  attr: (o, i, alt) => (o && o._legN > 1 && LEG.an(o._legC) ? ` data-li="${i}"${LEG.aus(o, i) ? ' class="off"' : ""}` : alt || ""),
+  /* Klick-Delegation: liefert true, wenn der Klick ein Legenden-Eintrag war */
+  klick(o, e, neu) {
+    const li = e.composedPath().find((x) => x && x.dataset && x.dataset.li != null);
+    if (!li) return false;
+    e.stopPropagation(); if (e.stopImmediatePropagation) e.stopImmediatePropagation();
+    if (LEG.tog(o, Number(li.dataset.li))) neu();
+    return true;
+  },
+};
+
 class GraphMod {
   constructor(c, el, ctx) {
     this.c = c; this.ds = (ctx && ctx.ds) || {}; this.at = 0; this.loading = false; this.data = null; this.errMsg = null;
     const ser = this.ser();
-    const lg = ser.length > 1 ? `<div class="lg">${ser.map((s, i) => `<span><i style="background:${esc(s.color || DEFC[i % 4])}"></i>${esc(s.name || s.entity)}${s.axis === "right" ? " ▸" : ""}</span>`).join("")}</div>` : "";
+    LEG.init(this, c, ser.map((s) => s.name || s.entity), ser.map((s) => s.hidden));
+    const lg = ser.length > 1 ? `<div class="lg">${this.legHtml()}</div>` : "";
     this.range = c.range || "";
     const RG = resolveRange(this.range);
     const pick = c.range_picker ? `<select class="rp">${c.range ? "" : `<option value="">letzte ${nf(c.hours, 24)} h</option>`}${(RG && !rangeOpts().some(([v]) => v === this.range) ? [[this.range, RG.label], ...rangeOpts()] : rangeOpts()).map(([v, l]) => `<option value="${esc(v)}"${v === this.range ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`
       : RG && !RG.rolling ? `<span class="rl2">${esc(RG.label)}</span>` : "";
     el.innerHTML = `<div class="gr" data-e="${esc(ser[0] ? ser[0].entity : "")}"><div class="gh"><span>${esc(c.name)}</span>${pick}</div>
       <div class="gv"></div><div class="mm"></div>${lg}<div class="sv"><div class="ld">Lade Verlauf…</div></div><div class="qh"></div></div>`;
-    this.gv = el.querySelector(".gv"); this.mm = el.querySelector(".mm"); this.sv = el.querySelector(".sv"); this.qh = el.querySelector(".qh");
+    this.gv = el.querySelector(".gv"); this.mm = el.querySelector(".mm"); this.sv = el.querySelector(".sv"); this.qh = el.querySelector(".qh"); this.lgEl = el.querySelector(".lg");
+    /* v1.2.0: Legende klickbar – Linie aus/ein, Skala und Kopfwert neu */
+    el.addEventListener("click", (e) => LEG.klick(this, e, () => { if (this.lgEl) this.lgEl.innerHTML = this.legHtml(); this._gvs = null; if (this.h) this.hass = this.h; this.draw(); }));
     const sel = el.querySelector(".rp");
     if (sel) {
       sel.addEventListener("click", (e) => e.stopPropagation());
@@ -780,15 +825,18 @@ class GraphMod {
     }
   }
   ser() { return (this.c.series || []).filter((s) => s && s.entity); }
+  legHtml() { return this.ser().map((s, i) => `<span${LEG.attr(this, i)}><i style="background:${esc(s.color || DEFC[i % 4])}"></i>${esc(s.name || s.entity)}${s.axis === "right" ? " ▸" : ""}</span>`).join(""); }
+  /* erste sichtbare Linie: Kopfwert, Min/Max und Einheit folgen ihr */
+  p0() { const n = this.ser().length; for (let i = 0; i < n; i++) if (!LEG.aus(this, i)) return i; return 0; }
   styleOf(s) { return s.style || this.c.style || (this.c.fill === false ? "line" : "area"); }
   unit() {
     if (this.c.unit) return this.c.unit;
-    const s0 = this.ser()[0], st = s0 && this.h && this.h.states[s0.entity];
+    const s0 = this.ser()[this.p0()], st = s0 && this.h && this.h.states[s0.entity];
     return st ? st.attributes.unit_of_measurement || "" : "";
   }
   set hass(h) {
     this.h = h;
-    const s0 = this.ser()[0], st = s0 && h.states[s0.entity], v = st ? parseFloat(st.state) : NaN;
+    const s0 = this.ser()[this.p0()], st = s0 && h.states[s0.entity], v = st ? parseFloat(st.state) : NaN;
     const fac = nf(s0 && s0.factor, nf(this.c.factor, 1));
     const RG = resolveRange(this.range), live = !RG || RG.live;
     if (live && !(s0 && s0.change)) { const gh = isNaN(v) ? `<span class="big">–</span>` : `<span class="big num">${fmt(v * fac, nf(this.c.decimals, 1))}</span><span class="gu">${esc(this.unit())}</span>`; if (gh !== this._gvs) { this._gvs = gh; this.gv.innerHTML = gh; } }
@@ -943,16 +991,16 @@ class GraphMod {
   draw() {
     const g = this.c, sv = this.sv, mm = this.mm;
     if (this.qh) { const q = this.qnote || [], qs = q.map((x) => x.k + x.t).join("|"); if (qs !== this._qs) { this._qs = qs; this.qh.innerHTML = q.map((x) => qIcon(x.k, x.t, x.c)).join(""); this.qh.className = "qh" + (q.some((x) => x.w) ? " w" : ""); } }
-    if (this.errMsg) { const c0 = this.ser()[0], RGx = resolveRange(this.range), liveJetzt = !this.range || (RGx && RGx.live);
+    if (this.errMsg) { const c0 = this.ser()[this.p0()], RGx = resolveRange(this.range), liveJetzt = !this.range || (RGx && RGx.live);
       /* v1.1.7: Live-Wert haengt am aktuellen Zeitraum, nicht an einer frueheren Antwort (vorher "–" beim ersten Fehler trotz gueltiger 42 W); alte Min/Max weg */
       if (!liveJetzt || (c0 && c0.change)) { this._gvs = null; this.gv.innerHTML = `<span class="big">–</span>`; }
       mm.innerHTML = "";
       sv.innerHTML = `<div class="err">Fehler: ${esc(this.errMsg)}</div>`; return; }
     const D = this.data; if (!D) return;
-    const ser = this.ser(), n = D.n;
-    if (!D.series.some((d) => d.v.some((v) => v != null))) {
+    const ser = this.ser(), n = D.n, P0 = this.p0(), vis = (i) => !LEG.aus(this, i);
+    if (!D.series.some((d, i) => vis(i) && d.v.some((v) => v != null))) {
       /* 13.12.2026: Zeitraumwert (Σ/Ø) gehoert zu den Daten - leer = "–"; ein Live-Wert bleibt */
-      if (!D.live || (ser[0] && ser[0].change)) { this._gvs = null; this.gv.innerHTML = `<span class="big">–</span>`; }
+      if (!D.live || (ser[P0] && ser[P0].change)) { this._gvs = null; this.gv.innerHTML = `<span class="big">–</span>`; }
       sv.innerHTML = `<div class="ld">${D.ohne && D.ohne.length ? `kein Verbrauch: keine Verbrauchsstatistik im Zeitraum für ${esc(D.ohne.join(", "))} – Rohstände werden nicht als Verbrauch gerechnet` : "keine Daten im Zeitraum"}</div>`; mm.innerHTML = ""; return;
     }
     const sty = ser.map((s) => this.styleOf(s)), ax = ser.map((s) => (s.axis === "right" ? "r" : "l"));
@@ -961,7 +1009,7 @@ class GraphMod {
     for (const a of ["l", "r"]) for (const kind of ["stack_area", "stack_bar"]) {
       const acc = new Array(n).fill(0);
       ser.forEach((s, i) => {
-        if (ax[i] !== a || sty[i] !== kind) return;
+        if (ax[i] !== a || sty[i] !== kind || !vis(i)) return;
         D.series[i].v.forEach((v, k) => { if (v == null) return; base[i][k] = acc[k]; acc[k] += v; top[i][k] = acc[k]; });
       });
     }
@@ -969,7 +1017,7 @@ class GraphMod {
     for (const a of ["l", "r"]) {
       const vals = [];
       ser.forEach((s, i) => {
-        if (ax[i] !== a) return;
+        if (ax[i] !== a || !vis(i)) return;
         const d = D.series[i];
         if (sty[i].startsWith("stack")) { top[i].forEach((v) => v != null && vals.push(v)); base[i].forEach((v) => v != null && vals.push(v)); }
         else if (sty[i] === "band") { d.lo.forEach((v) => v != null && vals.push(v)); d.hi.forEach((v) => v != null && vals.push(v)); }
@@ -988,10 +1036,10 @@ class GraphMod {
     const Yf = (a) => { const [lo, hi] = rng[a]; return (v) => H - ((v - lo) / (hi - lo)) * H; };
     const uid = Math.random().toString(36).slice(2, 7), f1 = (x) => x.toFixed(1);
     const runs = (arr) => { const r = []; let cur = null; arr.forEach((v, k) => { if (v == null) { if (cur) { r.push(cur); cur = null; } return; } if (!cur) cur = []; cur.push(k); }); if (cur) r.push(cur); return r; };
-    const nBar = ser.filter((s, i) => sty[i] === "bar").length; let barI = 0;
+    const nBar = ser.filter((s, i) => sty[i] === "bar" && vis(i)).length; let barI = 0;
     let defs = "", body = "";
     ser.forEach((s, i) => {
-      if (!rng[ax[i]]) return;
+      if (!rng[ax[i]] || !vis(i)) return;
       const col = esc(s.color || DEFC[i % 4]), Y = Yf(ax[i]), d = D.series[i], st = sty[i], y0 = Y(Math.min(Math.max(0, rng[ax[i]][0]), rng[ax[i]][1]));
       const gid = `f${uid}_${i}`;
       defs += `<linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity="${i === 0 ? 0.35 : 0.22}"/><stop offset="1" stop-color="${col}" stop-opacity="0.02"/></linearGradient>`;
@@ -1039,7 +1087,7 @@ class GraphMod {
     const dec = nf(g.decimals, 1), scale = g.show_scale || !!rng.r;
     const lab = (a, side) => !rng[a] ? "" : `<span class="sc ${side}" style="top:0">${fmt(rng[a][1], dec)}</span><span class="sc ${side}" style="bottom:0">${fmt(rng[a][0], dec)}</span>`;
     sv.innerHTML = `<div style="position:relative"><svg class="gs" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px"><defs>${defs}</defs>${body}</svg>${scale ? lab("l", "l") + lab("r", "r") : ""}</div>`;
-    const a0 = D.series[0].v; let mi = -1, ma = -1;
+    const a0 = D.series[P0].v; let mi = -1, ma = -1;
     a0.forEach((v, k) => { if (v == null) return; if (mi < 0 || v < a0[mi]) mi = k; if (ma < 0 || v > a0[ma]) ma = k; });
     const u = esc(this.unit());
     const tl = (k) => {
@@ -1050,7 +1098,7 @@ class GraphMod {
       const tm = dt.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
       return D.span > 26 * 3600e3 ? `${dd} ${tm}` : tm;
     };
-    const chg = !!(this.ser()[0] && this.ser()[0].change);
+    const chg = !!(ser[P0] && ser[P0].change);
     if (!D.live || chg) { const ok = a0.filter((x) => x != null), sm = ok.reduce((x, y) => x + y, 0), av = ok.length ? (chg ? sm : sm / ok.length) : null;
       this._gvs = null; this.gv.innerHTML = av == null ? `<span class="big">–</span>` : `<span class="gu" style="margin:0 4px 0 0">${chg ? "Σ" : "Ø"}</span><span class="big num">${fmt(av, dec)}</span><span class="gu">${u}</span>`; }
     mm.innerHTML = mi < 0 ? "" : `<div><b>Min</b><span class="num">${fmt(a0[mi], dec)} ${u}</span><span>${tl(mi)}</span></div>
@@ -1172,9 +1220,10 @@ class GlassBase {
     this.el = el; this._ds = (ctx && ctx.ds) || {};
     this._config = JSON.parse(JSON.stringify({ ...(K.defaults || {}), ...(c || {}) }));
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${K.baseCss}${K.css || ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
+    this.shadowRoot.innerHTML = `<style>${K.baseCss}${K.css || ""}${LEG.css}</style><div class="glass"><div class="load">Lade…</div></div>`;
     guardHTML(this.shadowRoot.querySelector(".glass"));
-    this.shadowRoot.addEventListener("click", (e) => this._click(e));
+    /* v1.2.0: Legenden-Klick vor dem Modul-Klick (der sonst z. B. Details oeffnet) */
+    this.shadowRoot.addEventListener("click", (e) => { if (!LEG.klick(this, e, () => this._legNeu())) this._click(e); });
     this._dirty = true; this._at = 0;
     if (window.ResizeObserver) {
       this._ro = new ResizeObserver((e) => {
@@ -1196,6 +1245,8 @@ class GlassBase {
   $(id) { return this.shadowRoot.getElementById(id); }
   _click() {}
   _draw() {}
+  /* v1.2.0: nach Legenden-Klick neu zeichnen (Module mit eigenem Zeichenweg ueberschreiben das) */
+  _legNeu() { this._dirty = true; this._sig = null; if (this.box) this.box.__same = false; this._update(true); }
   _update(force) {
     if (!this._hass || !this.shadowRoot) return;
     this._last = Date.now();
@@ -1214,7 +1265,7 @@ REG.resolveRange = resolveRange;
 /* v0.20: has(v) = Feld gesetzt (nicht leer) -> Pakete blenden Elemente mit leerem optionalem Feld aus; REG.req[type] = Pflichtfelder fuer den Editor */
 const has = (v) => v != null && v !== "" && !(Array.isArray(v) && !v.length);
 REG.req = REG.req || {};
-REG.util = { esc, nf, fmt, pct, rgbOf, resolveRange, rangeOpts, parseSeg, guardHTML, GlassBase, has };
+REG.util = { esc, nf, fmt, pct, rgbOf, resolveRange, rangeOpts, parseSeg, guardHTML, GlassBase, has, leg: LEG };
 const MODS = { tiles: TilesMod, gauges: GaugesMod, graph: GraphMod, matrix: MatrixMod, batteries: BatteriesMod };
 
 class EnergieAtlas extends HTMLElement {
@@ -1331,12 +1382,13 @@ const GRAPH_F = [HALF, fld("name", "Titel", TXT), fld("range", "Zeitraum", RSEL(
   fld("hours", "Stunden (wenn kein Zeitraum gewählt)", NUM(1, 720)), fld("points_per_hour", "Punkte pro Stunde (bis 48 h)", NUM(1, 12)),
   fld("height", "Höhe (px)", NUM(30, 300)), fld("style", "Darstellung", SEL(GSTYLES)), fld("show_scale", "Skala (Min/Max der Achse) anzeigen", BOOL), fld("decimals", "Nachkommastellen", NUM(0, 4)),
   fld("period", "Raster", SEL([["", "automatisch"], ["hour", "Stunde"], ["day", "Tag"]])),
-  fld("unit", "Einheit (leer = von der Entität)", TXT), fld("factor", "Faktor für alle Linien (z.B. 0,001 für MB→GB)", ANY)];
+  fld("unit", "Einheit (leer = von der Entität)", TXT), fld("factor", "Faktor für alle Linien (z.B. 0,001 für MB→GB)", ANY),
+  fld("legende_fest", "Legende nicht klickbar (sonst blendet ein Klick die Linie aus/ein)", BOOL)];
 const SERIES_F = [fld("entity", "Entität", ENT), fld("name", "Name in der Legende (leer = Entität)", TXT), fld("color", "Farbe", COLOR),
   fld("style", "Darstellung dieser Linie", SEL([["", "wie Graph"], ...GSTYLES])), fld("axis", "Y-Achse", SEL([["left", "links"], ["right", "rechts (eigene Skala)"]])),
   fld("quelle", "Datenquelle", SEL([["intern", "intern (Home Assistant)"], ["extern", "extern (DB-Server, siehe Kopf „Datenquelle“)"]])),
   fld("change", "Verbrauch je Abschnitt (Zähler, statt Stand)", BOOL), fld("cap", "höchstens (z.B. Sockel)", ANY), fld("over", "nur Anteil über (z.B. Rest über Sockel)", ANY),
-  fld("factor", "Faktor nur für diese Linie (leer = wie oben)", ANY)];
+  fld("factor", "Faktor nur für diese Linie (leer = wie oben)", ANY), fld("hidden", "Beim Laden ausgeblendet (per Legende einblendbar)", BOOL)];
 const FMT_F = [fld("unit", "Einheit (leer = von Entität, auto = Wh/kWh automatisch)", TXT), fld("decimals", "Nachkommastellen", NUM(0, 4)), fld("factor", "Faktor (z.B. 1000 für kWh→Wh)", ANY)];
 /* v0.20: Pflichtfelder der Kern-Module; Pakete tragen ihre in REG.req[type] ein (Liste von Namen oder { name: true | (daten) => bool }) oder setzen required: true im Feld */
 const CORE_REQ = { tiles: { entity: (d) => (d && d.format) !== "updates" }, gauges: { entity: true }, graph: { entity: true } };
@@ -1660,6 +1712,12 @@ const F = [
   { name: "fusszeile", label: "Fußzeile ersetzen (leer = Standard)", selector: { text: {} } },
   { name: "fusszeile_aus", label: "Fußzeile ausblenden", selector: { boolean: {} } },
 ];
+/* v1.2.0: klickbare Legende (nur Module mit Diagramm-Legende) */
+const LKEYS = ["legende_fest", "legende_aus"];
+const LF = [
+  { name: "legende_aus", label: "Diagramm: beim Laden ausgeblendet (Namen aus der Legende, mit Komma)", selector: { text: {} } },
+  { name: "legende_fest", label: "Diagramm: Legende nicht klickbar (Klick wie bisher)", selector: { boolean: {} } },
+];
 const hasOv = (m) => m && !CORE.has(m.type) && KEYS.some((k) => m[k] != null && m[k] !== "" && m[k] !== false);
 
 function apply(root, m) {
@@ -1705,7 +1763,7 @@ function watch(el, m) {
 function addFields() {
   for (const [t, e] of Object.entries(REG.editors || {})) {
     if (CORE.has(t) || !e || !Array.isArray(e.fields) || e.__anz) continue;
-    e.fields = [...e.fields.filter((f) => !KEYS.includes(f.name)), ...F];
+    e.fields = [...e.fields.filter((f) => !KEYS.includes(f.name) && !LKEYS.includes(f.name)), ...F, ...LF];
     e.__anz = true;
   }
   REG.labels = REG.labels || {};
@@ -1736,6 +1794,206 @@ customElements.whenDefined("energie-atlas").then(() => {
   REG.ver = (REG.ver || 0) + 1;
 });
 })();
+
+/* ===== energie-atlas-kosten ===== */
+/* energie-atlas-kosten v1.0 (16.12.2026) – Teil von Energie-Atlas: Verbrauchs-Heatmap (Jahre × Monate) und Kostenüberblick je Monat.
+ * Eigenes Paket, damit die Basis-Ressource in HA unter der Größengrenze für Inline-Ressourcen bleibt. Braucht die Basis ab 1.2.0. */
+customElements.whenDefined("energie-atlas").then(() => {
+const REG = window.energieAtlas;
+const { esc, nf, fmt, rgbOf, GlassBase, has } = REG.util;
+const isSet = (v) => has(v);
+const ts = (x) => (typeof x === "number" ? x : Date.parse(x));
+const fld = (name, label, selector) => ({ name, label, selector });
+const TXT = { text: {} }, BOOL = { boolean: {} }, COLOR = { text: { type: "color" } }, ANY = { number: { mode: "box", step: "any" } };
+const NUM = (min, max) => ({ number: { min, max, step: 1, mode: "box" } });
+const SEL = (opts) => ({ select: { mode: "dropdown", options: opts.map(([value, label]) => ({ value, label })) } });
+/* ===================== v1.2.0: Verbrauchs-Heatmap und Kostenueberblick =====================
+   Beide lesen die Aenderungsstatistik (change) eines Zaehlers aus der HA-Langzeitstatistik.
+   Grundsatz wie ueberall: fehlende Daten bleiben sichtbar leer, nichts wird hochgerechnet. */
+const MONK = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
+const zStat = async (h, id, t0, t1, period) => {
+  const r = await h.callWS({ type: "recorder/statistics_during_period", start_time: new Date(t0).toISOString(), end_time: new Date(t1).toISOString(), statistic_ids: [id], period, types: ["change"] });
+  return (r && r[id]) || [];
+};
+const zEinheit = (h, c) => (c.unit ? c.unit : (h && h.states[c.entity] && h.states[c.entity].attributes.unit_of_measurement) || "");
+const zDez = (c, v) => (c.decimals === "" || c.decimals == null ? (Math.abs(v) < 10 ? 2 : Math.abs(v) < 100 ? 1 : 0) : nf(c.decimals, 1));
+const zEuro = (v) => (v == null || isNaN(v) ? "–" : `${fmt(v, 2)} €`);
+const ZCSS = `
+  :host { display:block; }
+  .glass { color:var(--ea-text,var(--primary-text-color,#000)); font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); padding:8px 8px 4px; }
+  .title { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600; min-height:34px; }
+  .title ha-icon { --mdc-icon-size:18px; color:var(--ea-akzent,#000080); flex:none; }
+  .title .tv { margin-left:auto; font-weight:700; font-size:17px; text-align:right; white-space:nowrap; }
+  .title .tv small { display:block; font-size:11px; font-weight:400; opacity:.7; }
+  .sub { font-size:11px; opacity:.65; text-align:center; margin-top:8px; }
+  .bad { color:#a11a1a; }
+  .err { color:#a11a1a; font-size:13px; } .load { opacity:.6; font-size:13px; text-align:center; padding:12px; }
+  .num { font-variant-numeric: tabular-nums; }
+`;
+
+class HeatMod extends GlassBase {
+  static get defaults() { return { entity: "", name: "Verbrauchs-Heatmap", jahre: 4, alle_jahre: false, color: "", preis: "", skala: "gesamt", unit: "", decimals: "" }; }
+  static get throttle() { return 5000; }
+  static get css() {
+    return ZCSS + `
+    .hm { display:grid; grid-template-columns: auto repeat(12, minmax(0,1fr)); gap:4px; margin-top:8px; align-items:center; }
+    .hm .y { font-size:12px; opacity:.8; padding-right:4px; text-align:right; font-variant-numeric: tabular-nums; }
+    .hm .c { height:var(--ch,24px); border-radius:6px; cursor:pointer; box-sizing:border-box; }
+    .hm .c.na { background: rgba(127,127,127,.14); }
+    .hm .c.fut { background:transparent; border:1px dashed rgba(127,127,127,.3); cursor:default; }
+    .hm .c.run { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.6) 0 3px, transparent 3px 7px); }
+    .hm .c.sel { outline:2px solid var(--ea-text,#000); outline-offset:1px; }
+    .hm .m { font-size:11px; opacity:.7; text-align:center; }
+    `;
+  }
+  update() {
+    const c = this._config, tag = new Date().toDateString();
+    if (!isSet(c.entity)) { this.box.innerHTML = `<div class="load">Bitte einen Zähler wählen</div>`; return; }
+    const alle = !!c.alle_jahre, n = alle ? 40 : Math.min(40, Math.max(1, Math.round(nf(c.jahre, 4)))), sig = `${c.entity}|${n}|${tag}`;
+    if (sig !== this._qsig || !this._at || Date.now() - this._at > 30 * 60e3 || (this._err && Date.now() - this._at > 60e3)) {
+      const h = this._hass, y = new Date().getFullYear();
+      this._load(async () => {
+        const rows = await zStat(h, c.entity, new Date(y - n + 1, 0, 1).getTime(), Date.now(), "month");
+        const m = {};
+        for (const r of rows) { if (r.change == null) continue; const d = new Date(ts(r.start) + 12 * 3600e3); m[`${d.getFullYear()}-${d.getMonth()}`] = Math.max(0, r.change); }
+        this._m = m; this._y0 = y - n + 1; this._qsig = sig;
+      });
+      if (!this._m) return;
+    }
+    this._draw();
+  }
+  _click(e) {
+    const k = e.composedPath().find((x) => x && x.dataset && x.dataset.k);
+    if (k) { this._sel = k.dataset.k; this._draw(); }
+  }
+  _draw() {
+    if (!this._m) { if (this._err) this.box.innerHTML = `<div class="err">Fehler: ${esc(this._err)}</div>`; return; }
+    const c = this._config, h = this._hass, now = new Date(), y = now.getFullYear(), mo = now.getMonth(), unit = zEinheit(h, c);
+    const hat = (yy) => MONK.some((_, mm) => this._m[`${yy}-${mm}`] != null);
+    const years = []; for (let yy = y; yy >= this._y0; yy--) if (yy === y || hat(yy)) years.push(yy);
+    /* Farbe: gemeinsame Skala ueber alle gezeigten Monate oder je Jahr */
+    const voll = (yy, mm) => !(yy === y && mm === mo);
+    const maxOf = (ys) => Math.max(1e-9, ...ys.flatMap((yy) => MONK.map((_, mm) => this._m[`${yy}-${mm}`]).filter((v, mm) => v != null && voll(yy, mm))));
+    const maxAll = maxOf(years), rgb = rgbOf(c.color) || "67,160,71", preis = nf(c.preis, null);
+    if (!this._sel || !/^\d+-\d+$/.test(this._sel)) this._sel = `${y}-${mo}`;
+    let g = "";
+    for (const yy of years) {
+      const mx = c.skala === "jahr" ? maxOf([yy]) : maxAll;
+      g += `<div class="y">${yy}</div>`;
+      MONK.forEach((mn, mm) => {
+        const k = `${yy}-${mm}`, v = this._m[k], fut = yy > y || (yy === y && mm > mo), run = yy === y && mm === mo, sel = this._sel === k ? " sel" : "";
+        if (fut) { g += `<div class="c fut" title="${mn} ${yy}: noch nicht erreicht"></div>`; return; }
+        if (v == null) { g += `<div class="c na${run ? " run" : ""}${sel}" data-k="${k}" title="${mn} ${yy}: keine Daten"></div>`; return; }
+        const a = (0.15 + 0.85 * Math.min(1, v / mx)).toFixed(2);
+        g += `<div class="c${run ? " run" : ""}${sel}" data-k="${k}" style="background-color:rgba(${rgb},${a})" title="${mn} ${yy}${run ? " (läuft)" : ""}: ${fmt(v, zDez(c, v))} ${esc(unit)}${preis != null ? ` · ${zEuro(v * preis)}` : ""}"></div>`;
+      });
+    }
+    const breite = this._w || this.el.clientWidth || 600, schmal = breite < 420, ch = Math.round(Math.max(14, Math.min(30, (breite - 60) / 12 - 4)));
+    g += `<div></div>${MONK.map((mn) => `<div class="m">${schmal ? mn.charAt(0) : mn}</div>`).join("")}`;
+    const [sy, sm] = this._sel.split("-").map(Number), sv = this._m[this._sel], srun = sy === y && sm === mo;
+    const kopf = sv == null ? `<span class="num">– ${esc(unit)}</span><small>${MONK[sm]} ${sy}: keine Daten</small>`
+      : `<span class="num">${fmt(sv, zDez(c, sv))} ${esc(unit)}</span><small>${MONK[sm]} ${sy}${srun ? " · läuft" : ""}${preis != null ? ` · ${zEuro(sv * preis)}` : ""}</small>`;
+    this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:calendar-month-outline"></ha-icon>${esc(c.name || "")}<div class="tv">${kopf}</div></div>
+      <div class="hm" style="--ch:${ch}px">${g}</div>
+      <div class="sub">Dunkler = mehr Verbrauch${c.skala === "jahr" ? " (Skala je Jahr)" : ""} · schraffiert = laufender Monat · grau = keine Daten · Monat antippen zeigt den Wert${this._err ? ` · <span class="bad">Aktualisierung fehlgeschlagen – letzter Stand</span>` : ""}</div>`;
+  }
+}
+
+class KostenMod extends GlassBase {
+  static get defaults() { return { entity: "", name: "Kostenüberblick", monate: 12, preis: "", grundpreis: "", vergleich: "vorjahr", mehr_ist_gut: false, unit: "", decimals: "" }; }
+  static get throttle() { return 5000; }
+  static get css() {
+    return ZCSS + `
+    .kl { display:flex; flex-direction:column; gap:6px; margin-top:6px; }
+    .kr { display:grid; grid-template-columns: 76px 150px minmax(40px,1fr) 110px; gap:10px; align-items:center; padding:8px 10px; border-radius:12px;
+      background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.2)); }
+    .km { font-weight:700; font-size:15px; white-space:nowrap; } .km small, .kp small, .kv small { display:block; font-size:11px; font-weight:400; opacity:.7; }
+    .kp { font-size:13px; font-weight:600; white-space:nowrap; } .kp.mehr { color:#c62828; } .kp.weniger { color:#2e7d32; } .kp.gut.mehr { color:#2e7d32; } .kp.gut.weniger { color:#c62828; }
+    .kb { height:8px; border-radius:4px; background: var(--ea-tr,rgba(0,0,0,0.10)); overflow:hidden; }
+    .kb i { display:block; height:100%; background: var(--ea-akzent,#000080); opacity:.75; }
+    .kb i.run { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.6) 0 3px, transparent 3px 7px); }
+    .kv { text-align:right; font-weight:700; white-space:nowrap; }
+    @media (max-width: 560px) { .kr { grid-template-columns: 72px 1fr auto; } .kb { display:none; } }
+    `;
+  }
+  update() {
+    const c = this._config, tag = new Date().toDateString();
+    if (!isSet(c.entity)) { this.box.innerHTML = `<div class="load">Bitte einen Zähler wählen</div>`; return; }
+    const n = Math.min(36, Math.max(1, Math.round(nf(c.monate, 12)))), sig = `${c.entity}|${n}|${c.vergleich}|${tag}`;
+    if (sig !== this._qsig || !this._at || Date.now() - this._at > 30 * 60e3 || (this._err && Date.now() - this._at > 60e3)) {
+      const h = this._hass, now = new Date();
+      this._load(async () => {
+        const zur = c.vergleich === "vormonat" ? 1 : 12;
+        const rows = await zStat(h, c.entity, new Date(now.getFullYear(), now.getMonth() - (n - 1) - zur, 1).getTime(), Date.now(), "day");
+        const d = {};
+        for (const r of rows) { if (r.change == null) continue; const x = new Date(ts(r.start) + 12 * 3600e3); d[`${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`] = Math.max(0, r.change); }
+        this._d = d; this._n = n; this._qsig = sig;
+      });
+      if (!this._d) return;
+    }
+    this._draw();
+  }
+  /* Summe eines Monats ueber die Tage 1..bis (bis = null: ganzer Monat); fehl = Tage ohne Statistik */
+  _monat(yy, mm, bis) {
+    const tage = new Date(yy, mm + 1, 0).getDate(), b = bis == null ? tage : Math.min(bis, tage);
+    let s = 0, da = 0, fehl = 0;
+    for (let t = 1; t <= b; t++) { const v = this._d[`${yy}-${mm}-${t}`]; if (v == null) fehl++; else { s += v; da++; } }
+    return { s: da ? s : null, fehl, tage };
+  }
+  _draw() {
+    if (!this._d) { if (this._err) this.box.innerHTML = `<div class="err">Fehler: ${esc(this._err)}</div>`; return; }
+    const c = this._config, h = this._hass, now = new Date(), y = now.getFullYear(), mo = now.getMonth(), heute = now.getDate(), unit = zEinheit(h, c);
+    const preis = nf(c.preis, null), grund = nf(c.grundpreis, null), vj = c.vergleich !== "vormonat";
+    const rows = [];
+    for (let i = 0; i < this._n; i++) {
+      const dt = new Date(y, mo - i, 1), yy = dt.getFullYear(), mm = dt.getMonth(), run = i === 0;
+      const ges = this._monat(yy, mm, run ? heute : null);
+      const vd = vj ? new Date(yy - 1, mm, 1) : new Date(yy, mm - 1, 1);
+      /* laufender Monat: nur volle Tage 1..gestern gegen dieselben Tage des Vergleichsmonats – keine Hochrechnung */
+      const bis = run ? heute - 1 : null, cur = run ? (bis >= 1 ? this._monat(yy, mm, bis) : null) : ges, cmp = run ? (bis >= 1 ? this._monat(vd.getFullYear(), vd.getMonth(), bis) : null) : this._monat(vd.getFullYear(), vd.getMonth(), null);
+      let pct = null, warum = "";
+      if (!cur || !cmp) warum = run ? "noch kein voller Tag" : "";
+      else if (cmp.s == null) warum = "Vergleich ohne Daten";
+      else if (cmp.fehl || cur.fehl) warum = "Vergleich unvollständig";
+      else if (cmp.s > 0) pct = ((cur.s - cmp.s) / cmp.s) * 100;
+      const anteil = run ? (heute - 1 + (now.getHours() * 60 + now.getMinutes()) / 1440) / ges.tage : 1;
+      const kosten = ges.s == null || preis == null ? null : ges.s * preis + (grund != null ? grund * anteil : 0);
+      rows.push({ yy, mm, run, v: ges.s, fehl: run ? Math.max(0, ges.fehl - (this._d[`${yy}-${mm}-${heute}`] == null ? 1 : 0)) : ges.fehl, pct, warum, kosten, vd });
+    }
+    const mx = Math.max(1e-9, ...rows.filter((r) => r.v != null).map((r) => r.v));
+    const lbl = (yy, mm) => `${MONK[mm]}. ${String(yy).slice(2)}`;
+    const html = rows.map((r) => {
+      const pc = r.pct == null ? `<div class="kp">–<small>${esc(r.warum || "kein Vergleich")}</small></div>`
+        : `<div class="kp ${r.pct >= 0 ? "mehr" : "weniger"}${c.mehr_ist_gut ? " gut" : ""}">${r.pct >= 0 ? "↑" : "↓"} ${fmt(Math.abs(r.pct), 0)} %<small>vs. ${lbl(r.vd.getFullYear(), r.vd.getMonth())}${r.run ? " (bis gestern)" : ""}</small></div>`;
+      const bar = r.v == null ? `<div class="kb"></div>` : `<div class="kb"><i class="${r.run ? "run" : ""}" style="width:${Math.min(100, (r.v / mx) * 100).toFixed(1)}%"></i></div>`;
+      const val = r.v == null ? `<div class="kv">keine Daten</div>` : `<div class="kv num">${fmt(r.v, zDez(c, r.v))} ${esc(unit)}<small>${preis != null ? zEuro(r.kosten) : ""}${r.fehl ? ` <span class="bad">· ${r.fehl} Tag${r.fehl > 1 ? "e" : ""} ohne Daten</span>` : ""}</small></div>`;
+      return `<div class="kr"><div class="km">${lbl(r.yy, r.mm)}${r.run ? "<small>läuft</small>" : ""}</div>${pc}${bar}${val}</div>`;
+    }).join("");
+    const fuss = [preis != null ? `${fmt(preis, 4)} €/${esc(unit || "Einheit")}` : "ohne Preis – Kosten im Editor eintragen", grund != null ? `Grundpreis ${zEuro(grund)}/Monat (laufender Monat anteilig)` : "",
+      `Vergleich mit ${vj ? "Vorjahresmonat" : "Vormonat"}`].filter(Boolean).join(" · ");
+    this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:cash-multiple"></ha-icon>${esc(c.name || "")}</div><div class="kl">${html}</div>
+      <div class="sub">${fuss}${this._err ? ` · <span class="bad">Aktualisierung fehlgeschlagen – letzter Stand</span>` : ""}</div>`;
+  }
+}
+REG.modules["verbrauch-heatmap"] = HeatMod;
+REG.modules["kosten-ueberblick"] = KostenMod;
+const ZAEHLER_E = { entity: { filter: [{ domain: "sensor", device_class: ["energy", "gas", "water"] }, { domain: "sensor" }] } };
+REG.editors["verbrauch-heatmap"] = { label: "Zähler: Verbrauchs-Heatmap (Jahre × Monate)", group: "Zähler & Kosten", groupIcon: "mdi:counter",
+  fields: [fld("name", "Titel", TXT), fld("entity", "Zähler (Zählerstand mit Langzeitstatistik)", ZAEHLER_E), fld("jahre", "Jahre anzeigen", NUM(1, 40)),
+    fld("alle_jahre", "Alle verfügbaren Jahre (statt Anzahl oben)", BOOL), fld("color", "Farbe (leer = grün)", COLOR),
+    fld("skala", "Farbskala", SEL([["gesamt", "gemeinsam über alle Jahre"], ["jahr", "je Jahr"]])), fld("preis", "Preis je Einheit in € (optional, zeigt Kosten)", ANY),
+    fld("unit", "Einheit (leer = vom Zähler)", TXT), fld("decimals", "Nachkommastellen (leer = automatisch)", NUM(0, 4))],
+  blank: () => ({ type: "verbrauch-heatmap", entity: "", jahre: 4 }) };
+REG.editors["kosten-ueberblick"] = { label: "Zähler: Kostenüberblick je Monat", group: "Zähler & Kosten", groupIcon: "mdi:counter",
+  fields: [fld("name", "Titel", TXT), fld("entity", "Zähler (Zählerstand mit Langzeitstatistik)", ZAEHLER_E), fld("monate", "Monate anzeigen", NUM(1, 36)),
+    fld("preis", "Arbeitspreis je Einheit in €", ANY), fld("grundpreis", "Grundpreis je Monat in € (optional)", ANY),
+    fld("vergleich", "Vergleich", SEL([["vorjahr", "mit Vorjahresmonat"], ["vormonat", "mit Vormonat"]])), fld("mehr_ist_gut", "Mehr ist gut (z. B. Einspeisung: ↑ grün)", BOOL),
+    fld("unit", "Einheit (leer = vom Zähler)", TXT), fld("decimals", "Nachkommastellen (leer = automatisch)", NUM(0, 4))],
+  blank: () => ({ type: "kosten-ueberblick", entity: "", monate: 12, vergleich: "vorjahr" }) };
+
+/* bereits gebaute Karten mit diesen Modulen beim naechsten hass neu aufbauen */
+REG.ver = (REG.ver || 0) + 1;
+});
 
 /* ===== energie-atlas-energie ===== */
 /* energie-atlas-energie – Teil von Energie-Atlas */
@@ -2064,9 +2322,11 @@ class Trend extends Base {
     if (this._err) { this.box.innerHTML = `<div class="err">Fehler: ${esc(this._err)}</div>`; return; }
     if (!this._data) return;
     const c = this._config, ser = this._ser, compact = this._compact();
+    /* v1.2.0: Legende klickbar – ausgeblendete Linien zaehlen nicht zur Skala */
+    const L = REG.util.leg; L.init(this, c, ser.map((s) => s.name || s.entity), ser.map((s) => s.hidden)); const vis = (si) => !L.aus(this, si);
     const W = this._width(), H = compact ? 200 : 230;
     const pL = 40, pR = 6, pT = 8, pB = 22, pw = W - pL - pR, ph = H - pT - pB;
-    const vals = this._data.flat().filter((v) => v != null);
+    const vals = this._data.filter((a, si) => vis(si)).flat().filter((v) => v != null);
     let mx = Math.max(500, ...vals), mn = Math.min(0, ...vals);
     const unit = mx - mn > 6000 ? 2000 : mx - mn > 2500 ? 1000 : 500;
     mx = Math.ceil(mx / unit) * unit; mn = Math.floor(mn / unit) * unit;
@@ -2087,13 +2347,14 @@ class Trend extends Base {
       }
     }
     /* Zeitpunkte, an denen keine einzige Serie einen Wert hat, leicht grau hinterlegen */
-    for (let i = 0; i < n; i++) if (this._data.every((a) => a[i] == null)) {
+    for (let i = 0; i < n; i++) if (this._data.every((a, si) => !vis(si) || a[i] == null)) {
       const x0 = i ? (X(i - 1) + X(i)) / 2 : X(0), x1 = i < n - 1 ? (X(i) + X(i + 1)) / 2 : X(i);
       g += `<rect x="${x0.toFixed(1)}" y="${pT}" width="${Math.max(0.5, x1 - x0).toFixed(2)}" height="${ph}" style="fill:var(--ea-text,var(--primary-text-color,#000))" fill-opacity="0.05"/>`;
     }
     let gaps = 0;
     this._data.forEach((arr, si) => {
       const s = ser[si];
+      if (!vis(si)) return;
       let i = 0, line = "", area = "";
       while (i < n) {
         if (arr[i] == null) { i++; continue; }
@@ -2110,7 +2371,7 @@ class Trend extends Base {
     });
     g += `<line id="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-akzent,#000080)" stroke-width="1" stroke-dasharray="3,3" style="display:none"/>`;
     g += `<rect id="hit" x="${pL}" y="${pT}" width="${pw}" height="${ph}" fill="transparent"/>`;
-    const legend = ser.map((s) => `<span class="ent" data-entity="${esc(s.entity)}"><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("");
+    const legend = ser.map((s, si) => `<span${L.attr(this, si, ` class="ent" data-entity="${esc(s.entity)}"`)}><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-bell-curve-cumulative"></ha-icon>Verlauf ${fmtN(Number(c.hours) || 24)} h</div>
       <div class="wrap"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip" id="tip"></div></div>
       <div class="legend">${legend}</div>
@@ -2125,7 +2386,7 @@ class Trend extends Base {
       cx.setAttribute("x1", X(i)); cx.setAttribute("x2", X(i)); cx.style.display = "";
       const d = new Date(this._times[i]);
       tip.innerHTML = `<b>${d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</b>` +
-        ser.map((s, si) => `<div><i style="background:${s.color}"></i>${esc(s.name)}: ${fmtW((this._data[si] || [])[i], !!s.signed)}</div>`).join("");
+        ser.map((s, si) => (vis(si) ? `<div><i style="background:${s.color}"></i>${esc(s.name)}: ${fmtW((this._data[si] || [])[i], !!s.signed)}</div>` : "")).join("");
       tip.style.display = "block";
       const left = (X(i) / W) * r.width;
       tip.style.left = Math.min(r.width - tip.offsetWidth - 4, Math.max(4, left + 10)) + "px";
@@ -2531,8 +2792,10 @@ class Monate extends Base {
       const r = (this._res[id] || []).find((x) => { const d = new Date(new Date(x.start).getTime() + 12 * 3600e3); return d.getFullYear() === m.getFullYear() && d.getMonth() === m.getMonth(); });
       return r && r.change != null ? Math.max(0, r.change) : null;
     });
-    const S = [[c.bezug, C.import, "Bezug"], [c.einspeisung, C.export, "Einspeisung"]].filter((s) => isSet(s[0])).map(([id, col, nm]) => ({ id, col, nm, v: pick(id) }));
-    if (!S.length) { this.box.innerHTML = ""; return; }
+    const SA = [[c.bezug, C.import, "Bezug"], [c.einspeisung, C.export, "Einspeisung"]].filter((s) => isSet(s[0])).map(([id, col, nm]) => ({ id, col, nm, v: pick(id) }));
+    if (!SA.length) { this.box.innerHTML = ""; return; }
+    /* v1.2.0: Legende klickbar – ausgeblendete Reihe weg, Skala neu */
+    const L = REG.util.leg; L.init(this, c, SA.map((s) => s.nm)); const S = SA.filter((s, i) => !L.aus(this, i));
     const mx = Math.max(10, ...S.flatMap((s) => s.v.filter((v) => v != null)));
     const unit = mx > 1500 ? 500 : mx > 400 ? 100 : mx > 100 ? 25 : 5, tmax = Math.ceil(mx / unit) * unit;
     const W = this._width(), H = compact ? 190 : 220;
@@ -2559,7 +2822,7 @@ class Monate extends Base {
     const sum = (a) => a.reduce((x, v) => x + (v || 0), 0);
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:calendar-month"></ha-icon>Letzte ${cnt} Monate</div>
       <svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg>
-      <div class="legend">${S.map((s) => `<span class="ent" data-entity="${esc(s.id)}"><i style="background:${s.col}"></i>${s.nm} ${fmtN(sum(s.v), 0)} kWh${s.v.some((v) => v == null) ? ` <span style="color:#a11a1a" title="Monate ohne Daten zählen in der Summe nicht mit">· ${s.v.filter((v) => v == null).length} Mon. ohne Daten</span>` : ""}</span>`).join("")}</div>
+      <div class="legend">${SA.map((s, si) => `<span${L.attr(this, si, ` class="ent" data-entity="${esc(s.id)}"`)}><i style="background:${s.col}"></i>${s.nm} ${fmtN(sum(s.v), 0)} kWh${s.v.some((v) => v == null) ? ` <span style="color:#a11a1a" title="Monate ohne Daten zählen in der Summe nicht mit">· ${s.v.filter((v) => v == null).length} Mon. ohne Daten</span>` : ""}</span>`).join("")}</div>
       ${missing ? `<div class="sub">– = Monat ohne Statistik</div>` : ""}`;
   }
 }
@@ -2824,8 +3087,10 @@ class Base {
     this._config = { ...defaults, ...(c || {}) };
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="glass"><div class="load">Lade…</div></div>`;
+    this.shadowRoot.innerHTML = `<style>${STYLE}${REG.util.leg ? REG.util.leg.css : ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
     guardHTML(this.shadowRoot.querySelector(".glass"));
+    /* v1.2.0: Legende klickbar */
+    if (REG.util.leg) this.shadowRoot.addEventListener("click", (e) => REG.util.leg.klick(this, e, () => this._render()));
     this._lastRender = 0;
     if (window.ResizeObserver) {
       this._ro = new ResizeObserver((e) => { const w = Math.round(e[0].contentRect.width); if (w > 0 && Math.abs(w - (this._w || 0)) > 16) { this._w = w; this._render(); } });
@@ -2959,11 +3224,13 @@ class JahrMonate extends JahrBase {
       const b = Math.min(new Date(yy, m + 1, 1).getTime(), now.getTime());
       return diff(pts, a, b);
     }));
-    const all = vals.flat().filter((v) => v != null);
+    /* v1.2.0: Legende klickbar – ausgeblendete Jahre weg, Skala neu */
+    const L = REG.util.leg; L.init(this, this._config, years.map(String)); const vis = years.map((_, i) => !L.aus(this, i)), nVis = vis.filter(Boolean).length || 1;
+    const all = vals.filter((_, yi) => vis[yi]).flat().filter((v) => v != null);
     if (!all.length) return `<div class="err">Keine Daten.</div>`;
     const max = Math.max(1, ...all), W = this._width(compact), H = compact ? 210 : 240;
     const pL = compact ? 34 : 44, pB = 24, pT = 8, pR = 4, plotW = W - pL - pR, plotH = H - pT - pB;
-    const step = plotW / 12, gw = step * 0.82, bw = gw / 3;
+    const step = plotW / 12, gw = step * 0.82, bw = gw / nVis;
     const unit = max >= 1000 ? 500 : max >= 200 ? 100 : max >= 50 ? 25 : 5;
     const tmax = Math.ceil(max / unit) * unit, ys = (v) => pT + plotH - (v / tmax) * plotH, fsz = compact ? 10 : 11;
     let g = "";
@@ -2972,8 +3239,10 @@ class JahrMonate extends JahrBase {
       g += `<line x1="${pL}" x2="${W - pR}" y1="${yy}" y2="${yy}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.10"/><text x="${pL - 4}" y="${yy + 4}" text-anchor="end" style="font-size:${fsz}px">${fmt(v, 0)}</text>`;
     }
     years.forEach((yy, yi) => {
+      if (!vis[yi]) return;
+      const slot = vis.slice(0, yi).filter(Boolean).length;
       vals[yi].forEach((v, m) => {
-        const x = pL + step * m + (step - gw) / 2 + yi * bw;
+        const x = pL + step * m + (step - gw) / 2 + slot * bw;
         if (v == null) {
           if (new Date(yy, m, 1).getTime() <= now.getTime()) g += `<text x="${(x + bw / 2).toFixed(1)}" y="${(pT + plotH - 3).toFixed(1)}" text-anchor="middle" style="font-size:9px;opacity:.45"><title>${MON[m]} ${yy}: keine Daten</title>–</text>`;
           return;
@@ -2988,7 +3257,7 @@ class JahrMonate extends JahrBase {
     });
     const sums = vals.map((arr) => arr.reduce((a, v) => a + (v || 0), 0));
     const miss = vals.map((arr, yi) => arr.filter((v, m) => v == null && new Date(years[yi], m, 1).getTime() <= now.getTime()).length);
-    const legend = years.map((yy, i) => `<span><i style="background:rgba(${base},${alphas[i]})"></i>${yy}: ${fmt(sums[i], 0)} kWh${yy === y && !compact ? " (bis heute)" : ""}${miss[i] ? ` <span class="bad" title="Monate ohne Daten zählen in der Summe nicht mit">· ${miss[i]} Mon. ohne Daten</span>` : ""}</span>`).join("");
+    const legend = years.map((yy, i) => `<span${L.attr(this, i)}><i style="background:rgba(${base},${alphas[i]})"></i>${yy}: ${fmt(sums[i], 0)} kWh${yy === y && !compact ? " (bis heute)" : ""}${miss[i] ? ` <span class="bad" title="Monate ohne Daten zählen in der Summe nicht mit">· ${miss[i]} Mon. ohne Daten</span>` : ""}</span>`).join("");
     return `<div class="title"><ha-icon icon="${isB ? "mdi:transmission-tower-import" : "mdi:transmission-tower-export"}"></ha-icon>${isB ? "Bezug 1.8.0" : "Einspeisung 2.8.0"} pro Monat</div>
       <svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet">${g}</svg>
       <div class="legend">${legend}</div>`;
@@ -4043,10 +4312,14 @@ class SlcDay extends SlcBase {
       return out;
     };
     const data = c.series.map((s) => arr(s.entity, s.abs));
-    const soc = c.soc && isSet(c.soc.entity) ? arr(c.soc.entity) : null;
+    const socAll = c.soc && isSet(c.soc.entity) ? arr(c.soc.entity) : null;
+    /* v1.2.0: Legende klickbar (SoC ist der letzte Eintrag) */
+    const L = REG.util.leg, legN = [...c.series.map((s) => s.name), ...(socAll ? [c.soc.name || "SoC"] : [])];
+    L.init(this, c, legN, [...c.series.map((s) => s.hidden), ...(socAll ? [c.soc.hidden] : [])]); const vis = (k) => !L.aus(this, k);
+    const soc = socAll && vis(c.series.length) ? socAll : null;
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = compact ? 210 : 240;
     const pL = 40, pR = soc ? 34 : 6, pT = 10, pB = 22, pw = W - pL - pR, ph = H - pT - pB;
-    const vals = data.flat().filter((v) => v != null);
+    const vals = data.filter((a, k) => vis(k)).flat().filter((v) => v != null);
     let mx = Math.max(500, ...vals), mn = Math.min(0, ...vals);
     const unit = mx - mn > 8000 ? 2000 : mx - mn > 3000 ? 1000 : 500;
     mx = Math.ceil(mx / unit) * unit; mn = Math.floor(mn / unit) * unit;
@@ -4076,7 +4349,7 @@ class SlcDay extends SlcBase {
     const line = (a, yf) => { let d = "", st = false; a.forEach((v, i) => { if (v == null) { st = false; return; } d += `${st ? "L" : "M"}${X(i).toFixed(1)},${yf(v).toFixed(1)} `; st = true; }); return d; };
     data.forEach((a, si) => {
       const sr = c.series[si], d = line(a, Y);
-      if (!d) return;
+      if (!d || !vis(si)) return;
       if (sr.area) {
         /* Flaeche je Abschnitt - Luecken bleiben leer */
         let ar = "", i = 0; const N = a.length;
@@ -4090,9 +4363,9 @@ class SlcDay extends SlcBase {
     if (soc) g += `<path d="${line(soc, YS)}" fill="none" stroke="${esc(c.soc.color)}" stroke-width="1.6" stroke-dasharray="4 3"/>`;
     g += `<line id="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/>`;
     g += `<rect id="hit" x="${pL}" y="${pT}" width="${pw}" height="${ph}" fill="transparent"/>`;
-    const all = soc ? [...c.series, { ...c.soc, pct: true }] : c.series;
-    const dataAll = soc ? [...data, soc] : data;
-    const legend = all.map((s) => `<span><i style="background:${esc(s.color)}"></i>${esc(s.name)}</span>`).join("");
+    const all = socAll ? [...c.series, { ...c.soc, pct: true }] : c.series;
+    const dataAll = socAll ? [...data, socAll] : data;
+    const legend = all.map((s, k) => `<span${L.attr(this, k)}><i style="background:${esc(s.color)}"></i>${esc(s.name)}</span>`).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-areaspline"></ha-icon>Tagesverlauf heute</div>
       <div class="wrap"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip" id="tip"></div></div>
       <div class="legend">${legend}</div>
@@ -4104,8 +4377,8 @@ class SlcDay extends SlcBase {
       const px = ((ev.clientX - r.left) / r.width) * W;
       const i = Math.max(0, Math.min(n - 1, Math.round(((px - pL) / pw) * (n - 1))));
       cx.setAttribute("x1", X(i)); cx.setAttribute("x2", X(i)); cx.style.display = "";
-      tip.innerHTML = `<b>${hhmm(new Date(t0 + i * bms))}</b>` + all.map((s, k) =>
-        `<div><i style="background:${esc(s.color)}"></i>${esc(s.name)}: ${s.pct ? fmtN(dataAll[k][i], 0) + " %" : fmtW(dataAll[k][i], !s.abs)}</div>`).join("");
+      tip.innerHTML = `<b>${hhmm(new Date(t0 + i * bms))}</b>` + all.map((s, k) => (!vis(k) ? "" :
+        `<div><i style="background:${esc(s.color)}"></i>${esc(s.name)}: ${s.pct ? fmtN(dataAll[k][i], 0) + " %" : fmtW(dataAll[k][i], !s.abs)}</div>`)).join("");
       tip.style.display = "block";
       const left = (X(i) / W) * r.width;
       tip.style.left = (left > r.width / 2 ? Math.max(4, left - tip.offsetWidth - 10) : left + 10) + "px";
@@ -4605,7 +4878,9 @@ class WrDay extends WrBase {
     if (this._err) { this.box.innerHTML = `<div class="err">Fehler: ${escQ(this._err)}</div>`; return; }
     if (!this._res) return;
     const c = this._config, I = (c.inverters || []).filter((u) => u && isSet(u.power)), compact = this._compact(), n = 288, t0 = this._t0.getTime();
-    const data = I.map((u) => this._series(u.power));
+    /* v1.2.0: Legende klickbar – ausgeblendete WR tragen nichts zum Stapel bei */
+    const L = REG.util.leg; L.init(this, c, I.map((u) => u.name), I.map((u) => u.hidden)); const vis = (k) => !L.aus(this, k);
+    const data = I.map((u, k) => (vis(k) ? this._series(u.power) : new Array(n).fill(null)));
     let acc = new Array(n).fill(0); const stack = [];
     data.forEach((a) => { const top = acc.map((v, i) => v + (a[i] || 0)); stack.push({ lo: acc, hi: top }); acc = top; });
     const has = acc.map((v, i) => data.some((a) => a[i] != null));
@@ -4630,13 +4905,13 @@ class WrDay extends WrBase {
         for (let i = s1; i >= s0; i--) bot += `L${X(i).toFixed(1)},${Y(sl.lo[i]).toFixed(1)} `;
         area += `${top}${bot}Z `; line += top;
       }
-      if (area) g += `<path d="${area}" fill="${I[k].color}" fill-opacity=".6"/><path d="${line}" fill="none" stroke="${I[k].color}" stroke-width="1.2"/>`;
+      if (area && vis(k)) g += `<path d="${area}" fill="${I[k].color}" fill-opacity=".6"/><path d="${line}" fill="none" stroke="${I[k].color}" stroke-width="1.2"/>`;
     });
     g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/><rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
     const pk = Math.max(...acc), pki = acc.indexOf(pk);
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-areaspline"></ha-icon>Tagesverlauf Wechselrichter</div>
       <div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
-      <div class="legend">${I.map((u) => `<span><i style="background:${escQ(u.color)}"></i>${escQ(u.name)}</span>`).join("")}</div>
+      <div class="legend">${I.map((u, k) => `<span${L.attr(this, k)}><i style="background:${escQ(u.color)}"></i>${escQ(u.name)}</span>`).join("")}</div>
       <div class="sub">Gestapelt · 5-Min-Mittel · Spitze ${fmtW(pk)} um ${hhmm(new Date(t0 + pki * 300e3))} · Zeitachse Sonnenauf- bis -untergang</div>`;
     if (this.box.__same) return;   /* unveraendert: Listener haengen schon */
     const svg = this.shadowRoot.querySelector("svg"), tip = this.shadowRoot.querySelector(".tip"), cx = this.shadowRoot.querySelector(".cx"), hit = this.shadowRoot.querySelector(".hit");
@@ -4645,7 +4920,7 @@ class WrDay extends WrBase {
       const i = Math.max(a0, Math.min(a1, Math.round(a0 + ((((ev.clientX - r.left) / r.width) * W - pL) / pwid) * span)));
       cx.setAttribute("x1", X(i)); cx.setAttribute("x2", X(i)); cx.style.display = "";
       if (i > last) { tip.style.display = "none"; return; }
-      tip.innerHTML = `<b>${hhmm(new Date(t0 + i * 300e3))} · ${fmtW(acc[i])}</b>` + I.map((u, k) => `<div><i style="background:${escQ(u.color)}"></i>${escQ(u.name)}: ${fmtW(data[k][i])}</div>`).join("");
+      tip.innerHTML = `<b>${hhmm(new Date(t0 + i * 300e3))} · ${fmtW(acc[i])}</b>` + I.map((u, k) => (vis(k) ? `<div><i style="background:${escQ(u.color)}"></i>${escQ(u.name)}: ${fmtW(data[k][i])}</div>` : "")).join("");
       tip.style.display = "block";
       const left = (X(i) / W) * r.width;
       tip.style.left = (left > r.width / 2 ? Math.max(4, left - tip.offsetWidth - 10) : left + 10) + "px"; tip.style.top = "8px";
@@ -5325,7 +5600,9 @@ class SigStrings extends SigBase {
     if (!this._res) return;
     const c = this._config, S = c.strings || [], compact = this._compact();
     const n = 288, t0 = this._t0.getTime(), bms = 300e3;
-    const data = S.map((s) => bucket(this._res[s.power], t0, bms, n, "mean", (v) => Math.max(0, v)));
+    /* v1.2.0: Legende klickbar – ausgeblendete Strings tragen nichts zum Stapel bei */
+    const L = REG.util.leg; L.init(this, c, S.map((s) => s.name), S.map((s) => s.hidden)); const vis = (k) => !L.aus(this, k);
+    const data = S.map((s, k) => (vis(k) ? bucket(this._res[s.power], t0, bms, n, "mean", (v) => Math.max(0, v)) : new Array(n).fill(null)));
     const stack = []; let acc = new Array(n).fill(0);
     const has = new Array(n).fill(false);
     data.forEach((a) => { a.forEach((v, i) => { if (v != null) has[i] = true; }); });
@@ -5357,18 +5634,18 @@ class SigStrings extends SigBase {
         area += `${top}${bot}Z `; line += top;
       }
       const col = S[k].color || C.solar;
-      if (area) g += `<path d="${area}" fill="${col}" fill-opacity=".55"/><path d="${line}" fill="none" stroke="${col}" stroke-width="1.4"/>`;
+      if (area && vis(k)) g += `<path d="${area}" fill="${col}" fill-opacity=".55"/><path d="${line}" fill="none" stroke="${col}" stroke-width="1.4"/>`;
     });
     const nowI = (Date.now() - t0) / bms;
     if (nowI < n) g += `<line x1="${X(nowI)}" x2="${X(nowI)}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-akzent,#000080)" stroke-opacity=".5"/>`;
     g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/>`;
     g += `<rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
-    const legend = S.map((s) => `<span><i style="background:${esc(s.color || C.solar)}"></i>${esc(s.name)}${s.sub ? " · " + s.sub : ""}</span>`).join("");
+    const legend = S.map((s, k) => `<span${L.attr(this, k)}><i style="background:${esc(s.color || C.solar)}"></i>${esc(s.name)}${s.sub ? " · " + s.sub : ""}</span>`).join("");
     box.innerHTML = `<div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
       <div class="legend">${legend}</div><div class="sub">Tagesverlauf gestapelt · 5-Min-Mittel · Nacht hinterlegt</div>`;
     this._hover(box, W, pL, pwid, n, X, (i) => {
       if (i > last) return "";
-      const rows = S.map((s, k) => `<div><i style="background:${esc(s.color || C.solar)}"></i>${esc(s.name)}: ${fmtW(data[k][i])}</div>`).join("");
+      const rows = S.map((s, k) => (vis(k) ? `<div><i style="background:${esc(s.color || C.solar)}"></i>${esc(s.name)}: ${fmtW(data[k][i])}</div>` : "")).join("");
       return `<b>${hhmm(new Date(t0 + i * bms))} · ${fmtW(acc[i])}</b>${rows}`;
     });
   }
@@ -5497,7 +5774,9 @@ class SigBattery extends SigBase {
     if (!this._res) return;
     const c = this._config, compact = this._compact();
     const bms = 300e3, t0 = this._t0.getTime(), n = Math.round((c.hours * 3600e3) / bms) + 1;
-    const P = bucket(this._res[c.power], t0, bms, n), S = bucket(this._res[c.soc], t0, bms, n);
+    /* v1.2.0: Legende klickbar – Laden (+), Entladen (−) und SoC einzeln ausblendbar */
+    const L = REG.util.leg; L.init(this, c, ["Laden", "Entladen", "SoC"]); const vL = !L.aus(this, 0), vE = !L.aus(this, 1), vS = !L.aus(this, 2);
+    const P = bucket(this._res[c.power], t0, bms, n).map((v) => (v == null || (v > 0 ? vL : vE) ? v : null)), S = vS ? bucket(this._res[c.soc], t0, bms, n) : new Array(n).fill(null);
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = compact ? 170 : 190;
     const pL = 40, pR = 34, pT = 10, pB = 22, pwid = W - pL - pR, ph = H - pT - pB;
     const vals = P.filter((v) => v != null);
@@ -5531,10 +5810,10 @@ class SigBattery extends SigBase {
     g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/>`;
     g += `<rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
     box.innerHTML = `<div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
-      <div class="legend"><span><i style="background:${C.batt}"></i>Laden</span><span><i style="background:${C.dis}"></i>Entladen</span><span><i style="background:${C.soc}"></i>SoC</span></div>
+      <div class="legend"><span${L.attr(this, 0)}><i style="background:${C.batt}"></i>Laden</span><span${L.attr(this, 1)}><i style="background:${C.dis}"></i>Entladen</span><span${L.attr(this, 2)}><i style="background:${C.soc}"></i>SoC</span></div>
       <div class="sub">Letzte ${c.hours} h · 5-Min-Mittel</div>`;
     this._hover(box, W, pL, pwid, n, X, (i) => (P[i] == null && S[i] == null ? "" :
-      `<b>${hhmm(new Date(t0 + i * bms))}</b><div><i style="background:${(P[i] || 0) >= 0 ? C.batt : C.dis}"></i>${fmtW(P[i], true)}</div><div><i style="background:${C.soc}"></i>SoC ${fmtN(S[i], 0)} %</div>`));
+      `<b>${hhmm(new Date(t0 + i * bms))}</b>${P[i] == null ? "" : `<div><i style="background:${(P[i] || 0) >= 0 ? C.batt : C.dis}"></i>${fmtW(P[i], true)}</div>`}${vS ? `<div><i style="background:${C.soc}"></i>SoC ${fmtN(S[i], 0)} %</div>` : ""}`));
   }
   getCardSize() { return 8; }
 }
@@ -5664,28 +5943,30 @@ class SigHistory extends SigBase {
     const sumPv = pv.reduce((a, v) => a + (v || 0), 0);
     const dx = S.findIndex((s) => s.durchsatz), di = dx >= 0 ? dx : S.findIndex((s) => /entlad|discharg/i.test(s.name || ""));
     const sumDis = di >= 0 ? (data[di] || []).reduce((a, v) => a + (v || 0), 0) : null;
-    const all = data.flat().filter((v) => v != null);
+    /* v1.2.0: Legende klickbar – ausgeblendete Reihe weg, Balken ruecken zusammen, Skala neu (Kennzahlen oben bleiben) */
+    const L = REG.util.leg; L.init(this, c, S.map((s) => s.name), S.map((s) => s.hidden)); const vis = (k) => !L.aus(this, k), slotOf = (k) => S.slice(0, k).filter((_, j) => vis(j)).length;
+    const all = data.filter((_, k) => vis(k)).flat().filter((v) => v != null);
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = compact ? 190 : 210;
     const pL = 34, pR = 4, pT = 16, pB = 22, pwid = W - pL - pR, ph = H - pT - pB;
     const top = Math.max(1, ...all);
     const u = top > 80 ? 20 : top > 40 ? 10 : 5, tmax = Math.max(u, Math.ceil(top / u) * u);
     const Y = (v) => pT + ph - (v / tmax) * ph;
-    const step = pwid / c.days, gw = step * 0.8, bw = gw / Math.max(1, S.length);
+    const step = pwid / c.days, gw = step * 0.8, bw = gw / Math.max(1, S.filter((_, k) => vis(k)).length);
     let g = "";
     for (let v = 0; v <= tmax; v += u) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.1"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
     days.forEach((d, i) => {
       const x0 = pL + step * i + (step - gw) / 2, today = i === c.days - 1;
       S.forEach((s, k) => {
         const v = data[k][i];
-        if (v == null) return;
-        g += `<rect x="${(x0 + k * bw).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${(pT + ph - Y(v)).toFixed(1)}" rx="2"
+        if (v == null || !vis(k)) return;
+        g += `<rect x="${(x0 + slotOf(k) * bw).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${(pT + ph - Y(v)).toFixed(1)}" rx="2"
           fill="${esc(s.color)}" fill-opacity="${today ? 0.5 : 0.9}" ${k === 0 && i === bestI ? 'stroke="#e86a1c" stroke-width="1.5"' : ""}><title>${WD[d.getDay()]} ${d.getDate()}.${d.getMonth() + 1}. ${esc(s.name)}: ${fmtN(v, 1)} kWh</title></rect>`;
       });
-      if (pv[i] != null && (!compact || i === bestI || today)) g += `<text x="${(x0 + bw / 2).toFixed(1)}" y="${(Y(pv[i]) - 4).toFixed(1)}" text-anchor="middle" style="font-size:10px;font-weight:600">${fmtN(pv[i], 0)}</text>`;
+      if (vis(0) && pv[i] != null && (!compact || i === bestI || today)) g += `<text x="${(x0 + bw / 2).toFixed(1)}" y="${(Y(pv[i]) - 4).toFixed(1)}" text-anchor="middle" style="font-size:10px;font-weight:600">${fmtN(pv[i], 0)}</text>`;
       if (!compact || i % 2 === (c.days - 1) % 2) g += `<text x="${(x0 + gw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" style="font-size:10px${today ? ";font-weight:700" : ""}">${today ? "Heute" : compact ? d.getDate() : WD[d.getDay()] + " " + d.getDate()}</text>`;
     });
-    if (avg != null) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(avg)}" y2="${Y(avg)}" style="stroke:var(--ea-akzent,#000080)" stroke-dasharray="5 4" stroke-opacity=".7"/>`;
-    const legend = S.map((s) => `<span><i style="background:${esc(s.color)}"></i>${esc(s.name)}</span>`).join("");
+    if (avg != null && vis(0)) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(avg)}" y2="${Y(avg)}" style="stroke:var(--ea-akzent,#000080)" stroke-dasharray="5 4" stroke-opacity=".7"/>`;
+    const legend = S.map((s, k) => `<span${L.attr(this, k)}><i style="background:${esc(s.color)}"></i>${esc(s.name)}</span>`).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-bar"></ha-icon>Letzte ${c.days} Tage</div>
       <div class="stats">
         <div class="inner"><span class="kl">Ø PV pro Tag</span><span class="kv num">${fmtKwh(avg)} kWh</span></div>
@@ -5987,8 +6268,13 @@ class MstBase extends REG.util.GlassBase {
     return this._hass.callWS({ type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
       statistic_ids: ids.filter(Boolean), period: "5minute", types: ["mean"], units: { power: "W" } });
   }
+  /* v1.2.0: nach Legenden-Klick nur das Diagramm neu */
+  _legNeu() { this._draw(); }
   // Liniendiagramm 0..100 % bzw. Leistung; series: [{name,color,data,pct,bars}]
-  _chart(box, t0, bms, n, series, opt = {}) {
+  _chart(box, t0, bms, n, alle, opt = {}) {
+    /* v1.2.0: Legende klickbar – ausgeblendete Reihen weg, Achsen/Skala nur aus den sichtbaren */
+    const L = REG.util.leg; L.init(this, this._config, alle.map((s) => s.name), alle.map((s) => s.hidden));
+    const series = alle.filter((s, k) => !L.aus(this, k));
     const compact = this._compact();
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = opt.h || (compact ? 180 : 200);
     const hasP = series.some((s) => !s.pct), hasS = series.some((s) => s.pct);
@@ -6023,7 +6309,7 @@ class MstBase extends REG.util.GlassBase {
     });
     g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/><rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
     box.innerHTML = `<div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
-      <div class="legend">${series.map((s) => `<span><i style="background:${s.bars ? `linear-gradient(90deg,${C.batt} 50%,${C.dis} 50%)` : s.color}"></i>${esc(s.name)}</span>`).join("")}</div>${opt.sub ? `<div class="sub">${esc(opt.sub)}</div>` : ""}`;
+      <div class="legend">${alle.map((s, k) => `<span${L.attr(this, k)}><i style="background:${s.bars ? `linear-gradient(90deg,${C.batt} 50%,${C.dis} 50%)` : s.color}"></i>${esc(s.name)}</span>`).join("")}</div>${opt.sub ? `<div class="sub">${esc(opt.sub)}</div>` : ""}`;
     const svg = box.querySelector("svg"), tip = box.querySelector(".tip"), cx = box.querySelector(".cx"), hit = box.querySelector(".hit");
     const move = (ev) => {
       const r = svg.getBoundingClientRect();
@@ -6624,8 +6910,10 @@ class JahrMod {
     this._col = (y, yy) => f[Math.min(y - yy, f.length - 1)];
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="glass"><div class="load">Lade…</div></div>`;
+    this.shadowRoot.innerHTML = `<style>${STYLE}${REG.util.leg ? REG.util.leg.css : ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
     guardHTML(this.shadowRoot.querySelector(".glass"));
+    /* v1.2.0: Legende klickbar */
+    if (REG.util.leg) this.shadowRoot.addEventListener("click", (e) => REG.util.leg.klick(this, e, () => this._render()));
     this._lastRender = 0;
     if (window.ResizeObserver) {
       this._ro = new ResizeObserver((e) => { const w = Math.round(e[0].contentRect.width); if (w > 0 && Math.abs(w - (this._w || 0)) > 16) { this._w = w; this._render(); } });
@@ -6729,7 +7017,10 @@ class JahrMod {
         : `${fmt(yearPct, 1)} % von ${y} vorbei · Hochrechnung = bisher ÷ Ø Anteil der Vorjahre zum gleichen Stichtag (${proj ? proj.n : 0} Jahre)`}</div>`;
   }
   _renderKurve(m, compact) {
-    const { y, years, proj } = m;
+    const { y, years: alle } = m;
+    /* v1.2.0: Legende klickbar – Jahre und Hochrechnung einzeln ausblendbar, Skala neu */
+    const L = REG.util.leg; L.init(this, this._config, [...alle.map((r) => String(r.yy)), ...(m.proj ? ["Hochrechnung"] : [])]);
+    const years = alle.filter((r, k) => !L.aus(this, k)), proj = m.proj && !L.aus(this, alle.length) && years.some((r) => r.yy === y) ? m.proj : null;
     let max = 1;
     years.forEach((r) => r.curve.forEach((p) => (max = Math.max(max, p.v))));
     if (proj) max = Math.max(max, proj.value);
@@ -6788,8 +7079,8 @@ class JahrMod {
       const lines = years.map((r) => { const v = valAt(r, b); return v ? `${r.yy}${v.p ? " (Prognose)" : ""}: ${fmt(v.v, 1)} m³` : null; }).filter(Boolean).join("\n");
       g += `<rect x="${X(a)}" y="${pT}" width="${X(b) - X(a)}" height="${plotH}" fill="transparent"><title>Ende ${mn}\n${lines}</title></rect>`;
     });
-    const legend = years.map((r) => `<span><i style="background:${col(r.yy)}"></i>${r.yy}${r.total != null ? `: ${fmt(r.total, 0)} m³` : r.yy === y ? " bisher" : ""}</span>`).join("")
-      + (proj ? `<span><i class="dash"></i>Hochrechnung</span>` : "");
+    const legend = alle.map((r, k) => `<span${L.attr(this, k)}><i style="background:${col(r.yy)}"></i>${r.yy}${r.total != null ? `: ${fmt(r.total, 0)} m³` : r.yy === y ? " bisher" : ""}</span>`).join("")
+      + (m.proj ? `<span${L.attr(this, alle.length)}><i class="dash"></i>Hochrechnung</span>` : "");
     return `<div class="title"><ha-icon icon="mdi:chart-bell-curve-cumulative"></ha-icon>Kumulierter Verbrauch je Jahr</div>
       <svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet">${g}</svg>
       <div class="legend">${legend}</div>
@@ -8629,7 +8920,9 @@ class WxClimate extends WxBase {
     if (this._hist) {
       const n = 288, t0 = Date.now() - 24 * 3600e3, bms = 300e3;
       const arr = (id) => { const o = new Array(n).fill(null); for (const r of this._hist[id] || []) { const i = Math.round((ts(r.start) - t0) / bms); if (i >= 0 && i < n && r.mean != null) o[i] = r.mean; } return o; };
-      const A = arr(c.out_t), B = arr(c.in_t);
+      /* v1.2.0: Legende klickbar – Außen/Innen einzeln ausblendbar, Skala neu */
+      const L = REG.util.leg; L.init(this, c, ["Außen", "Innen"]); const vA = !L.aus(this, 0), vB = !L.aus(this, 1);
+      const A = vA ? arr(c.out_t) : new Array(n).fill(null), B = vB ? arr(c.in_t) : new Array(n).fill(null);
       const all = [...A, ...B].filter((v) => v != null);
       if (all.length) {
         const W = this._width(), H = 130, pL = 30, pR = 6, pT = 8, pB = 18, pw = W - pL - pR, ph = H - pT - pB;
@@ -8644,14 +8937,14 @@ class WxClimate extends WxBase {
         g += `<path d="${line(A)}" fill="none" stroke="${C.warm}" stroke-width="2" stroke-linecap="round"/><path d="${line(B)}" fill="none" stroke="${C.bad}" stroke-width="2" stroke-dasharray="5 3" stroke-linecap="round"/>`;
         g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/><rect class="hit" x="${pL}" y="${pT}" width="${pw}" height="${ph}" fill="transparent"/>`;
         chart = `<div class="wrap"><svg id="cc" viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
-          <div class="legend"><span><i style="background:${C.warm}"></i>Außen</span><span><i style="background:${C.bad}"></i>Innen</span></div>`;
-        this._chart = { W, pL, pw, n, A, B, t0, bms };
+          <div class="legend"><span${L.attr(this, 0)}><i style="background:${C.warm}"></i>Außen</span><span${L.attr(this, 1)}><i style="background:${C.bad}"></i>Innen</span></div>`;
+        this._chart = { W, pL, pw, n, A, B, t0, bms, vA, vB };
       }
     }
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:home-thermometer"></ha-icon>Innen &amp; Außen</div>
       <div class="cols">${col("Außen", "mdi:tree", ot, oh, num(h, c.out_d), oa, { rh: isSet(c.out_h), dp: isSet(c.out_d) })}${col("Innen", "mdi:sofa", it, ih, num(h, c.in_d), ia, { rh: isSet(c.in_h), dp: isSet(c.in_d) })}</div>
       ${vent}${chart}`;
-    if (chart && !this.box.__same) { const k = this._chart; this._hover("#cc", k.W, k.pL, k.pw, k.n, (i) => `<b>${hhmm(new Date(k.t0 + i * k.bms))}</b><div><i style="background:${C.warm}"></i>Außen ${fmtN(k.A[i], 1)}°</div><div><i style="background:${C.bad}"></i>Innen ${fmtN(k.B[i], 1)}°</div>`); }
+    if (chart && !this.box.__same) { const k = this._chart; this._hover("#cc", k.W, k.pL, k.pw, k.n, (i) => `<b>${hhmm(new Date(k.t0 + i * k.bms))}</b>${k.vA ? `<div><i style="background:${C.warm}"></i>Außen ${fmtN(k.A[i], 1)}°</div>` : ""}${k.vB ? `<div><i style="background:${C.bad}"></i>Innen ${fmtN(k.B[i], 1)}°</div>` : ""}`); }
   }
 }
 
@@ -8805,9 +9098,10 @@ class Base {
     this._config = { ...DEF, ...this.constructor.defaults, ...(c || {}) };
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="glass"><div class="load">Lade…</div></div>`;
+    this.shadowRoot.innerHTML = `<style>${STYLE}${REG.util.leg ? REG.util.leg.css : ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
     guardHTML(this.shadowRoot.querySelector(".glass"));
     this.shadowRoot.addEventListener("click", (ev) => {
+      if (REG.util.leg && REG.util.leg.klick(this, ev, () => this._render())) return;   /* v1.2.0: Legende klickbar */
       const n = ev.composedPath().find((x) => x.dataset && x.dataset.entity);
       if (n) { ev.stopPropagation(); this.el.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: n.dataset.entity }, bubbles: true, composed: true })); }
     });
@@ -8990,8 +9284,10 @@ class Power extends Base {
   _html(h, compact) {
     if (!this._data) return `<div class="load">Lade Verlauf…</div>`;
     const ser = series(this._config, "w"), [t0, t1] = this._span, N = compact ? 144 : 288, step = (t1 - t0) / N;
+    /* v1.2.0: Legende klickbar – ausgeblendete Geraete tragen nichts zum Stapel bei */
+    const L = REG.util.leg; L.init(this, this._config, ser.map((s) => s.name)); const vis = (k) => !L.aus(this, k);
     /* Stufenfunktion; unavailable/unknown oder kein Wert = null (Luecke) */
-    const vals = ser.map((s) => {
+    const valsAll = ser.map((s) => {
       const pts = (this._data[s.id] || []).map((p) => ({ t: (p.lu || p.lc) * 1000, v: parseFloat(p.s) })).sort((a, b) => a.t - b.t);
       const out = new Array(N).fill(null);
       let j = 0, cur = null;
@@ -9009,6 +9305,7 @@ class Power extends Base {
       }
       return out;
     });
+    const vals = valsAll.map((v, k) => (vis(k) ? v : v.map(() => null)));
     const stack = []; let max = 1;
     for (let i = 0; i < N; i++) { let acc = 0; stack[i] = vals.map((v) => (acc += v[i] || 0)); max = Math.max(max, acc); }
     const W = this._width(), H = compact ? 200 : Math.min(300, Math.max(220, W * 0.3));
@@ -9044,11 +9341,11 @@ class Power extends Base {
     }
     const per = Math.max(1, Math.round(1800e3 / step));
     for (let i = 0; i < N; i += per) {
-      const tt = new Date(t0 + i * step), lines = ser.map((s, k) => `${esc(s.name)}: ${W_(vals[k][i])}`).join("\n");
+      const tt = new Date(t0 + i * step), lines = ser.map((s, k) => (vis(k) ? `${esc(s.name)}: ${W_(vals[k][i])}` : "")).filter(Boolean).join("\n");
       g += `<rect x="${X(i)}" y="${pT}" width="${X(Math.min(N, i + per)) - X(i)}" height="${ph}" fill="transparent"><title>${HHMM(tt.getHours() * 60 + tt.getMinutes())}\n${lines}\nSumme: ${W_(stack[i][ser.length - 1])}</title></rect>`;
     }
-    const avg = vals.map((v) => { const ok = v.filter((x) => x != null); return ok.length ? ok.reduce((a, b) => a + b, 0) / ok.length : null; });
-    const legend = ser.map((s, k) => `<span><i style="background:${esc(s.color)};opacity:${k === 0 ? 0.6 : 0.8}"></i>${esc(s.name)} Ø ${W_(avg[k])}</span>`).join("");
+    const avg = valsAll.map((v) => { const ok = v.filter((x) => x != null); return ok.length ? ok.reduce((a, b) => a + b, 0) / ok.length : null; });
+    const legend = ser.map((s, k) => `<span${L.attr(this, k)}><i style="background:${esc(s.color)};opacity:${k === 0 ? 0.6 : 0.8}"></i>${esc(s.name)} Ø ${W_(avg[k])}</span>`).join("");
     return `<div class="title"><ha-icon icon="mdi:chart-areaspline"></ha-icon>Leistung letzte ${fmt(hrs)} h</div>
       <svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet">${g}</svg>
       <div class="legend">${legend}</div>
@@ -9082,11 +9379,14 @@ class Week extends Power {
     const tage = Number(this._config.tage) || 7, ser = series(this._config, "e"), days = [];
     for (let i = 0; i < tage; i++) { const d = new Date(this._start); d.setDate(d.getDate() + i); days.push(d); }
     const key = (d) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-    const vals = ser.map((s) => {
+    /* v1.2.0: Legende klickbar */
+    const L = REG.util.leg; L.init(this, this._config, ser.map((s) => s.name)); const vis = (k) => !L.aus(this, k);
+    const valsAll = ser.map((s) => {
       const m = {};
       (this._data[s.id] || []).forEach((r) => { if (r.change == null) return; const d = new Date(r.start); m[key(d)] = (m[key(d)] || 0) + Math.max(0, r.change); });
       return days.map((d) => (key(d) in m ? m[key(d)] : null));
     });
+    const vals = valsAll.map((v, k) => (vis(k) ? v : v.map(() => null)));
     const tot = days.map((_, i) => { const ok = vals.filter((v) => v[i] != null); return ok.length ? ok.reduce((a, v) => a + v[i], 0) : null; });
     const max = Math.max(0.1, ...tot.map((x) => x || 0));
     const W = this._width(), H = compact ? 200 : 240, pL = compact ? 30 : 38, pR = 8, pT = 18, pB = 34, pw = W - pL - pR, ph = H - pT - pB;
@@ -9105,16 +9405,16 @@ class Week extends Power {
         g += `<rect x="${x}" y="${Y(acc + v)}" width="${w}" height="${Y(acc) - Y(acc + v)}" fill="${esc(s.color)}" fill-opacity="${today ? 0.45 : 0.75}" rx="2"/>`;
         acc += v;
       });
-      const lines = ser.map((s, k) => `${esc(s.name)}: ${vals[k][i] == null ? "keine Daten" : fmt(vals[k][i], 2) + " kWh"}`).join("\n");
+      const lines = ser.map((s, k) => (vis(k) ? `${esc(s.name)}: ${vals[k][i] == null ? "keine Daten" : fmt(vals[k][i], 2) + " kWh"}` : "")).filter(Boolean).join("\n");
       g += `<rect x="${x}" y="${pT}" width="${w}" height="${ph}" fill="transparent"><title>${d.toLocaleDateString("de-DE")}${today ? " (läuft)" : ""}\n${lines}\nSumme: ${tot[i] == null ? "–" : fmt(tot[i], 2) + " kWh"}</title></rect>`;
       g += `<text x="${x + w / 2}" y="${(tot[i] == null ? Y(0) : Y(tot[i])) - 4}" text-anchor="middle" style="font-size:${compact ? 9 : 10}px;font-weight:700;opacity:${tot[i] == null ? 0.45 : 1}">${tot[i] == null ? "–" : fmt(tot[i], dec)}</text>`;
       g += `<text x="${x + w / 2}" y="${H - 18}" text-anchor="middle" style="font-size:10px;font-weight:${today ? 700 : 400}">${today ? "heute" : WD[d.getDay()]}</text>`;
       g += `<text x="${x + w / 2}" y="${H - 5}" text-anchor="middle" style="font-size:9px;opacity:.6">${d.getDate()}.${d.getMonth() + 1}.</text>`;
     });
     const full = tot.slice(0, -1).filter((x) => x != null), avg = full.length ? full.reduce((a, b) => a + b, 0) / full.length : null;
-    const sums = vals.map((v) => v.reduce((a, b) => a + (b || 0), 0)), all = sums.reduce((a, b) => a + b, 0);
+    const sums = valsAll.map((v) => v.reduce((a, b) => a + (b || 0), 0)), all = sums.reduce((a, b) => a + b, 0);
     const missing = tot.filter((x) => x == null).length;
-    const legend = ser.map((s, k) => `<span><i style="background:${esc(s.color)};opacity:.8"></i>${esc(s.name)} ${fmt(sums[k], 1)} kWh${all > 0 && !compact ? ` (${fmt((sums[k] / all) * 100)} %)` : ""}</span>`).join("");
+    const legend = ser.map((s, k) => `<span${L.attr(this, k)}><i style="background:${esc(s.color)};opacity:.8"></i>${esc(s.name)} ${fmt(sums[k], 1)} kWh${all > 0 && !compact ? ` (${fmt((sums[k] / all) * 100)} %)` : ""}</span>`).join("");
     return `<div class="title"><ha-icon icon="mdi:chart-bar-stacked"></ha-icon>Energie je Tag</div>
       <svg viewBox="0 0 ${W} ${H}" width="100%" preserveAspectRatio="xMidYMid meet">${g}</svg>
       <div class="legend">${legend}</div>
@@ -9316,7 +9616,11 @@ class NetWan extends NetBase {
     if (!this._res) return;
     const c = this._config, compact = this._compact(), bms = 300e3, t0 = this._t0.getTime(), n = Math.round((c.hours * 3600e3) / bms) + 1;
     const ser = (id, u, k) => { const o = new Array(n).fill(null); for (const r of this._res[id] || []) { const ts = typeof r.start === "number" ? r.start : Date.parse(r.start); const i = Math.round((ts - t0) / bms); if (i >= 0 && i < n && r[k] != null) o[i] = toMbit(r[k], u); } return o; };
-    const D = ser(c.download, this._units.d, "mean"), U = ser(c.upload, this._units.u, "mean"), Dm = ser(c.download, this._units.d, "max");
+    const D0 = ser(c.download, this._units.d, "mean"), U0 = ser(c.upload, this._units.u, "mean"), Dm0 = ser(c.download, this._units.d, "max");
+    /* v1.2.0: Legende klickbar – Download/Upload einzeln ausblendbar, Skala neu */
+    const L = REG.util.leg, LN = [...(isSet(c.download) ? ["Download"] : []), ...(isSet(c.upload) ? ["Upload"] : [])]; L.init(this, c, LN);
+    const li = (nm) => LN.indexOf(nm), vD = !L.aus(this, li("Download")), vU = !L.aus(this, li("Upload")), leer = new Array(n).fill(null);
+    const D = vD ? D0 : leer, Dm = vD ? Dm0 : leer, U = vU ? U0 : leer;
     const W = Math.max(300, (this._w ? this._w * (compact ? 1 : 0.6) : 420) - 40), H = compact ? 170 : 200;
     const pL = 38, pR = 4, pT = 8, pB = 20, pw = W - pL - pR, ph = H - pT - pB;
     const all = [...D, ...U, ...Dm].filter((v) => v != null);
@@ -9337,13 +9641,13 @@ class NetWan extends NetBase {
     const avg = (a) => { const v = a.filter((x) => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
     box.innerHTML = `<div class="kl" style="text-align:center;margin-bottom:4px">Durchsatz ${c.hours} h · Mbit/s</div>
       <div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
-      <div class="legend">${isSet(c.download) ? `<span><i style="background:${C.down}"></i>Download Ø ${fmtRs(avg(D))} · Spitze ${fmtRs(Math.max(0, ...Dm.filter((v) => v != null)))}</span>` : ""}${isSet(c.upload) ? `<span><i style="background:${C.up}"></i>Upload Ø ${fmtRs(avg(U))}</span>` : ""}</div>`;
+      <div class="legend">${isSet(c.download) ? `<span${L.attr(this, li("Download"))}><i style="background:${C.down}"></i>Download Ø ${fmtRs(avg(D0))} · Spitze ${fmtRs(Math.max(0, ...Dm0.filter((v) => v != null)))}</span>` : ""}${isSet(c.upload) ? `<span${L.attr(this, li("Upload"))}><i style="background:${C.up}"></i>Upload Ø ${fmtRs(avg(U0))}</span>` : ""}</div>`;
     const svg = box.querySelector("svg"), tip = box.querySelector(".tip"), cx = box.querySelector(".cx"), hit = box.querySelector(".hit");
     const move = (ev) => {
       const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round(((((ev.clientX - r.left) / r.width) * W - pL) / pw) * (n - 1))));
       cx.setAttribute("x1", X(i)); cx.setAttribute("x2", X(i)); cx.style.display = "";
       if (D[i] == null && U[i] == null) { tip.style.display = "none"; return; }
-      tip.innerHTML = `<b>${hhmm(new Date(t0 + i * bms))}</b><div><i style="background:${C.down}"></i>⬇ ${fmtR(D[i])} (Spitze ${fmtR(Dm[i])})</div><div><i style="background:${C.up}"></i>⬆ ${fmtR(U[i])}</div>`;
+      tip.innerHTML = `<b>${hhmm(new Date(t0 + i * bms))}</b>${vD ? `<div><i style="background:${C.down}"></i>⬇ ${fmtR(D[i])} (Spitze ${fmtR(Dm[i])})</div>` : ""}${vU ? `<div><i style="background:${C.up}"></i>⬆ ${fmtR(U[i])}</div>` : ""}`;
       tip.style.display = "block"; const left = (X(i) / W) * r.width;
       tip.style.left = (left > r.width / 2 ? Math.max(4, left - tip.offsetWidth - 10) : left + 10) + "px"; tip.style.top = "8px";
     };
@@ -10469,12 +10773,13 @@ class Base {
     this.c = { ...clone(this.constructor.defaults), ...(c || {}) };
     this.el = el;
     this.sr = el.shadowRoot || el.attachShadow({ mode: "open" });
-    this.sr.innerHTML = `<style>${CSS}${this.constructor.css}</style><div class="w"><div class="ld">Lade…</div></div>`;
+    this.sr.innerHTML = `<style>${CSS}${this.constructor.css}${REG.util.leg ? REG.util.leg.css : ""}</style><div class="w"><div class="ld">Lade…</div></div>`;
     this.box = this.sr.querySelector(".w");
     this._sig = null;
     this._ids = [...entIds(this.c)];
     this._gid = `ea${Math.random().toString(36).slice(2, 8)}`;
     this.sr.addEventListener("click", (ev) => {
+      if (REG.util.leg && REG.util.leg.klick(this, ev, () => { this._sig = null; if (this.h) this._draw(); })) return;   /* v1.2.0: Legende klickbar */
       const n = ev.composedPath().find((x) => x.dataset && (x.dataset.ent || x.dataset.tog));
       if (!n) return;
       ev.stopPropagation();
@@ -10826,7 +11131,10 @@ class Stacked extends Base {
     if ((!this._errAt || Date.now() - this._errAt > 60e3) && (!this.data || Date.now() - this.data.at > 5 * 60e3)) this.fetch();   /* v1.1.2: Fehlerpause auch mit altem Stand */
     if (this.err && !this.data) return `<div class="inner sa"><div class="err">${esc(this.err)}</div></div>`;
     if (!this.data) return `<div class="inner sa"><div class="ld">Lade Verlauf…</div></div>`;
-    const ser = (c.series || []).filter((s) => s && s.entity), d = this.data, W = this.W - 16, H = clamp(nf(c.height, 160), 60, 600);
+    const serAll = (c.series || []).filter((s) => s && s.entity), d0 = this.data, W = this.W - 16, H = clamp(nf(c.height, 160), 60, 600);
+    /* v1.2.0: Legende klickbar – ausgeblendete Reihen fallen aus Stapel und Summe */
+    const L = REG.util.leg; L.init(this, c, serAll.map((s) => s.name || s.entity), serAll.map((s) => s.hidden));
+    const gi = serAll.map((_, i) => i).filter((i) => !L.aus(this, i)), ser = gi.map((i) => serAll[i]), d = { ...d0, grid: gi.map((i) => d0.grid[i]) };
     const u = unitOf(h, ser[0] && ser[0].entity, c.unit), dec = c.decimals === "" || c.decimals == null ? null : Number(c.decimals);
     /* kumulieren; fehlt eine Reihe in einem Abschnitt, bleibt der ganze Abschnitt eine Luecke */
     const cum = [], tot = new Array(d.n).fill(null), us = ser.map((s) => unitOf(h, s.entity)), bi = us.map((x) => conv(1, x, u) == null), badU = ser.filter((s, i) => bi[i]).map((s) => s.name || s.entity);
@@ -10844,7 +11152,7 @@ class Stacked extends Base {
         path += `M${top.join("L")}L${bot.join("L")}Z`; } seg = []; };
       for (let k = 0; k < d.n; k++) { if (cum[k]) seg.push([k]); else flush(); }
       flush();
-      areas += `<path d="${path}" fill="${ser[i].color || DEF[i % DEF.length]}" fill-opacity=".55" stroke="${ser[i].color || DEF[i % DEF.length]}" stroke-width="1"/>`;
+      areas += `<path d="${path}" fill="${ser[i].color || DEF[gi[i] % DEF.length]}" fill-opacity=".55" stroke="${ser[i].color || DEF[gi[i] % DEF.length]}" stroke-width="1"/>`;
     }
     let line = "", run = [];
     const fl = () => { if (run.length > 1) line += `M${run.join("L")}`; run = []; };
@@ -10855,10 +11163,10 @@ class Stacked extends Base {
     /* Statistik hinkt ~5-10 min nach; aelter als 20 min = nicht mehr "jetzt" */
     const nowTxt = lk < 0 || lk >= d.n - 4 ? "jetzt" : `<b style="color:#a11a1a">zuletzt ${new Date(d.t0 + lk * d.step).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</b>`;
     const hrs = nf(c.hours, 24);
-    this._view = { ser, d, cum, tot, W, u, dec, X, us };
+    this._view = { ser, d, cum, tot, W, u, dec, X, us, gi };
     return `<div class="inner sa"><div class="hd">${esc(c.name || "")}<span>${this.err ? `<b style="color:#a11a1a">Aktualisierung fehlgeschlagen – letzter Stand · </b>` : ""}${badU.length ? `<b style="color:#b26a00">Einheit passt nicht: ${esc(badU.join(", "))}</b> · ` : ""}${nowTxt} ${esc(lf.t)} ${esc(lf.u)} · max ${esc(mf.t)} ${esc(mf.u)} · ${hrs} h</span></div>
       <svg viewBox="0 0 ${W} ${H}" height="${H}">${areas}<path d="${line}" stroke="${TX}" stroke-width="1.6" fill="none"/></svg>
-      <div class="lg">${ser.map((s, i) => `<span class="ent" data-ent="${esc(s.entity)}"><i style="background:${s.color || DEF[i % DEF.length]}"></i>${esc(s.name || s.entity)}</span>`).join("")}<span><i style="background:${TX}"></i>Summe</span></div>
+      <div class="lg">${serAll.map((s, i) => `<span${L.attr(this, i, ` class="ent" data-ent="${esc(s.entity)}"`)}><i style="background:${s.color || DEF[i % DEF.length]}"></i>${esc(s.name || s.entity)}</span>`).join("")}<span><i style="background:${TX}"></i>Summe</span></div>
       <div class="sx"></div><div class="tt"></div></div>`;
   }
   after() {
@@ -10877,7 +11185,7 @@ class Stacked extends Base {
       if (k === lastK) return;
       lastK = k;
       const t = new Date(v.d.t0 + k * v.d.step);
-      const rows = v.ser.map((s, i) => { const g = v.d.grid[i][k], f = fmtU(g == null ? null : Math.max(0, g), v.u, v.dec); return `<div><i style="background:${s.color || DEF[i % DEF.length]}"></i>${esc(s.name || s.entity)}: ${esc(f.t)} ${esc(f.u)}</div>`; }).join("");
+      const rows = v.ser.map((s, i) => { const g = v.d.grid[i][k], f = fmtU(g == null ? null : Math.max(0, g), v.u, v.dec); return `<div><i style="background:${s.color || DEF[(v.gi ? v.gi[i] : i) % DEF.length]}"></i>${esc(s.name || s.entity)}: ${esc(f.t)} ${esc(f.u)}</div>`; }).join("");
       const tf = fmtU(v.tot[k], v.u, v.dec);
       tt.innerHTML = `<b>${t.toLocaleString("de-DE", { weekday: "short", hour: "2-digit", minute: "2-digit" })}</b>${rows}<div style="margin-top:2px;font-weight:700">Summe: ${v.tot[k] == null ? "Lücke" : `${esc(tf.t)} ${esc(tf.u)}`}</div>`;
       tt.style.display = "block";

@@ -11,6 +11,7 @@ Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin frei kombinierbar
 - **Kacheln** – Wert, Zustand, Attribut, Laufzeit, „vor …“, Zählerverbrauch über einen Zeitraum; Icon-Ampel mit eigenen Schwellen
 - **Gauges** – Halbkreis, Ring, Tacho mit Zeiger, Balken waagerecht/senkrecht, große Zahl; eigene Farbsegmente; optional Mittel-/Min-/Maxwert über einen Zeitraum
 - **Verlaufsgraph** – Linie, Fläche, Stufen, Balken, gestapelt, Punkte, Min/Max-Band; zweite Y-Achse; Zeitraum-Auswahl direkt auf der Karte (letzte X Stunden/Tage, Woche, Monat, Jahr, fester Monat); Zähler als Verbrauch je Tag
+- **Klickbare Legende** – in allen Diagrammen (auch den Themen-Modulen) blendet ein Klick auf die Legende eine Linie aus oder ein; die Skala passt sich an, der Zustand bleibt je Browser gespeichert
 - **Tabelle** – Zeilen × Spalten, Spalten wahlweise als Verbrauch je Zeitraum (heute / 7 Tage / Monat …), Ampelpunkte
 - **Batterien** – alle Akkus (`device_class: battery`) automatisch, gefiltert nach Bereich, sortiert nach Ladestand
 - **Aussehen** – Deckkraft von Karte, Kacheln und Rahmen, Unschärfe, Milchglas-Effekt, Hintergrund- und Kachelfarbe, Textfarbe für dunkle Designs
@@ -89,13 +90,14 @@ milch: 0
 
 ## Themen-Module
 
-Neben den Basis-Modulen bringt die Datei rund 75 fertige Themen-Module mit. Im Editor stehen sie in Gruppen unter „Modul hinzufügen“; alle Entitäten sind leer vorbelegt und werden dort ausgewählt.
+Neben den Basis-Modulen bringt die Datei rund 80 fertige Themen-Module mit. Im Editor stehen sie in Gruppen unter „Modul hinzufügen“; alle Entitäten sind leer vorbelegt und werden dort ausgewählt.
 
 | Gruppe | Beispiele |
 |---|---|
 | Strom & Energie | Energiefluss, Tages-/Wochen-/Monats-kWh, Jahresübersicht, Vertrag & Abschlag |
 | Solar & Speicher | PV-Übersicht, Wechselrichter-Vergleich, Strings, Speicher (u. a. Sigenergy, Marstek Venus/B2500) |
 | Wasser & Gas | Zählerstände, Hochrechnung, Quartale, Ablesung eintragen |
+| Zähler & Kosten | Verbrauchs-Heatmap (Jahre × Monate), Kostenüberblick je Monat mit Vergleich zum Vorjahres- oder Vormonat |
 | Heizung & Klima | Anlagen-Schema (Therme, Speicher, Heizkreis, Trinkwasser), Heizkurve mit Wärmepumpen-Check, Haus-Querschnitt mit allen Räumen, Lüftungsempfehlung |
 | Wetter | Aktuell, Wind, Luftdruck-Tendenz, Regen, Helligkeit, Gezeiten |
 | Server & Netzwerk | Internet, Netzwerk-Topologie, Switch-Ports, Router/Mesh, Backup-Laufwerke |
