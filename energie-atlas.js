@@ -773,7 +773,9 @@ const LEG = {
   init(o, c, names, vorgabe) {
     names = names.map((x) => String(x == null ? "" : x));
     const la = LEG.liste(c), vor = names.map((nm, i) => !!(vorgabe && vorgabe[i]) || la.includes(nm.trim().toLowerCase()));
-    const k = `ea-leg|${(c && c.type) || ""}|${(c && (c.name || c.title || c.titel)) || ""}|${names.join(",")}|${vor.map(Number).join("")}`;
+    /* v1.2.2: Kennung aus der ganzen Modul-Konfiguration (Entitaeten!) – gleiche Titel/Namen in anderen Graphen teilen den Zustand nicht mehr */
+    let hs = 5381; const js = JSON.stringify(c || {}); for (let i = 0; i < js.length; i++) hs = ((hs << 5) + hs + js.charCodeAt(i)) | 0;
+    const k = `ea-leg|${(c && c.type) || ""}|${(c && (c.name || c.title || c.titel)) || ""}|${names.join(",")}|${vor.map(Number).join("")}|${(hs >>> 0).toString(36)}`;
     if (o._legK !== k) {
       o._legK = k; o._legN = names.length;
       const a = new Set(); vor.forEach((x, i) => { if (x) a.add(i); });
@@ -792,7 +794,7 @@ const LEG = {
     return true;
   },
   /* Attribute fuer einen Legenden-Eintrag; alt = bisherige Attribute (z. B. Klick oeffnet Details), wenn nicht klickbar */
-  attr: (o, i, alt) => (o && o._legN > 1 && LEG.an(o._legC) ? ` data-li="${i}"${LEG.aus(o, i) ? ' class="off"' : ""}` : alt || ""),
+  attr: (o, i, alt) => (o && o._legN > 1 && LEG.an(o._legC) ? ` data-li="${i}" tabindex="0" role="button" aria-pressed="${!LEG.aus(o, i)}"${LEG.aus(o, i) ? ' class="off"' : ""}` : alt || ""),
   /* Klick-Delegation: liefert true, wenn der Klick ein Legenden-Eintrag war */
   klick(o, e, neu) {
     const li = e.composedPath().find((x) => x && x.dataset && x.dataset.li != null);
@@ -1276,6 +1278,12 @@ class EnergieAtlas extends HTMLElement {
     this._config = JSON.parse(JSON.stringify({ title: "", ...c, modules: c.modules || [] }));   /* v1.1.2: modules: null -> leer statt Absturz */
     if (!this.shadowRoot) {
       this.attachShadow({ mode: "open" });
+      /* v1.2.2: Tastatur – Enter/Leertaste auf role=button (Legende, Heatmap-Monat, Fenster-Knoepfe) wie Klick; Esc schliesst das Attribut-Fenster */
+      this.shadowRoot.addEventListener("keydown", (ev) => {
+        const t = ev.composedPath()[0];
+        if ((ev.key === "Enter" || ev.key === " ") && t && t.getAttribute && t.getAttribute("role") === "button") { ev.preventDefault(); t.click(); }
+        else if (ev.key === "Escape") this.shadowRoot.querySelectorAll(".ap").forEach((x) => x.remove());
+      });
       this.shadowRoot.addEventListener("click", (ev) => {
         const el = ev.composedPath().find((x) => x && x.dataset && x.dataset.e);
         if (el && el.dataset.a && REG.util.attrFenster) { REG.util.attrFenster(this, el.dataset.e, el.dataset.a, el.title, (el.querySelector(".tv") || {}).textContent); return; }   /* v1.2.1: Attribut-Kachel zeigt das Attribut (Fenster im Zusatz-Paket) */
@@ -1797,7 +1805,7 @@ customElements.whenDefined("energie-atlas").then(() => {
 })();
 
 /* ===== energie-atlas-kosten ===== */
-/* energie-atlas-kosten v1.1 (16.12.2026) – Teil von Energie-Atlas: Verbrauchs-Heatmap (Jahre × Monate), Kostenüberblick je Monat,
+/* energie-atlas-kosten v1.2 (16.12.2026) – Teil von Energie-Atlas: Verbrauchs-Heatmap (Jahre × Monate), Kostenüberblick je Monat,
  * Fenster für Attribut-Kacheln (Wert + Verlauf 7 Tage).
  * Eigenes Paket, damit die Basis-Ressource in HA unter der Größengrenze für Inline-Ressourcen bleibt. Braucht die Basis ab 1.2.0. */
 customElements.whenDefined("energie-atlas").then(() => {
@@ -1820,6 +1828,17 @@ const zStat = async (h, id, t0, t1, period) => {
 const zEinheit = (h, c) => (c.unit ? c.unit : (h && h.states[c.entity] && h.states[c.entity].attributes.unit_of_measurement) || "");
 const zDez = (c, v) => (c.decimals === "" || c.decimals == null ? (Math.abs(v) < 10 ? 2 : Math.abs(v) < 100 ? 1 : 0) : nf(c.decimals, 1));
 const zEuro = (v) => (v == null || isNaN(v) ? "–" : `${fmt(v, 2)} €`);
+/* v1.2.2: Kalenderteile in der Zeitzone von Home Assistant (Statistikzeilen beginnen um Mitternacht HA-Zeit) – vorher Browserzeit + 12 h,
+   bei grosser Abweichung (HA UTC+14, Browser Berlin) landete der 1. Dezember im November */
+const ZTZ = {};
+const zTeile = (t, h) => {
+  const tz = (h && h.config && h.config.time_zone) || "";
+  if (!(tz in ZTZ)) { try { ZTZ[tz] = tz ? new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", hourCycle: "h23" }) : null; } catch (e) { ZTZ[tz] = null; } }
+  const f = ZTZ[tz];
+  if (!f) { const d = new Date(t); return { y: d.getFullYear(), m: d.getMonth(), d: d.getDate(), h: d.getHours(), mi: d.getMinutes() }; }
+  const p = {}; for (const x of f.formatToParts(new Date(t))) p[x.type] = +x.value;
+  return { y: p.year, m: p.month - 1, d: p.day, h: p.hour % 24, mi: p.minute };
+};
 const ZCSS = `
   :host { display:block; }
   .glass { color:var(--ea-text,var(--primary-text-color,#000)); font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); padding:8px 8px 4px; }
@@ -1844,21 +1863,21 @@ class HeatMod extends GlassBase {
     .hm .c.na { background: rgba(127,127,127,.14); }
     .hm .c.fut { background:transparent; border:1px dashed rgba(127,127,127,.3); cursor:default; }
     .hm .c.run { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.6) 0 3px, transparent 3px 7px); }
-    .hm .c.sel { outline:2px solid var(--ea-text,#000); outline-offset:1px; }
+    .hm .c.sel, .hm .c:focus-visible { outline:2px solid var(--ea-text,#000); outline-offset:1px; }
     .hm .m { font-size:11px; opacity:.7; text-align:center; }
     `;
   }
   update() {
-    const c = this._config, tag = new Date().toDateString();
+    const c = this._config, jt0 = zTeile(Date.now(), this._hass), tag = `${jt0.y}-${jt0.m}-${jt0.d}`;
     if (!isSet(c.entity)) { this.box.innerHTML = `<div class="load">Bitte einen Zähler wählen</div>`; return; }
     const alle = !!c.alle_jahre, n = alle ? 40 : Math.min(40, Math.max(1, Math.round(nf(c.jahre, 4)))), sig = `${c.entity}|${n}|${tag}`;
     if (sig !== this._qsig || !this._at || Date.now() - this._at > 30 * 60e3 || (this._err && Date.now() - this._at > 60e3)) {
-      const h = this._hass, y = new Date().getFullYear();
+      const h = this._hass, y = jt0.y;
       this._load(async () => {
         const rows = await zStat(h, c.entity, new Date(y - n + 1, 0, 1).getTime(), Date.now(), "month");
         const m = {};
         /* negative Aenderung = Zaehlerwechsel/Import-Sprung: Monat bleibt Luecke statt 0 */
-        for (const r of rows) { if (r.change == null || r.change < 0) continue; const d = new Date(ts(r.start) + 12 * 3600e3); m[`${d.getFullYear()}-${d.getMonth()}`] = r.change; }
+        for (const r of rows) { if (r.change == null || r.change < 0) continue; const d = zTeile(ts(r.start), h); m[`${d.y}-${d.m}`] = r.change; }
         this._m = m; this._y0 = y - n + 1; this._qsig = sig;
       });
       if (!this._m) return;
@@ -1871,7 +1890,7 @@ class HeatMod extends GlassBase {
   }
   _draw() {
     if (!this._m) { if (this._err) this.box.innerHTML = `<div class="err">Fehler: ${esc(this._err)}</div>`; return; }
-    const c = this._config, h = this._hass, now = new Date(), y = now.getFullYear(), mo = now.getMonth(), unit = zEinheit(h, c);
+    const c = this._config, h = this._hass, jt = zTeile(Date.now(), h), y = jt.y, mo = jt.m, unit = zEinheit(h, c);
     const hat = (yy) => MONK.some((_, mm) => this._m[`${yy}-${mm}`] != null);
     const years = []; for (let yy = y; yy >= this._y0; yy--) if (yy === y || hat(yy)) years.push(yy);
     /* Farbe: gemeinsame Skala ueber alle gezeigten Monate oder je Jahr */
@@ -1886,9 +1905,9 @@ class HeatMod extends GlassBase {
       MONK.forEach((mn, mm) => {
         const k = `${yy}-${mm}`, v = this._m[k], fut = yy > y || (yy === y && mm > mo), run = yy === y && mm === mo, sel = this._sel === k ? " sel" : "";
         if (fut) { g += `<div class="c fut" title="${mn} ${yy}: noch nicht erreicht"></div>`; return; }
-        if (v == null) { g += `<div class="c na${run ? " run" : ""}${sel}" data-k="${k}" title="${mn} ${yy}: keine Daten"></div>`; return; }
+        if (v == null) { g += `<div class="c na${run ? " run" : ""}${sel}" data-k="${k}" tabindex="0" role="button" aria-label="${mn} ${yy}: keine Daten" title="${mn} ${yy}: keine Daten"></div>`; return; }
         const a = (0.15 + 0.85 * Math.min(1, v / mx)).toFixed(2);
-        g += `<div class="c${run ? " run" : ""}${sel}" data-k="${k}" style="background-color:rgba(${rgb},${a})" title="${mn} ${yy}${run ? " (läuft)" : ""}: ${fmt(v, zDez(c, v))} ${esc(unit)}${preis != null ? ` · ${zEuro(v * preis)}` : ""}"></div>`;
+        g += `<div class="c${run ? " run" : ""}${sel}" data-k="${k}" tabindex="0" role="button" aria-label="${mn} ${yy}" style="background-color:rgba(${rgb},${a})" title="${mn} ${yy}${run ? " (läuft)" : ""}: ${fmt(v, zDez(c, v))} ${esc(unit)}${preis != null ? ` · ${zEuro(v * preis)}` : ""}"></div>`;
       });
     }
     const breite = this._w || this.el.clientWidth || 600, schmal = breite < 420, ch = Math.round(Math.max(14, Math.min(30, (breite - 60) / 12 - 4)));
@@ -1920,16 +1939,16 @@ class KostenMod extends GlassBase {
     `;
   }
   update() {
-    const c = this._config, tag = new Date().toDateString();
+    const c = this._config, jt0 = zTeile(Date.now(), this._hass), tag = `${jt0.y}-${jt0.m}-${jt0.d}`;
     if (!isSet(c.entity)) { this.box.innerHTML = `<div class="load">Bitte einen Zähler wählen</div>`; return; }
     const n = Math.min(36, Math.max(1, Math.round(nf(c.monate, 12)))), sig = `${c.entity}|${n}|${c.vergleich}|${tag}`;
     if (sig !== this._qsig || !this._at || Date.now() - this._at > 30 * 60e3 || (this._err && Date.now() - this._at > 60e3)) {
-      const h = this._hass, now = new Date();
+      const h = this._hass;
       this._load(async () => {
         const zur = c.vergleich === "vormonat" ? 1 : 12;
-        const rows = await zStat(h, c.entity, new Date(now.getFullYear(), now.getMonth() - (n - 1) - zur, 1).getTime(), Date.now(), "day");
+        const rows = await zStat(h, c.entity, new Date(jt0.y, jt0.m - (n - 1) - zur, 1).getTime() - 864e5, Date.now(), "day");
         const d = {};
-        for (const r of rows) { if (r.change == null || r.change < 0) continue; const x = new Date(ts(r.start) + 12 * 3600e3); d[`${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`] = r.change; }
+        for (const r of rows) { if (r.change == null || r.change < 0) continue; const x = zTeile(ts(r.start), h); d[`${x.y}-${x.m}-${x.d}`] = r.change; }
         this._d = d; this._n = n; this._qsig = sig;
       });
       if (!this._d) return;
@@ -1945,7 +1964,7 @@ class KostenMod extends GlassBase {
   }
   _draw() {
     if (!this._d) { if (this._err) this.box.innerHTML = `<div class="err">Fehler: ${esc(this._err)}</div>`; return; }
-    const c = this._config, h = this._hass, now = new Date(), y = now.getFullYear(), mo = now.getMonth(), heute = now.getDate(), unit = zEinheit(h, c);
+    const c = this._config, h = this._hass, jt = zTeile(Date.now(), h), y = jt.y, mo = jt.m, heute = jt.d, unit = zEinheit(h, c);
     const preis = nf(c.preis, null), grund = nf(c.grundpreis, null), vj = c.vergleich !== "vormonat";
     const rows = [];
     for (let i = 0; i < this._n; i++) {
@@ -1959,7 +1978,7 @@ class KostenMod extends GlassBase {
       else if (cmp.s == null) warum = "Vergleich ohne Daten";
       else if (cmp.fehl || cur.fehl) warum = "Vergleich unvollständig";
       else if (cmp.s > 0) pct = ((cur.s - cmp.s) / cmp.s) * 100;
-      const anteil = run ? (heute - 1 + (now.getHours() * 60 + now.getMinutes()) / 1440) / ges.tage : 1;
+      const anteil = run ? (heute - 1 + (jt.h * 60 + jt.mi) / 1440) / ges.tage : 1;
       const kosten = ges.s == null || preis == null ? null : ges.s * preis + (grund != null ? grund * anteil : 0);
       rows.push({ yy, mm, run, v: ges.s, fehl: run ? Math.max(0, ges.fehl - (this._d[`${yy}-${mm}-${heute}`] == null ? 1 : 0)) : ges.fehl, pct, warum, kosten, vd });
     }
@@ -1994,12 +2013,13 @@ async function attrFenster(card, id, a, name, anzeige) {
   if (!sr.querySelector("style.apcss")) { const st = document.createElement("style"); st.className = "apcss"; st.textContent = AP_CSS; sr.appendChild(st); }
   const s = h.states[id], txt = (v) => (v == null ? "–" : esc(typeof v === "object" ? JSON.stringify(v) : String(v))), v0 = s ? s.attributes[a] : null;
   const d = document.createElement("div"); d.className = "ap";
-  d.innerHTML = `<div class="apb"><div class="aph"><b>${esc(name || a)}</b><span data-x="1">✕</span></div><div class="aps">${esc((s && s.attributes.friendly_name) || id)} · Attribut „${esc(a)}“</div>
-    <div class="apv num">${anzeige ? esc(anzeige) : txt(v0)}</div><div class="apg"><div class="ld">Lade Verlauf…</div></div><div class="apf"><span data-m="1">Entität öffnen</span></div></div>`;
+  d.innerHTML = `<div class="apb"><div class="aph"><b>${esc(name || a)}</b><span data-x="1" tabindex="0" role="button" aria-label="Schließen">✕</span></div><div class="aps">${esc((s && s.attributes.friendly_name) || id)} · Attribut „${esc(a)}“</div>
+    <div class="apv num">${anzeige ? esc(anzeige) : txt(v0)}</div><div class="apg"><div class="ld">Lade Verlauf…</div></div><div class="apf"><span data-m="1" tabindex="0" role="button">Entität öffnen</span></div></div>`;
   d.addEventListener("click", (ev) => { ev.stopPropagation(); const p = ev.composedPath(), hat = (k) => p.some((x) => x && x.dataset && x.dataset[k]);
     if (p[0] === d || hat("x")) d.remove();
     else if (hat("m")) { d.remove(); card.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: id }, bubbles: true, composed: true })); } });
   sr.appendChild(d);
+  try { d.querySelector("[data-x]").focus(); } catch (e) { /* egal */ }
   const g = d.querySelector(".apg");
   try {
     const t1 = Date.now(), t0 = t1 - 7 * 864e5;
@@ -2009,9 +2029,21 @@ async function attrFenster(card, id, a, name, anzeige) {
       const t = p.lu != null ? p.lu * 1000 : Date.parse(p.last_updated || p.last_changed), at = p.a || p.attributes, x = at ? at[a] : undefined, k = x === undefined ? "\u0000" : JSON.stringify(x);
       if (k === vor) continue; vor = k; pts.push({ t, x, v: x == null ? null : parseFloat(x) });
     }
-    const z = pts.filter((q) => q.v != null && !isNaN(q.v));
-    if (z.length >= 2 && z.length === pts.filter((q) => q.x != null).length) {
-      const W = 300, H = 70, lo = Math.min(...z.map((q) => q.v)), hi = Math.max(...z.map((q) => q.v)), sp = hi - lo || 1;
+    /* v1.2.2: Min/Max ohne Spread (130.000 Werte sprengten den Aufrufstapel); zum Zeichnen je Pixelspalte erster, kleinster, groesster, letzter Punkt */
+    let nz = 0, nx = 0, lo = Infinity, hi = -Infinity;
+    for (const q of pts) { if (q.x != null) nx++; if (q.v != null && !isNaN(q.v)) { nz++; if (q.v < lo) lo = q.v; if (q.v > hi) hi = q.v; } }
+    if (nz >= 2 && nz === nx) {
+      const W = 300, H = 70, sp = hi - lo || 1;
+      if (pts.length > 1200) {
+        const red = [], bins = new Map();
+        for (const q of pts) { const b = Math.floor(((q.t - t0) / (t1 - t0)) * W); let e = bins.get(b); if (!e) { e = []; bins.set(b, e); } e.push(q); }
+        for (const e of bins.values()) {
+          if (e.length <= 4 || e.some((q) => q.v == null || isNaN(q.v))) { for (const q of e) red.push(q); continue; }
+          let mn = e[0], mx = e[0]; for (const q of e) { if (q.v < mn.v) mn = q; if (q.v > mx.v) mx = q; }
+          for (const q of [...new Set([e[0], mn, mx, e[e.length - 1]])].sort((p, q2) => p.t - q2.t)) red.push(q);
+        }
+        pts.length = 0; for (const q of red) pts.push(q);
+      }
       const X = (t) => (((Math.max(t, t0) - t0) / (t1 - t0)) * W).toFixed(1), Y = (v) => (H - 4 - ((v - lo) / sp) * (H - 8)).toFixed(1);
       let path = "", an = false;
       pts.forEach((q, i) => { const tn = i + 1 < pts.length ? pts[i + 1].t : t1; if (q.v == null || isNaN(q.v)) { an = false; return; } path += `${an ? "L" : "M"}${X(q.t)},${Y(q.v)}L${X(tn)},${Y(q.v)}`; an = true; });

@@ -14,6 +14,15 @@ Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https
 ### Behoben (Nachtrag 16.12., Attribut-Kacheln)
 - **Attribut-Kacheln öffnen das Attribut:** Ein Klick auf eine Kachel im Format „Attribut“ (z. B. „Stunde · ab 30 T“, „SQL-Schema“, „erstellt“) öffnete das HA-Detailfenster der Entität, das nur deren Zustand zeigt (z. B. immer „0.1.42“). Jetzt öffnet sich ein eigenes Fenster mit dem Attribut: angezeigter Wert, Verlauf der letzten 7 Tage (Zahlen als Stufenlinie mit Lücken, sonst die letzten Änderungen) und ein Knopf „Entität öffnen“. Das Fenster liegt im Zusatz-Paket `energie-atlas-kosten` (1.1), weil die Basis-Ressource in HA sonst die Größengrenze von 128 KB überschreitet; ohne das Paket bleibt es beim Detailfenster. Test: `card_test7.js` Nr. 22–25 (gegen den ersten 1.3.0-Stand: rot).
 
+### Behoben (Nachprüfung 16.12., Stand vor diesem Nachtrag) – Tests: `tests/card_test8.js` (8 Prüfungen, vorher 1/8)
+- **Heatmap und Kostenüberblick in der Zeitzone von Home Assistant:** Statistikzeilen beginnen um Mitternacht HA-Zeit; die Zuordnung zu Monat/Tag lief bisher über die Browserzeit plus 12 h. Bei großer Abweichung (HA UTC+14, Browser Berlin) landete der Dezember im November – samt Kosten. Jetzt zählen Monat, Tag, „heute“ und der laufende Monat in der HA-Zeitzone.
+- **Attribut-Fenster mit sehr langem Verlauf:** Min/Max wurden per Spread berechnet; ab rund 130.000 Einträgen „Verlauf nicht abrufbar“. Jetzt schrittweise, und zum Zeichnen bleibt je Pixelspalte erster, kleinster, größter und letzter Punkt (Lücken bleiben vollständig).
+- **Legenden-Zustand je Graph:** Der gemerkte Zustand hing an Titel und Linien-Namen. Zwei Graphen mit gleichem Titel und gleichen Namen, aber anderen Entitäten, teilten ihn. Jetzt enthält der Schlüssel eine Kennung der ganzen Modul-Konfiguration (eine Änderung der Konfiguration setzt den Zustand zurück).
+- **Tastatur:** Legenden-Einträge, Heatmap-Monate und die Knöpfe im Attribut-Fenster sind fokussierbar (`role="button"`, Legende mit `aria-pressed`) und reagieren auf Enter/Leertaste; Esc schließt das Attribut-Fenster, das beim Öffnen den Fokus auf „Schließen“ setzt.
+
+### Klargestellt (Nachprüfung)
+- `energie-atlas.js` enthält weiterhin **alle** Pakete, auch `energie-atlas-kosten` – installiert wird wie bisher nur diese eine Datei. Die Aufteilung in eigene Pakete betrifft nur, wer die Pakete einzeln als Inline-Ressourcen in HA einträgt (das Werkzeug dafür begrenzt eine Inline-Ressource auf 128.000 Bytes; eine Grenze von Home Assistant selbst ist das nicht).
+
 ### Tests
 - `tests/card_test7.js` (25 Prüfungen): Legende im Graph und in einem Themen-Modul, Heatmap, Kostenüberblick. Gegen 1.2.2: rot.
 
