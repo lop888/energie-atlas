@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.3.0 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.3.1 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -11520,7 +11520,9 @@ customElements.whenDefined("energie-atlas-editor").then(() => {
 });
 
 /* ===== energie-atlas-lzs ===== */
-/* energie-atlas-lzs v1.3 – Teil von Energie-Atlas
+/* energie-atlas-lzs v1.3a – Teil von Energie-Atlas
+ * v1.3a: Regeländerung während des Tippens wird beim nächsten HA-Update nachgezeichnet; Abbrechen während
+ *        des Profil-Speicherns ohne internen Fehler
  * Module für die Integration Langzeitspeicher (https://github.com/lop888/langzeitspeicher):
  *   lzs-filter     Was wird gespeichert: Einschließen / Ausschließen, Standard, Anzahl gespeichert
  *   lzs-luecken    Ungültige Werte: Standard-Modus, Listen markieren / NULL / verwerfen
@@ -11734,14 +11736,16 @@ class LzsBasis {
     if (!this._labelsAngefragt) { this._labelsAngefragt = true; labelsLaden(h).then(() => this._render(true)); }
     const st = regelSensor(h, this.c.regeln);
     const sig = st ? `${st.last_updated}|${h.user && h.user.is_admin}` : "x";
-    if (sig !== this.sig) { this.sig = sig; this._render(); }
+    /* v1.3a: Signatur erst merken, wenn wirklich gezeichnet wurde – sonst blieb eine Regeländerung
+       während des Tippens dauerhaft unsichtbar (das nächste HA-Update holt es jetzt nach) */
+    if (sig !== this.sig && this._render() !== false) this.sig = sig;
   }
   get st() { return this.h && regelSensor(this.h, this.c.regeln); }
   get admin() { return !!(this.h && this.h.user && this.h.user.is_admin); }
   _render(zwingend) {
     if (!this.h) return;
     /* nicht neu zeichnen, waehrend jemand tippt (ausser nach eigener Aktion) */
-    if (!zwingend && this.root.activeElement && this.root.activeElement.tagName === "INPUT") return;
+    if (!zwingend && this.root.activeElement && this.root.activeElement.tagName === "INPUT") return false;
     const st = this.st;
     if (!st) { this.box.innerHTML = `<div class="banner bad"><ha-icon icon="mdi:database-alert"></ha-icon><div>Regel-Sensor ${esc(this.c.regeln || "")} nicht gefunden – Langzeitspeicher ab 0.1.12 nötig.</div></div>`; return; }
     if (["unavailable", "unknown"].includes(st.state) || !Array.isArray(st.attributes.inc_entities)) {
@@ -12347,9 +12351,10 @@ class LzsProfile extends LzsBasis {
     if (this.edit.id) profil.id = this.edit.id;
     if (this._busy) return;
     this._busy = true;
+    const altId = this.edit.id;   /* v1.3a: vor dem await merken – "Abbrechen" setzt this.edit währenddessen auf null */
     try {
       const r = await this._antwort("profil_setzen", { profil });
-      const id = this.edit.id || r.id;
+      const id = altId || r.id;
       this.edit = null; this.meldung = null;
       if (id) { this.auf.add(id); if (!profil.id) this.zielOffen = id; }
     } catch (e) {

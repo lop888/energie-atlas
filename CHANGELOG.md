@@ -2,6 +2,16 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.3.1] – 2026-12-16
+
+### Behoben (Langzeitspeicher-Paket v1.3a)
+- **Regeländerung während des Tippens:** Änderte sich der Regel-Sensor, während ein Eingabefeld offen war, wurde (richtig) nicht neu gezeichnet – die neue Fassung galt aber schon als gezeichnet. Die Änderung blieb unsichtbar, bis sich der Sensor erneut änderte. Jetzt holt das nächste HA-Update sie nach.
+- **Abbrechen während des Profil-Speicherns:** „Abbrechen“, während der Dienst noch lief, führte zu einer internen Fehlermeldung („Cannot read properties of null“), und das gespeicherte Profil wurde nicht aufgeklappt. Die Profil-ID wird jetzt vor dem Warten gemerkt.
+- Beides war in der HA-Fassung des Pakets schon behoben (v1.3a) und fehlte hier.
+
+### Tests
+- `tests/card_test9.js` (4 Prüfungen), gegen 1.3.0: 2/4.
+
 ## [1.3.0] – 2026-12-16
 
 ### Neu
