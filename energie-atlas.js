@@ -1857,7 +1857,8 @@ class HeatMod extends GlassBase {
       this._load(async () => {
         const rows = await zStat(h, c.entity, new Date(y - n + 1, 0, 1).getTime(), Date.now(), "month");
         const m = {};
-        for (const r of rows) { if (r.change == null) continue; const d = new Date(ts(r.start) + 12 * 3600e3); m[`${d.getFullYear()}-${d.getMonth()}`] = Math.max(0, r.change); }
+        /* negative Aenderung = Zaehlerwechsel/Import-Sprung: Monat bleibt Luecke statt 0 */
+        for (const r of rows) { if (r.change == null || r.change < 0) continue; const d = new Date(ts(r.start) + 12 * 3600e3); m[`${d.getFullYear()}-${d.getMonth()}`] = r.change; }
         this._m = m; this._y0 = y - n + 1; this._qsig = sig;
       });
       if (!this._m) return;
@@ -1928,7 +1929,7 @@ class KostenMod extends GlassBase {
         const zur = c.vergleich === "vormonat" ? 1 : 12;
         const rows = await zStat(h, c.entity, new Date(now.getFullYear(), now.getMonth() - (n - 1) - zur, 1).getTime(), Date.now(), "day");
         const d = {};
-        for (const r of rows) { if (r.change == null) continue; const x = new Date(ts(r.start) + 12 * 3600e3); d[`${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`] = Math.max(0, r.change); }
+        for (const r of rows) { if (r.change == null || r.change < 0) continue; const x = new Date(ts(r.start) + 12 * 3600e3); d[`${x.getFullYear()}-${x.getMonth()}-${x.getDate()}`] = r.change; }
         this._d = d; this._n = n; this._qsig = sig;
       });
       if (!this._d) return;
