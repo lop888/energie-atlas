@@ -2,6 +2,20 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.3.2] – 2026-12-17
+
+### Behoben
+- **Kostenüberblick, laufender Monat gegen einen kürzeren Vergleichsmonat:** Verglichen wurden die vollen Tage 1 bis gestern mit „denselben Tagen“ des Vergleichsmonats – hat der weniger Tage, lief die eigene Seite trotzdem bis gestern. Am 31. März mit Vergleich „Vormonat“ standen 30 Tage März gegen 28 Tage Februar: bei gleichem Verbrauch „↑ 7 %“, bei doppeltem „↑ 114 %“ statt 100 %. Betroffen sind nur der 30. und 31. März mit Vergleich „Vormonat“ (im Schaltjahr nur der 31.); der Vergleich mit dem Vorjahresmonat war nie betroffen. Jetzt zählen auf beiden Seiten nur die Tage, die es in beiden Monaten gibt; der Hinweis nennt sie dann („Tag 1–28“ statt „bis gestern“). Abgeschlossene Monate und die Kosten selbst sind unverändert.
+
+### Geprüft (17.12.2026, ohne Befund)
+- Statische Prüfung (ESLint, nur Regeln für echte Fehler): keine undefinierten Namen, doppelten Schlüssel, unerreichbaren Zweige.
+- Belastungsprobe über alle 81 Themen-Module und die Basis-Module (Graph mit allen Zeitraum-Angaben, Gauges, Kacheln, Matrix, Batterien): 11.025 Läufe je Durchgang mit fehlenden, ungültigen, leeren, negativen und HTML-haltigen Zuständen sowie leeren, lückenhaften und fehlerhaften Verlaufs- und Statistikdaten – kein Wurf, kein ungefangener Fehler, kein „NaN“/„undefined“/„Invalid Date“ in der Ausgabe, kein ungefiltertes HTML. Dasselbe zur Zeitumstellung (29.03., 25.10.), zum Jahreswechsel, am Schalttag und am Monatsende.
+- Aufräumen: Nach dem Entfernen der Card bleibt in keinem Modul ein Intervall, ein Abo oder eine Abfrage aktiv.
+- Recorder-Tests gegen ein echtes Home Assistant (5/5).
+
+### Tests
+- `tests/card_test10.js` (5 Prüfungen), gegen 1.3.1: 2/5.
+
 ## [1.3.1] – 2026-12-16
 
 ### Behoben (Langzeitspeicher-Paket v1.3a)

@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.3.1 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.3.2 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -1971,8 +1971,10 @@ class KostenMod extends GlassBase {
       const dt = new Date(y, mo - i, 1), yy = dt.getFullYear(), mm = dt.getMonth(), run = i === 0;
       const ges = this._monat(yy, mm, run ? heute : null);
       const vd = vj ? new Date(yy - 1, mm, 1) : new Date(yy, mm - 1, 1);
-      /* laufender Monat: nur volle Tage 1..gestern gegen dieselben Tage des Vergleichsmonats – keine Hochrechnung */
-      const bis = run ? heute - 1 : null, cur = run ? (bis >= 1 ? this._monat(yy, mm, bis) : null) : ges, cmp = run ? (bis >= 1 ? this._monat(vd.getFullYear(), vd.getMonth(), bis) : null) : this._monat(vd.getFullYear(), vd.getMonth(), null);
+      /* laufender Monat: nur volle Tage 1..gestern gegen dieselben Tage des Vergleichsmonats – keine Hochrechnung.
+         v1.3.2: ist der Vergleichsmonat kuerzer (31.03. gegen Februar), zaehlen auf beiden Seiten nur die Tage, die es in beiden gibt –
+         vorher 30 Tage Maerz gegen 28 Tage Februar (bei gleichem Verbrauch "↑ 7 %") */
+      const bis = run ? Math.min(heute - 1, new Date(vd.getFullYear(), vd.getMonth() + 1, 0).getDate()) : null, cur = run ? (bis >= 1 ? this._monat(yy, mm, bis) : null) : ges, cmp = run ? (bis >= 1 ? this._monat(vd.getFullYear(), vd.getMonth(), bis) : null) : this._monat(vd.getFullYear(), vd.getMonth(), null);
       let pct = null, warum = "";
       if (!cur || !cmp) warum = run ? "noch kein voller Tag" : "";
       else if (cmp.s == null) warum = "Vergleich ohne Daten";
@@ -1980,13 +1982,13 @@ class KostenMod extends GlassBase {
       else if (cmp.s > 0) pct = ((cur.s - cmp.s) / cmp.s) * 100;
       const anteil = run ? (heute - 1 + (jt.h * 60 + jt.mi) / 1440) / ges.tage : 1;
       const kosten = ges.s == null || preis == null ? null : ges.s * preis + (grund != null ? grund * anteil : 0);
-      rows.push({ yy, mm, run, v: ges.s, fehl: run ? Math.max(0, ges.fehl - (this._d[`${yy}-${mm}-${heute}`] == null ? 1 : 0)) : ges.fehl, pct, warum, kosten, vd });
+      rows.push({ yy, mm, run, bis, gek: run && bis < heute - 1, v: ges.s, fehl: run ? Math.max(0, ges.fehl - (this._d[`${yy}-${mm}-${heute}`] == null ? 1 : 0)) : ges.fehl, pct, warum, kosten, vd });
     }
     const mx = Math.max(1e-9, ...rows.filter((r) => r.v != null).map((r) => r.v));
     const lbl = (yy, mm) => `${MONK[mm]}. ${String(yy).slice(2)}`;
     const html = rows.map((r) => {
       const pc = r.pct == null ? `<div class="kp">–<small>${esc(r.warum || "kein Vergleich")}</small></div>`
-        : `<div class="kp ${r.pct >= 0 ? "mehr" : "weniger"}${c.mehr_ist_gut ? " gut" : ""}">${r.pct >= 0 ? "↑" : "↓"} ${fmt(Math.abs(r.pct), 0)} %<small>vs. ${lbl(r.vd.getFullYear(), r.vd.getMonth())}${r.run ? " (bis gestern)" : ""}</small></div>`;
+        : `<div class="kp ${r.pct >= 0 ? "mehr" : "weniger"}${c.mehr_ist_gut ? " gut" : ""}">${r.pct >= 0 ? "↑" : "↓"} ${fmt(Math.abs(r.pct), 0)} %<small>vs. ${lbl(r.vd.getFullYear(), r.vd.getMonth())}${r.run ? (r.gek ? ` (Tag 1–${r.bis})` : " (bis gestern)") : ""}</small></div>`;
       const bar = r.v == null ? `<div class="kb"></div>` : `<div class="kb"><i class="${r.run ? "run" : ""}" style="width:${Math.min(100, (r.v / mx) * 100).toFixed(1)}%"></i></div>`;
       const val = r.v == null ? `<div class="kv">keine Daten</div>` : `<div class="kv num">${fmt(r.v, zDez(c, r.v))} ${esc(unit)}<small>${preis != null ? zEuro(r.kosten) : ""}${r.fehl ? ` <span class="bad">· ${r.fehl} Tag${r.fehl > 1 ? "e" : ""} ohne Daten</span>` : ""}</small></div>`;
       return `<div class="kr"><div class="km">${lbl(r.yy, r.mm)}${r.run ? "<small>läuft</small>" : ""}</div>${pc}${bar}${val}</div>`;
