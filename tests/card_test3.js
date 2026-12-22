@@ -10,9 +10,17 @@ const ERWARTET = 10;
 const unbehandelt = [];   // ein Fehler im asynchronen Laden darf den Testlauf nicht beenden, sondern zählt als Befund
 process.on("unhandledRejection", (e) => unbehandelt.push(String((e && e.message) || e)));
 process.on("uncaughtException", (e) => unbehandelt.push(String((e && e.message) || e)));
-function fenster() {
+// mittags: Uhr des Fensters auf heute 14:00 stellen (läuft von dort normal weiter). Ohne das lagen die Testdaten
+// „vor zwei Stunden“ zwischen 00:00 und 02:00 im Vortag – die Card zeigte für „heute“ zu Recht „–“ und die
+// Prüfungen 4 und 5 schlugen nachts fehl (1.3.3).
+function fenster(mittags) {
   const dom = new JSDOM(`<!doctype html><body></body>`, { runScripts: "outside-only", pretendToBeVisual: true });
-  const w = dom.window; w.ResizeObserver = class { observe() {} disconnect() {} }; w.eval(src); return w;
+  const w = dom.window; w.ResizeObserver = class { observe() {} disconnect() {} };
+  if (mittags) {
+    const D = w.Date; const ziel = new D(); ziel.setHours(14, 0, 0, 0); const versatz = ziel.getTime() - D.now();
+    w.Date = class Uhr extends D { constructor(...a) { if (a.length) super(...a); else super(D.now() + versatz); } static now() { return D.now() + versatz; } };
+  }
+  w.eval(src); return w;
 }
 async function karte(w, cfg, h) {
   await w.customElements.whenDefined("energie-atlas");
@@ -50,8 +58,8 @@ const hassMit = (wert, extra = {}) => ({ states: { "sensor.a": { state: String(w
   })());
   // 4) Statistik-Kachel: Antwort kommt nach dem Zeichnen, danach kein HA-Update mehr
   laeufe.push((async () => {
-    const w = fenster();
-    const ws = async () => { await warte(300); const t = Date.now(); return { "sensor.z": [{ start: t - 7200e3, end: t - 3600e3, change: 4.5 }] }; };
+    const w = fenster(true);
+    const ws = async () => { await warte(300); const t = w.Date.now(); return { "sensor.z": [{ start: t - 7200e3, end: t - 3600e3, change: 4.5 }] }; };
     const h = { states: { "sensor.z": { state: "100", attributes: { unit_of_measurement: "kWh" } } }, callWS: ws, connection: {} };
     const el = await karte(w, { modules: [{ type: "tiles", tiles: [{ entity: "sensor.z", name: "Z", range: "today" }] }] }, h);
     const vor = text(el, ".tv"); await warte(2500);
@@ -59,8 +67,8 @@ const hassMit = (wert, extra = {}) => ({ states: { "sensor.a": { state: String(w
   })());
   // 5) Gauge (eingebaut, Stil ring) mit Statistik: „–“ darf nicht stehen bleiben
   laeufe.push((async () => {
-    const w = fenster();
-    const ws = async () => { await warte(300); const t = Date.now(); return { "sensor.z": [{ start: t - 7200e3, end: t - 3600e3, mean: 42, min: 40, max: 44 }] }; };
+    const w = fenster(true);
+    const ws = async () => { await warte(300); const t = w.Date.now(); return { "sensor.z": [{ start: t - 7200e3, end: t - 3600e3, mean: 42, min: 40, max: 44 }] }; };
     const h = { states: { "sensor.z": { state: "10", attributes: { unit_of_measurement: "W" } } }, callWS: ws, connection: {} };
     const el = await karte(w, { modules: [{ type: "gauges", style: "ring", gauges: [{ entity: "sensor.z", name: "Z", range: "today", agg: "mean" }] }] }, h);
     await warte(2500);

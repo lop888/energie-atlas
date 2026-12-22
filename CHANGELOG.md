@@ -2,6 +2,178 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.3.4] – 2026-12-22
+
+Durchsicht des gesamten Codes in vier Runden, dazu ein Grenzwerttest, der jedes Feld jedes Moduls mit leeren, falschen und
+unsinnigen Angaben füllt, und eine Sichtprüfung mit echten Nacht- und Winterwerten auf 340, 480 und 900 Pixel Breite.
+
+### Behoben
+- **Editor: Textfeld statt Entitäts-Auswahl.** Bei allen Solar- und Wetter-Modulen (75 Felder) und in den Listen der meisten
+  Module (Wechselrichter, Speicher, Räume, Ports, Geräte, Heizer …) musste man die Entitäts-ID abtippen. Der Editor erkannte
+  ein Entitätsfeld nur an seinem Vorgabewert, und der ist hier leer. Jetzt gibt es überall die Auswahl; Energielisten
+  heißen „heute / 7 Tage / 14 Tage / Monat“ statt „1 bis 4“.
+- **Nach einem Fehler neuer Versuch nach 1 Minute.** Schlug eine Abfrage fehl (z. B. weil Home Assistant gerade startet), blieb
+  die Fehlermeldung bei 17 Modulen 5 bis 30 Minuten stehen. Umgekehrt fragten Verbrauchs-Heatmap, Kostenüberblick und die
+  Finanz-Module bei dauerhaftem Fehler alle 5 bis 10 Sekunden nach, ein Graph mit gerade abgelaufenem festem Zeitraum sogar
+  bei jeder Aktualisierung.
+- **„Keine Daten“ ist nicht 0 und keine Störung.** „–“ statt 0 bei Sigenergy (PV gesamt, Strings, Letzte Tage), Solar:
+  Tageserträge, Aquarium (Leistung, Energie), Netzwerk: Internet (Spitze). Nicht erreichbare Sensoren gelten bei Netzwerk:
+  Topologie und FRITZ! Geräte nicht mehr als „down“ oder „Störung“, sondern als „keine Daten“. Wetter und Klima zeigen nach
+  einer Datenlücke keine Tendenz gegen einen viel älteren Wert mehr. Umgekehrt meldete Aquarium: Status „Alles in Ordnung“,
+  obwohl ein Heizer nicht erreichbar war, und Server: Backup-Laufwerke „Alle Backups aktuell“ bei leerer Laufwerksliste.
+- **Zähler: neue Ablesung** erschien in Kennzahlen, Kurve und Quartalen erst nach 1 bis 1,5 Stunden, wenn es schon einen
+  Statistikwert von heute gab. Jetzt sofort.
+- **Zähler: Ablesung eintragen:** Die Rückfrage „kleiner als bisher – nochmal Enter“ stand nur im Tooltip, und die nächste
+  Aktualisierung setzte das Feld zurück. Jetzt steht der Hinweis unter dem Feld und der Wert bleibt stehen. Auswahllisten
+  und Grenzen erscheinen auch dann, wenn der Helfer beim Öffnen noch nicht verfügbar war (auch in der Eingabeliste).
+- **Vertrag: Monate:** Bei einem Preiswechsel mitten im Monat galt der alte Preis bis zum Monatsende; der Monat wird jetzt am
+  Wechseltag geteilt. Fehlt der alte Preis, steht „–“ statt mit 0 ct gerechnet zu werden. Das Ende des Abrechnungsjahrs lag
+  in Jahren mit ungünstiger Zeitumstellung einen Tag daneben.
+- **Finanzen: Journal:** Schlug das Speichern fehl, waren die Eingaben weg. Auch Suche, Filter und Aktionen an anderen Zeilen
+  verwarfen ein offenes Formular.
+- **Einheiten:** Solar: Tagesverlauf und die Tagesspitze rechnen Sensoren in kW um, Sigenergy: Live-Anlage den Tagesertrag in
+  Wh oder MWh, Marstek die Grenzwerte in kW, das Barometer den Verlauf in hPa.
+- **Zeitachsen über 24 Stunden** (Strom: Verlauf, Akku, Venus A, Ladestand, Internet): Die Uhrzeiten standen übereinander,
+  ohne Datum. Ebenso die Beschriftung bei mehr als 14 Tagen, 12 Monaten oder 24 Vorhersage-Stunden.
+- **Tage der Zeitumstellung:** Achse und Nachtschatten der Tagesverläufe lagen eine Stunde neben den Daten, im Herbst fehlte
+  die letzte Stunde.
+- **Linien ohne Farbe** (neue Kurve im Editor) waren unsichtbar, Balken schwarz. Strom: Verlauf mit einem Raster unter 5 Minuten
+  zeichnete keine Linie.
+- **Gauge „Balken“, „Ring“ und andere** standen still, solange die gerundete Zahl gleich blieb; bei Zeiträumen blieb der alte
+  Monatsname stehen. Die Dot-Gauge behielt nach einem Einheitenwechsel die alte Einheit.
+- **Solar: Sonnenbogen:** „Spitze heute“ zeigte nach Mitternacht die Spitze von gestern.
+- **Wechselrichter: Ertragsvergleich:** Ohne Nennleistung standen kWh in der Spalte kWh/kWp und verdarben die Farbskala.
+- **Wetter:** „Quelle met.no“ stand fest da; jetzt kommt der Name aus der Wetter-Entität. Vorhersage-Stunden ohne Temperatur
+  galten als 0°. Traf nach dem Verlassen der Ansicht noch eine Vorhersage ein, blieb ein Abo dauerhaft offen.
+- **Angaben im YAML:** Eine leere Liste („series:“), ein leerer Eintrag („- “), ein einzelner Eintrag ohne „-“ oder eine Zahl
+  als Text ergab „Cannot read properties of null“ statt des Moduls. Zeiträume sind begrenzt (Stunden 1–744, Tage 1–92):
+  „days: 1000000“ fror den Tab ein, „hours: 0“ ergab ein leeres Bild.
+- **Text und Farben aus der Konfiguration als HTML** (Marstek: Speicherpark, Netzwerk: Topologie, Switch, FRITZ! Geräte,
+  Sigenergy: Live-Anlage, Wechselrichter, Allrounder, Dot-Gauge) werden jetzt maskiert.
+- **Marstek: B2500:** Die Knöpfe funktionieren auch mit `input_number` und `input_boolean`.
+- **Allrounder im dunklen Design:** gezeichnete Teile waren schwarz auf dunkel.
+- **Sigenergy: Tagesbilanz:** Bei kleinen Werten (nachts, im Winter) lagen die Beschriftungen übereinander und die unterste war
+  abgeschnitten. Ein Sensor ohne Daten steht als „–“ da statt als 0,00 kWh.
+- **Netzwerk: Switch:** Waren in der Liste Ports ausgelassen, stimmten alle Portnummern dahinter nicht. Die Nummer kommt jetzt aus
+  dem Sensornamen (`…port_14…`) oder dem neuen Feld „Portnummer“, sonst wie bisher aus der Reihenfolge. Ausgelassene Ports bleiben
+  im Bild frei.
+- **Server: Backup-Laufwerke:** „SMART gesund“ blieb grün, auch wenn die Werte Wochen alt waren. Ab 7 Tagen
+  (`max_alter_smart_h`) erscheint jetzt der Hinweis „SMART-Werte veraltet“.
+- **Vollmond und Neumond:** Jeder dritte Termin stand einen Tag daneben (gerechnet mit dem mittleren Mondmonat). Jetzt auf wenige
+  Minuten genau, auch die Mondphase im Sonnenbogen.
+- **Strom: Verlauf:** Links neben der Achse stand immer eine gestrichelte Linie.
+- **Schmale Karten (Handy):** Lange Hinweise wie die Liste der Paketfehler, tiefe Bäume in der Topologie, Zahlen in Gauges mit
+  3 Spalten und einige Titel ragten über den Rand oder waren abgeschnitten. Die Achse der Zählerkurve schnitt Zahlen ab 10.000 ab,
+  die Hochrechnung lag auf „Q4“.
+- **Unsinnige Ladestände** (z. B. 65535 %) laufen nicht mehr über die Karte.
+
+### Schneller
+- Module bauen ihr Bild nur noch neu auf, wenn sich etwas geändert hat. Gemessen über 30 Minuten mit 78 Modulen bei
+  gleichbleibenden Werten: rund 90 % weniger neu eingesetzte Elemente. Animationen und Tooltips springen dadurch nicht mehr.
+
+### Geprüft (22.12.2026)
+- Mitgelieferte Tests (13 Dateien, 182 Prüfungen), statische Prüfung (ESLint, 0 Fehler), Recorder-Tests gegen ein echtes
+  Home Assistant 2026.2 (5/5).
+- Grenzwerttest: jedes Feld jedes Moduls nacheinander leer, als falsche Form, als Unsinn und mit HTML, dazu Datenlücken, Tage
+  der Zeitumstellung, Jahreswechsel und Schalttag (rund 6.000 Läufe). Übrig bleiben technische Meldungen bei Angaben, die der
+  Editor nicht erzeugt.
+- Im echten Browser: dieselben 724 Konfigurationen wie bei 1.3.3 mit 17 Datenlagen, 12.308 Läufe – keine eingefrorene Seite,
+  kein ausgeführtes HTML, keine Abfrage nach dem Entfernen, keine technische Meldung eines Moduls.
+- Zeitumstellung (29.03., 25.10.), Jahreswechsel, Schalttag, kurz nach Mitternacht, Monatsende, Browser in anderer
+  Zeitzone als Home Assistant (UTC+14, UTC−8): keine datumsabhängigen Befunde.
+- Bild-Editor: 719 Konfigurationen, rund 25.000 Feldänderungen und 7.200 Knopfdrücke ohne Befund. Aufräumen und Speicher:
+  86 Module ohne Befund.
+- Texte und Linien gegen den Kartenrand: 152 Karten aus dem Betrieb bei 340, 480 und 900 Pixel Breite mit echten und mit
+  schiefen Werten (0, sehr klein, sehr groß).
+- Alt gegen neu bei stehender Uhr: gleich, außer wo eine Korrektur sichtbar wirken soll.
+
+### Beobachtet, nicht geändert
+- Unter etwa 340 px Breite ragt bei rund zehn Modulen Inhalt 5 bis 60 px über den Rand.
+
+### Tests
+- Neu `tests/card_test12.js` (58 Prüfungen), gegen 1.3.3: 1/58 (die eine prüft, dass frische SMART-Werte grün bleiben).
+
+## [1.3.3] – 2026-12-19
+
+Prüfung 18./19.12.2026 (zwei volle Runden). Neu in dieser Prüfung: die Card läuft in einem **echten Browser** (Chromium, als
+JavaScript-Modul geladen wie in Home Assistant) statt nur in der Nachbildung jsdom – erst dort gibt es Layout, eine
+Seite, die wirklich einfrieren kann, und eine Speicherbereinigung, die sich messen lässt.
+
+### Behoben
+- **Ein einzelner Ausreißer im Verlauf fror den ganzen Browser-Tab ein (11 Diagramme):** Das Raster der Hochachse wurde in
+  festen Schritten gezeichnet (je nach Diagramm höchstens 20 bis 2.000 je Linie). Liefert ein Gerät einmal einen
+  unsinnigen Wert – etwa 4.294.967.295 W, wie ihn Modbus-Geräte als „kein Wert“ senden –, entstanden daraus Millionen
+  Rasterlinien: Die Seite reagierte nicht mehr, und zwar bei jedem Öffnen,
+  solange der Wert im angezeigten Zeitraum lag (gemessen: Marstek: Venus A nach über 20 Sekunden noch nicht fertig,
+  jetzt 0,1 s; Netzwerk: Internet brachte den Tab durch vollen Speicher zum Absturz). Betroffen: Strom: Verlauf, Solar:
+  Tagesverlauf und Tageserträge, Wechselrichter: Tagesverlauf, Sigenergy: Strings, Akku und Letzte Tage, Marstek:
+  Venus A, Wetter: Innen & Außen, Netzwerk: Internet, Finanzen: Zahlungsplan. Jetzt wächst die Schrittweite mit der
+  Spanne (höchstens etwa 12 Linien, nie mehr als 60); bei gewöhnlichen Werten sieht das Raster aus wie vorher.
+- **Speicher: entfernte Cards blieben im Speicher (Kacheln, Tabelle, Gauges mit Zeitraum):** Zeigt eine Kachel, eine
+  Tabellenspalte oder ein Gauge einen Wert über einen Zeitraum („heute“, „7 Tage“ …), meldet sich das Modul beim gemeinsamen
+  Statistik-Zwischenspeicher an, damit es nach dem Laden neu zeichnet. Abgemeldet wurde es erst, wenn für denselben
+  Zeitraum wieder geladen wurde. Bei jedem Verlassen der Ansicht (Dashboard gewechselt, Tab gewechselt) blieb so die ganze
+  Card im Speicher – wurde die Ansicht nicht mehr geöffnet, für immer; bei einem Wandtablet, das zwischen Ansichten
+  wechselt, sammelten sie sich bis zum nächsten Laden an. Gemessen: 12 von 12 entfernten Cards lebten nach 41 Minuten noch,
+  jetzt 0. Das Modul trägt sich beim Entfernen der Card aus.
+- **Kostenüberblick in einer schmalen Spalte abgeschnitten:** Das schmale Raster (ohne Balken) hing an der Breite des
+  Browserfensters, nicht der Card. In einer schmalen Spalte auf einem breiten Bildschirm (mehrspaltiges Dashboard am PC
+  oder Tablet, Card schmaler als etwa 440 px) blieb das breite Raster stehen: **Verbrauch und Kosten standen rechts
+  außerhalb der Card und waren nicht zu sehen.** Jetzt richtet sich das Raster nach der Breite der Card; bei sehr
+  schmalen Cards steht die Veränderung in einer zweiten Zeile. Browser ohne Container-Abfragen (Chrome vor 105, Safari
+  vor 16, Firefox vor 110) verhalten sich wie bisher.
+- **Kostenüberblick, Hinweis „· 3 Tage ohne Daten“:** Die letzte Spalte war fest 110 px breit; der Hinweis ragte bei jeder
+  Breite rechts aus der Zeile und wurde am Rand der Card abgeschnitten. Die Spalte wächst jetzt mit ihrem Inhalt.
+- **Liste als einzelner Wert im YAML:** `alarms` (Sigenergy: Live-Anlage und System & Lebenszeit), `mppt` (Marstek: Venus A)
+  und `lan_total` (Netzwerk: Internet) erwarten eine Liste von Entitäten. Stand dort nur eine Entität als Text, zeigte das Modul
+  „Fehler: (c.alarms || []).map is not a function“. Ein einzelner Wert gilt jetzt als Liste mit einem Eintrag.
+- **Text aus der Konfiguration als HTML eingebaut (6 Stellen):** Der Name bei Netzwerk: Internet und Sigenergy: Live-Anlage,
+  das Modell bei Netzwerk: Switch, die Spaltenüberschriften bei Sigenergy: Akku, Name und Untertitel der Strings in
+  „Verteilung heute“ (Sigenergy: Strings) und die Speichernamen in der Summenzeile (Solar: Speicherpark) standen ungefiltert
+  im HTML. Ein „&“ oder „<“ im Namen zerriss die Anzeige; HTML im Namen wurde ausgeführt. Betroffen war nur Text, den
+  man selbst in die Konfiguration schreibt – Zustände und Namen aus Home Assistant waren überall gefiltert.
+- **Wechselrichter: Ertragsvergleich und Übersicht, `energy` als einzelne Entität:** Erwartet wird die Liste heute/7 Tage/14
+  Tage/Monat. Stand im YAML nur eine Entität, kam „Fehler: (u.energy || []).map is not a function“. Eine einzelne
+  Entität gilt jetzt als „heute“.
+- **Solar: Speicherpark mit falscher Listenform:** Stand bei `big` oder `small` ein Verzeichnis statt einer Liste (oder ein
+  leerer Listeneintrag), warf der Verlaufsabruf bei jedem Durchgang einen Fehler, den niemand abfing (Meldung in der
+  Browser-Konsole). Das Modul zeigt weiter seinen Hinweis, der Abruf überspringt solche Einträge.
+- **Barometer, Skala min = max:** Bei gleicher oder verdrehter Skala (oder keiner Zahl) standen „NaN“ in den
+  Zeichenbefehlen, Zeiger und Striche fehlten. Jetzt gilt dann die Standardskala 960–1060 hPa; eine versehentlich riesige
+  Skala zeichnet höchstens 400 Striche.
+
+### Geprüft (18./19.12.2026, zwei volle Runden: 1.3.2 unverändert, dann 1.3.3)
+- Mitgelieferte Tests (12 Dateien, 115 Prüfungen), statische Prüfung (ESLint, 0 Fehler), Recorder-Tests gegen ein echtes
+  Home Assistant 2026.2 und 2026.10 (je 5/5).
+- Im echten Browser: alle 81 Themen-Module, die Basis-Module und die Dot-Gauge mit leerer, vorbelegter, voll ausgefüllter
+  und unsinniger Konfiguration und mit HTML in jedem freien Text; jeweils mit normalen, fehlenden, leeren,
+  nicht-numerischen, negativen, riesigen und HTML-haltigen Zuständen sowie normalen, leeren, lückenhaften und fehlerhaften
+  Verlaufs- und Statistikdaten und einem einzelnen Geräte-Unsinnswert. 1.3.3: 12.308 Läufe – keine eingefrorene Seite,
+  kein Absturz, kein ausgeführtes HTML, keine Abfrage nach dem Entfernen. 1.3.2: 24 eingefrorene Seiten in 8.912 Läufen,
+  mit dem Unsinnswert 16 weitere Fälle, 8 Fälle mit ausgeführtem HTML aus der Konfiguration.
+- Zeitumstellung (29.03., 25.10.), Jahreswechsel, Schalttag, kurz nach Mitternacht, Monatsende, Browser in anderer
+  Zeitzone als Home Assistant (UTC+14, UTC−8): keine datumsabhängigen Befunde.
+- Aufräumen mit gestellter Uhr: Nach dem Entfernen der Card kommt in 35 Minuten aus keinem Modul eine Abfrage, kein
+  Dienstaufruf, kein neues Abo; Abos sind abgemeldet. Speicher: Nach dem Entfernen bleibt keine Card zurück (86 Module).
+- Bild-Editor mit nachgebildetem `ha-form`: 719 Konfigurationen, 25.143 Feldänderungen, 7.190 Knopfdrücke – Öffnen
+  ändert nichts, kein Wert geht verloren, jede Änderung trifft genau ihr Feld und lässt sich zurücknehmen.
+- Alt gegen neu bei stehender Uhr (1.588 Vergleiche von Text und Diagrammen): gleich, außer wo eine Korrektur sichtbar
+  wirken soll.
+
+### Beobachtet, nicht geändert
+- Unter etwa 340 px Breite ragt bei rund zehn Modulen Inhalt 5 bis 60 px über den Rand; bei den Gauges „Große Zahl“ und
+  „Balken“ mit drei Spalten laufen lange Zahlen bis 400 px in die Nachbarkachel.
+- Ein Verzeichnis oder ein leerer Eintrag, wo eine Liste erwartet wird, zeigt eine technische Meldung
+  („… is not a function“); der Rest der Card läuft weiter.
+
+### Tests
+- `tests/card_test11.js` (21 Prüfungen), gegen 1.3.2: 1/21 (die eine prüft, dass das Raster ohne Ausreißer unverändert ist).
+- `tests/card_test3.js`: Die Prüfungen 4 und 5 (Statistik-Kachel und -Gauge „heute“) schlugen zwischen 00:00 und 02:00
+  fehl – ihre Testdaten lagen „vor zwei Stunden“ und damit im Vortag, die Card zeigte zu Recht „–“. Die Uhr steht dort
+  jetzt auf 14:00. Kein Fehler der Card.
+- Neu `tests/browser/`: die Prüfung im echten Browser samt Editor, Speicherprobe und Vergleich alt gegen neu (braucht
+  Playwright mit Chromium; läuft nicht in `alle_tests.sh`).
+
 ## [1.3.2] – 2026-12-17
 
 ### Behoben

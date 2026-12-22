@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.3.2 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.3.4 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -111,7 +111,7 @@ class DotGaugeCard extends HTMLElement {
   _paint() {
     if (!this._el) return;
     const c = this._c, v = this._val, d = decOf(c.decimals);
-    const key = v == null ? "na" : v.toFixed(d + 1);
+    const key = v == null ? "na" : `${v.toFixed(d + 1)}|${this._unit || ""}`;
     if (key !== this._key) {
       this._key = key;
       let g = "";
@@ -123,8 +123,8 @@ class DotGaugeCard extends HTMLElement {
         seg.forEach((s, i) => {
           const a = this._frac(s.from), b = i < seg.length - 1 ? this._frac(seg[i + 1].from) : 1;
           if (b <= a) return;
-          g += `<path d="${arc(R_RING, a, b)}" stroke="${s.color}" stroke-width="${W_LINE}" fill="none" opacity="0.25"/>`;
-          if (fv > a) g += `<path d="${arc(R_RING, a, Math.min(b, fv))}" stroke="${s.color}" stroke-width="${W_LINE}" fill="none"/>`;
+          g += `<path d="${arc(R_RING, a, b)}" stroke="${escD(s.color)}" stroke-width="${W_LINE}" fill="none" opacity="0.25"/>`;
+          if (fv > a) g += `<path d="${arc(R_RING, a, Math.min(b, fv))}" stroke="${escD(s.color)}" stroke-width="${W_LINE}" fill="none"/>`;
         });
       }
       this._el.ring.innerHTML = g;
@@ -409,7 +409,7 @@ function rangeOpts() {
    Monatsraster = ganzer Juni, Messung am 1. Juli zaehlte zum Juni, laufender Monat ohne die letzten Minuten).
    Jetzt zaehlen nur Zeilen, die VOLLSTAENDIG im Zeitraum liegen. Die Raender werden mit dem naechstfeineren Raster
    aufgefuellt (Tag -> Stunde -> 5 min). Wo es keine feinen Daten mehr gibt (5-min-Statistik nur ca. 10 Tage), bleibt
-   der Rand eine Luecke – nichts wird hochgerechnet oder anteilig verteilt (Entscheidung Markus 14.12.2026).
+   der Rand eine Luecke – nichts wird hochgerechnet oder anteilig verteilt (Entscheidung 14.12.2026).
    Mittelwerte werden nach Dauer gewichtet (Sommerzeit-Tag 23 h / 25 h). */
 const ZR_PER = ["month", "day", "hour", "5minute"];
 const ZR_MIN = { month: 28 * 864e5, day: 23 * 3600e3, hour: 3600e3, "5minute": 300e3 };
@@ -482,6 +482,9 @@ const STAT = {
       for (const m of e.subs) { if (m._gone) e.subs.delete(m); else { nachholenAus(m); nachholen(m, 0); } }
     }
   },
+  /* v1.3.3: Modul austragen, wenn seine Card entfernt wird. Vorher blieb es (und über sein Element die ganze Card) im
+     Speicher, bis für denselben Zeitraum wieder geladen wurde – wurde die Ansicht nicht mehr geöffnet, für immer. */
+  ab(mod) { for (const k in this.c) this.c[k].subs.delete(mod); },
 };
 
 /* v1.1.3: gedrosselte Module holen das letzte HA-Update nach, und Werte, die noch laden ("…"),
@@ -590,6 +593,13 @@ const CSS = `
   .ng svg { display:block; width:100%; max-height:130px; }
   .ng .sv1 { font-size:17px; font-weight:700; } .ng .sv2 { font-size:9px; opacity:.6; fill:var(--ea-text,var(--primary-text-color,#000)); }
   .ngn { font-size:12px; opacity:.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px; }
+  /* v1.3.4: Zahl wird nur kleiner, wenn sie sonst aus der Kachel ragt (z. B. 3 Spalten auf dem Handy) */
+  @supports (width: 1cqi) {
+    .ng { container-type:inline-size; }
+    .ng .ngv { font-size:clamp(9px, calc((100cqi - var(--u,0px)) / var(--n,1) / .57), 20px); }
+    .ng .ngv.big2 { font-size:clamp(9px, calc((100cqi - var(--u,0px)) / var(--n,1) / .57), 32px); }
+    .ng .ngvb .ngv { font-size:clamp(9px, calc((100cqi - 46px - var(--u,0px)) / var(--n,1) / .57), 20px); }
+  }
   .ngv { font-size:20px; font-weight:700; white-space:nowrap; } .ngv span { font-size:11px; font-weight:400; opacity:.65; margin-left:3px; color:var(--ea-text,var(--primary-text-color,#000)); }
   .ngv.big2 { font-size:32px; line-height:1.1; }
   .ngm { display:flex; justify-content:space-between; font-size:10px; opacity:.55; margin:0 4px; }
@@ -681,7 +691,7 @@ class TilesMod {
     if (html !== this._sig) { this._sig = html; this.box.innerHTML = html; }
     if (laedt) nachholen(this, 1000);
   }
-  onDisconnect() { nachholenAus(this); }
+  onDisconnect() { nachholenAus(this); STAT.ab(this); }
 }
 
 const GTYPES = [["dot", "Tempo-Punkte (Halbkreis + Vergleich 1 h)"], ["arc", "Halbkreis"], ["ring", "Ring 270°"], ["needle", "Tacho mit Zeiger"],
@@ -713,7 +723,7 @@ class GaugesMod {
     }
   }
   set hass(h) { this.h = h; for (const e of this.els) e.hass = h; for (const n of this.nat) this.drawN(n, h); }
-  onDisconnect() { nachholenAus(this); }
+  onDisconnect() { nachholenAus(this); STAT.ab(this); }
   drawN(n, h) {
     const { g, st, segs } = n, s = h.states[g.entity], rv = g.range ? STAT.get(h, g.entity, g.range, g.agg || "mean", this) : null;
     if (g.range && rv === undefined) nachholen(this, 1000);   /* v1.1.3: Statistik laedt noch */
@@ -721,11 +731,12 @@ class GaugesMod {
     const min = nf(g.min, 0), max = nf(g.max, 100), dec = nf(g.decimals, 1);
     const unit = g.unit != null && g.unit !== "" ? g.unit : (s && s.attributes.unit_of_measurement) || "";
     const p = ok ? Math.min(1, Math.max(0, (v - min) / (max - min || 1))) : 0, col = ok ? segCol(segs, v) : COL.off;
-    const txt = ok ? fmt(v, dec) : "–", sig = `${txt}|${unit}|${col}`;
-    if (sig === n.sig) return; n.sig = sig;
     const RG = g.range ? resolveRange(g.range) : null, aggL = { mean: "Ø", max: "max", min: "min" }[g.agg || "mean"];
+    /* v1.3.4: Fuellstand, Name und Zeitraum gehoeren dazu – blieb die gerundete Zahl gleich, standen Balken/Zeiger still und "November 2026" blieb im Dezember stehen */
+    const txt = ok ? fmt(v, dec) : "–", sig = `${txt}|${unit}|${col}|${p.toFixed(3)}|${g.name ? "" : (s && s.attributes.friendly_name) || ""}|${RG ? RG.label : ""}`;
+    if (sig === n.sig) return; n.sig = sig;
     const nm = `<div class="ngn">${esc(g.name || (s && s.attributes.friendly_name) || g.entity)}${RG ? ` · ${aggL} ${esc(RG.label)}` : ""}</div>`;
-    const val = `<div class="ngv num" style="color:${ok ? col : COL.off}">${txt}<span>${esc(unit)}</span></div>`;
+    const val = `<div class="ngv num" style="color:${ok ? col : COL.off};--n:${txt.length};--u:${unit.length * 7 + 5}px">${txt}<span>${esc(unit)}</span></div>`;
     const mm = `<div class="ngm"><span>${fmt(min, 0)}</span><span>${fmt(max, 0)}</span></div>`;
     const TR = "var(--ea-tr,rgba(0,0,0,0.10))";
     let html = "";
@@ -753,7 +764,7 @@ class GaugesMod {
         ${ok ? `<rect x="9" y="${(4 + 92 * (1 - p)).toFixed(1)}" width="12" height="${(92 * p).toFixed(1)}" rx="6" fill="${col}"/>` : ""}</svg>
         <div>${val}<div class="ngm v"><span>max ${fmt(max, 0)}</span><span>min ${fmt(min, 0)}</span></div></div></div>${nm}`;
     } else {
-      html = `<div class="ngv big2 num" style="color:${ok ? col : COL.off}">${txt}<span>${esc(unit)}</span></div><div class="ngt thin"><i style="width:${(p * 100).toFixed(1)}%;background:${col}"></i></div>${nm}`;
+      html = `<div class="ngv big2 num" style="color:${ok ? col : COL.off};--n:${txt.length};--u:${unit.length * 7 + 5}px">${txt}<span>${esc(unit)}</span></div><div class="ngt thin"><i style="width:${(p * 100).toFixed(1)}%;background:${col}"></i></div>${nm}`;
     }
     n.el.innerHTML = html;
   }
@@ -846,7 +857,9 @@ class GraphMod {
     const verschoben = RG && !RG.rolling && this._t0 !== undefined && RG.t0 !== this._t0;
     /* v1.1.7: ein Zeitraum, der beim letzten Abruf noch lief und jetzt abgeschlossen ist (fester Tag nach Mitternacht), einmal bis zum echten Ende laden */
     const abgeschlossen = this.data && this.data.live && RG && !RG.live;
-    if (!this.loading && (!this.at || verschoben || abgeschlossen || (live && Date.now() - this.at > 5 * 60e3) || (this.errMsg && Date.now() - this.at > 60e3))) this.fetch();   /* v1.1.2: nach Fehler auch bei festem Zeitraum neuer Versuch */
+    /* v1.3.4: Fehlerpause 60 s gilt immer – ein gerade abgelaufener fester Zeitraum fragte bei dauerhaftem Fehler bei JEDEM HA-Update neu ab */
+    if (this.errMsg && Date.now() - this.at < 60e3) return;
+    if (!this.loading && (!this.at || verschoben || abgeschlossen || (live && Date.now() - this.at > 5 * 60e3) || this.errMsg)) this.fetch();   /* v1.1.2: nach Fehler auch bei festem Zeitraum neuer Versuch */
   }
   async fetch() {
     this.loading = true;
@@ -1110,7 +1123,7 @@ class GraphMod {
 
 class MatrixMod {
   constructor(c, el) { this.c = c; this.el = el; this.sig = null; }
-  onDisconnect() { nachholenAus(this); }
+  onDisconnect() { nachholenAus(this); STAT.ab(this); }
   cell(row, cell, hl, colCfg) {
     const s = cell && cell.entity ? this.h.states[cell.entity] : null, rg = colCfg && colCfg.range;
     const rv = rg && s ? STAT.get(this.h, cell.entity, rg, "change", this) : null;
@@ -1213,6 +1226,29 @@ const guardHTML = (el) => { if (!el || el.__eaG) return; el.__eaG = true; const 
   Object.defineProperty(el, "innerHTML", { configurable: true, get() { return d.get.call(this); }, set(v) { v = String(v); this.__same = v === last && this.childNodes.length > 0; if (this.__same) return; last = v; d.set.call(this, v); } }); };
 /* Grundklasse: Paket setzt static baseCss (gemeinsames CSS), css (je Modul), defaults, throttle (ms, Standard 2000) und update(force);
    optional _click(ev), _draw() (nach _load), onDisconnect(). this._ds = Datenquelle aus dem Kartenkopf. */
+/* v1.3.4: Form der Felder an die Vorgabe angleichen: leere Liste im YAML ("series:"), leere Eintraege, ein einzelner Eintrag ohne "-",
+   Zahl als Text oder leer. Vorher stand statt des Moduls "Cannot read properties of null" da. */
+const formen = (c, D) => {
+  const isO = (x) => x && typeof x === "object" && !Array.isArray(x);
+  for (const [k, d] of Object.entries(D || {})) {
+    const v = c[k];
+    if (Array.isArray(d)) {
+      const ob = isO(d[0]), a = Array.isArray(v) ? v : isO(v) ? (ob && Object.keys(v).length ? [v] : []) : ob || !has(v) ? [] : [v];
+      c[k] = ob ? a.filter(isO) : a;
+    } else if (isO(d)) { if (!isO(v)) c[k] = JSON.parse(JSON.stringify(d)); }
+    else if (typeof d === "number") c[k] = v === "" || v == null || !Number.isFinite(Number(v)) ? d : Number(v);
+    else if (typeof d === "boolean") { if (v === "" || v == null) c[k] = d; }
+    else if (typeof d === "string" && v != null && typeof v !== "string") c[k] = Array.isArray(v) ? (typeof v[0] === "string" ? v[0] : "") : isO(v) ? "" : String(v);
+  }
+  return c;
+};
+/* v1.3.4: Zahlenfelder absichern: { feld: [min, max, vorgabe] }. Leer oder keine Zahl = Vorgabe, sonst auf min…max begrenzt.
+   "days: 1000000" (Tippfehler) baute sonst eine Million Balken und fror den Tab ein, "hours: 0" ergab ein leeres Bild mit NaN. */
+const grenzen = (c, G) => { for (const [k, [a, b, d]] of Object.entries(G)) { const v = c[k] === "" || c[k] == null || typeof c[k] === "object" ? NaN : Number(c[k]); c[k] = Number.isFinite(v) ? Math.min(b, Math.max(a, /hours|stunden|_h$/.test(k) ? v : Math.round(v))) : d; } return c; };
+/* v1.3.4: gleicher Text wird nicht neu gesetzt (Flussbilder schrieben alle 1,5 s jeden Wert neu, auch ohne Aenderung) */
+const guardText = (root) => { const d = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); if (!root || !d || !d.set) return;
+  root.querySelectorAll("[id]").forEach((el) => { if (el.__eaT) return; el.__eaT = true;
+    Object.defineProperty(el, "textContent", { configurable: true, get() { return d.get.call(this); }, set(v) { v = v == null ? "" : String(v); if (d.get.call(this) !== v) d.set.call(this, v); } }); }); };
 class GlassBase {
   static get baseCss() { return ""; }
   static get css() { return ""; }
@@ -1221,6 +1257,7 @@ class GlassBase {
     const K = this.constructor;
     this.el = el; this._ds = (ctx && ctx.ds) || {};
     this._config = JSON.parse(JSON.stringify({ ...(K.defaults || {}), ...(c || {}) }));
+    formen(this._config, K.defaults); if (K.grenzen) grenzen(this._config, K.grenzen);
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${K.baseCss}${K.css || ""}${LEG.css}</style><div class="glass"><div class="load">Lade…</div></div>`;
     guardHTML(this.shadowRoot.querySelector(".glass"));
@@ -1249,8 +1286,10 @@ class GlassBase {
   _draw() {}
   /* v1.2.0: nach Legenden-Klick neu zeichnen (Module mit eigenem Zeichenweg ueberschreiben das) */
   _legNeu() { this._dirty = true; this._sig = null; if (this.box) this.box.__same = false; this._update(true); }
+  /* v1.3.4: Daten aelter als ms? Nach einem Fehler schon nach 60 s (vorher blieb die Fehlermeldung das ganze Intervall stehen, 5–30 min) */
+  _alt(ms) { return !this._at || Date.now() - this._at > (this._err ? Math.min(ms, 60e3) : ms); }
   _update(force) {
-    if (!this._hass || !this.shadowRoot) return;
+    if (this._gone || !this._hass || !this.shadowRoot) return;   /* v1.3.4: Card entfernt – eine spaete Antwort loeste sonst neue Abfragen/Abos aus */
     this._last = Date.now();
     this.box.classList.toggle("compact", this._compact());
     try { this.update(force); } catch (e) { this.box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; this._dirty = true; }
@@ -1260,14 +1299,80 @@ class GlassBase {
     if (this._loading) return;
     this._loading = true;
     try { await fn(); this._err = null; } catch (e) { this._err = e.message || String(e); }
-    finally { this._at = Date.now(); this._loading = false; this._draw(); }
+    finally { this._at = Date.now(); this._loading = false; if (!this._gone) this._draw(); }
   }
 }
 REG.resolveRange = resolveRange;
 /* v0.20: has(v) = Feld gesetzt (nicht leer) -> Pakete blenden Elemente mit leerem optionalem Feld aus; REG.req[type] = Pflichtfelder fuer den Editor */
 const has = (v) => v != null && v !== "" && !(Array.isArray(v) && !v.length);
 REG.req = REG.req || {};
-REG.util = { esc, nf, fmt, pct, rgbOf, resolveRange, rangeOpts, parseSeg, guardHTML, GlassBase, has, leg: LEG };
+/* v1.3.3: Achsenraster gegen Ausreisser absichern. Ein einzelner unsinniger Messwert (z. B. 4.294.967.295 W von einem
+   Modbus-Geraet oder ein verlesener Zaehlerstand) liess sonst Millionen Rasterlinien entstehen und fror den ganzen Browser-Tab ein.
+   stufe(u, spanne): die gewohnte Schrittweite u, solange damit hoechstens 12 Linien entstehen - sonst die naechste runde 1-2-5-Stufe.
+   achse(a, b, u):   die Rasterwerte von a bis b im Abstand u; hoechstens 60, bei ungueltigen oder unendlichen Grenzen keine. */
+const stufe = (u, spanne, max = 12) => {
+  if (!(u > 0) || !isFinite(u)) u = 1;
+  if (!isFinite(spanne) || !(spanne / u > max)) return u;
+  const roh = spanne / max, p = Math.pow(10, Math.floor(Math.log10(roh))), f = roh / p;
+  return Math.max(u, (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p);
+};
+const achse = (a, b, u) => {
+  const out = [];
+  if (!(u > 0) || !isFinite(u) || !isFinite(a) || !isFinite(b)) return out;
+  for (let v = a; v <= b && out.length < 60; v += u) out.push(v);
+  return out;
+};
+/* v1.3.4: Linienfarbe; leer = Farbe aus der Reihe (vorher stroke="" bzw. "undefined": Kurve unsichtbar, Balken schwarz) */
+const PALETTE = ["#e0a000", "#000080", "#b22222", "#1e6fd9", "#228b22", "#7b3fb5", "#e07000", "#00897b"];
+const farbe = (c, i = 0) => esc(c || PALETTE[i % PALETTE.length]);
+/* v1.3.4: Zeitachse fuer Verlaeufe ueber mehrere Stunden bis Tage: volle Stunden in Ortszeit, Abstand mindestens minPx;
+   ueber 36 h steht an Mitternacht das Datum. Bis 24 h dieselben Striche wie vorher (grund = 3, 4 oder 6 Stunden). */
+const zeitachse = (t0, t1, breite, grund = 3, minPx = 36) => {
+  const std = (t1 - t0) / 3600e3, out = []; if (!(std > 0) || !(breite > 0)) return out;
+  let s = 336; for (const k of [grund, 6, 12, 24, 48, 72, 168]) if (k >= grund && (k * breite) / std >= minPx) { s = k; break; }
+  const d = new Date(t0), tag0 = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); d.setMinutes(0, 0, 0); if (d.getTime() < t0) d.setTime(d.getTime() + 3600e3);
+  for (let t = d.getTime(); t <= t1 && out.length < 200; t += 3600e3) {
+    const x = new Date(t), h = x.getHours();
+    if (s < 24 ? h % s : h !== 0 || Math.round((t - tag0) / 864e5) % (s / 24)) continue;
+    out.push({ t, txt: std > 36 && h === 0 ? `${x.getDate()}.${x.getMonth() + 1}.` : `${String(h).padStart(2, "0")}:00` });
+  }
+  return out;
+};
+/* Zeit im Tooltip: ueber 26 h mit Tag */
+const zeitTip = (t, spanne) => new Date(t).toLocaleString("de-DE", { ...(spanne > 26 * 3600e3 ? { weekday: "short", day: "2-digit", month: "2-digit" } : {}), hour: "2-digit", minute: "2-digit" });
+/* v1.3.4: Tagesraster in 5-min-Feldern ab Mitternacht: n = 288, am Umstellungstag 276 bzw. 300 (vorher fest 288: Achse und Nachtschatten
+   lagen 1 h neben den Daten, im Herbst fehlte die letzte Stunde). std(h) = Feld der vollen Stunde h, zeit(iso) = Feld derselben Uhrzeit heute. */
+const tagRaster = (t0) => {
+  const d = new Date(t0), y = d.getFullYear(), m = d.getMonth(), g = d.getDate(), n = Math.round((new Date(y, m, g + 1) - t0) / 300e3) || 288;
+  const std = (h) => Math.min(n - 1, Math.round((new Date(y, m, g, h) - t0) / 300e3));
+  const zeit = (iso) => { const x = new Date(iso); return (((new Date(y, m, g, x.getHours(), x.getMinutes()) - t0) / 300e3) * (n - 1)) / n; };
+  return { n, std, zeit };
+};
+REG.util = { esc, nf, fmt, pct, rgbOf, resolveRange, rangeOpts, parseSeg, guardHTML, guardText, GlassBase, has, leg: LEG, stufe, achse, formen, grenzen, farbe, zeitachse, zeitTip, tagRaster };
+/* v1.3.4: Felder, die eine Entitaet erwarten, je Modul (REG.ent[type]). Ohne Vorgabewert liess sich das nicht erkennen: Der Editor zeigte ein
+   Textfeld statt der Entitaets-Auswahl. "name:4" = Liste Heute / 7 Tage / 14 Tage / Monat. */
+REG.ent = REG.ent || {};
+const entFeld = (type, k) => { const l = REG.ent[type] || []; return l.includes(k) ? 1 : l.includes(`${k}:4`) ? 4 : 0; };
+REG.util.entFeld = entFeld;
+/* v1.3.4: Neu- und Vollmond auf wenige Minuten genau (Meeus, Kap. 49). Mit dem mittleren Mondmonat stand jeder dritte Termin
+ * einen Tag daneben (Abweichung bis 17 h). mond(d) -> { p: Phase 0..1 (0 Neumond, 0.5 Vollmond), voll, neu: naechste Termine } */
+const mondTermin = (k) => {
+  const T = k / 1236.85, r = Math.PI / 180, s = Math.sin, E = 1 - 0.002516 * T, voll = Math.abs(k % 1) > 0.25;
+  const M = r * (2.5534 + 29.1053567 * k), L = r * (201.5643 + 385.81693528 * k + 0.0107582 * T * T), F = r * (160.7108 + 390.67050284 * k - 0.0016118 * T * T), O = r * (124.7746 - 1.56375588 * k);
+  const c = voll
+    ? -0.40614 * s(L) + 0.17302 * E * s(M) + 0.01614 * s(2 * L) + 0.01043 * s(2 * F) + 0.00734 * E * s(L - M) - 0.00515 * E * s(L + M) + 0.00209 * E * E * s(2 * M)
+    : -0.4072 * s(L) + 0.17241 * E * s(M) + 0.01608 * s(2 * L) + 0.01039 * s(2 * F) + 0.00739 * E * s(L - M) - 0.00514 * E * s(L + M) + 0.00208 * E * E * s(2 * M);
+  return (2451550.09766 + 29.530588861 * k + 0.00015437 * T * T + c - 0.00111 * s(L - 2 * F) - 0.00057 * s(L + 2 * F) - 0.00042 * s(3 * L) - 0.00017 * s(O) - 2440587.5) * 864e5 - 70e3;
+};
+REG.util.mond = (d = Date.now()) => {
+  const t = Number(d); let k = Math.floor((t - Date.UTC(2000, 0, 6, 18, 14)) / 864e5 / 29.530588861) + 1;
+  while (mondTermin(k) > t) k--;
+  while (mondTermin(k + 1) <= t) k++;
+  const n0 = mondTermin(k), v = mondTermin(k + 0.5), n1 = mondTermin(k + 1);
+  return { p: t < v ? 0.5 * (t - n0) / (v - n0) : 0.5 + 0.5 * (t - v) / (n1 - v), voll: new Date(t < v ? v : mondTermin(k + 1.5)), neu: new Date(n1) };
+};
+/* v1.3.4: leere Listeneintraege ("- " im YAML) uebergehen statt "Modulfehler"; Spalten behalten ihren Platz */
+const leerWeg = (m) => { const o = { ...m }, ob = (x) => x && typeof x === "object"; for (const k of ["tiles", "gauges", "series", "rows"]) if (Array.isArray(o[k])) o[k] = o[k].filter(ob); if (Array.isArray(o.columns)) o.columns = o.columns.map((x) => (ob(x) ? x : {})); return o; };
 const MODS = { tiles: TilesMod, gauges: GaugesMod, graph: GraphMod, matrix: MatrixMod, batteries: BatteriesMod };
 
 class EnergieAtlas extends HTMLElement {
@@ -1321,7 +1426,7 @@ class EnergieAtlas extends HTMLElement {
       el._kd = glasVars(el, m, ["kachel_deckkraft", "kachel_rand_deckkraft"]);
       box.appendChild(el);
       if (!K) { this._unknown.push(m && m.type); el.innerHTML = `<div class="err">Unbekanntes Modul: ${esc(m && m.type)}</div>`; continue; }
-      try { this._mods.push({ m: new K(m, el, ctx), el, t: m && m.type }); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+      try { this._mods.push({ m: new K(MODS[m && m.type] ? leerWeg(m) : m, el, ctx), el, t: m && m.type }); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
     }
     const txKd = !!(rgbOf(c.textfarbe) || rgbOf(c.akzent_farbe));
     for (const x of this._mods) { const me = x.el.classList.contains("mod") ? x.el : x.el.parentElement; if (!x.el.shadowRoot) continue;
@@ -1550,20 +1655,21 @@ class EnergieAtlasEditor extends HTMLElement {
     const hs = (k) => hint[k] || [];
     const keys = only || [...new Set([...Object.keys(proto), ...Object.keys(obj)])].filter((k) => k !== "type");
     const schema = [], data = {}, flat = [], deep = [];
+    const ef = (k) => entFeld(this._curType, k), sf = (k, s) => (ef(k) ? ENT : selFor(k, s));
     for (const k of keys) {
       const v = obj[k] !== undefined ? obj[k] : proto[k], pv = proto[k], kind = kindOf(v, hs(k));
-      if (kind === "p") { schema.push(fld(k, this._lbl(k), selFor(k, [v, pv, ...hs(k)]))); data[k] = obj[k] ?? ""; continue; }
+      if (kind === "p") { schema.push(fld(k, this._lbl(k), sf(k, [v, pv, ...hs(k)]))); data[k] = obj[k] ?? ""; continue; }
       if (kind === "a") {
         const vv = Array.isArray(v) ? v : [];
-        const sel = selFor(k, [...vv, ...(Array.isArray(pv) ? pv : []), ...hs(k).flat()]), per = vv.length === 4 && sel === ENT && vv.some((x) => /heute|_7_tage|_14_tage|monat/.test(x || ""));
-        const n = vv.length + (sel === ENT && !per ? 1 : 0);
-        for (let i = 0; i < Math.max(n, 1); i++) { schema.push(fld(`${k}#${i}`, `${this._lbl(k)} ${per ? PER[i] : i + 1}`, sel)); data[`${k}#${i}`] = vv[i] ?? ""; }
+        const sel = sf(k, [...vv, ...(Array.isArray(pv) ? pv : []), ...hs(k).flat()]), per = ef(k) === 4 || (vv.length === 4 && sel === ENT && vv.some((x) => /heute|_7_tage|_14_tage|monat/.test(x || "")));
+        const n = per ? Math.max(4, vv.length) : vv.length + (sel === ENT ? 1 : 0);
+        for (let i = 0; i < Math.max(n, 1); i++) { schema.push(fld(`${k}#${i}`, `${this._lbl(k)} ${per ? PER[i] || i + 1 : i + 1}`, sel)); data[`${k}#${i}`] = vv[i] ?? ""; }
         flat.push([k, "a"]); continue;
       }
       if (kind === "aa") {
         const vv = v.length ? v : [hs(k).find((x) => Array.isArray(x) && x.length)[0]].map((r) => r.map(() => "")), w = Math.max(...vv.map((r) => r.length));
         for (let i = 0; i <= (v.length ? v.length : 0); i++) for (let j = 0; j < w; j++) {
-          const col = [...vv.map((r) => r[j]), ...hs(k).flat().map((r) => Array.isArray(r) ? r[j] : null)], sel = selFor(k, col);
+          const col = [...vv.map((r) => r[j]), ...hs(k).flat().map((r) => Array.isArray(r) ? r[j] : null)], sel = ef(k) ? (j ? ANY : ENT) : selFor(k, col);
           schema.push(fld(`${k}#${i}#${j}`, `${this._lbl(k)} ${i + 1}: ${sel === ENT ? "Entität" : "Faktor"}`, sel)); data[`${k}#${i}#${j}`] = (v[i] || [])[j] ?? "";
         }
         flat.push([k, "aa", w]); continue;
@@ -1871,7 +1977,9 @@ class HeatMod extends GlassBase {
     const c = this._config, jt0 = zTeile(Date.now(), this._hass), tag = `${jt0.y}-${jt0.m}-${jt0.d}`;
     if (!isSet(c.entity)) { this.box.innerHTML = `<div class="load">Bitte einen Zähler wählen</div>`; return; }
     const alle = !!c.alle_jahre, n = alle ? 40 : Math.min(40, Math.max(1, Math.round(nf(c.jahre, 4)))), sig = `${c.entity}|${n}|${tag}`;
-    if (sig !== this._qsig || !this._at || Date.now() - this._at > 30 * 60e3 || (this._err && Date.now() - this._at > 60e3)) {
+    /* v1.3.4: _esig = zuletzt angefragt; schlug schon der erste Abruf fehl, kam er sonst alle 5 s statt nach 1 min */
+    if ((sig !== this._qsig && sig !== this._esig) || !this._at || Date.now() - this._at > (this._err ? 60e3 : 30 * 60e3)) {
+      if (!this._loading) this._esig = sig;
       const h = this._hass, y = jt0.y;
       this._load(async () => {
         const rows = await zStat(h, c.entity, new Date(y - n + 1, 0, 1).getTime(), Date.now(), "month");
@@ -1926,8 +2034,8 @@ class KostenMod extends GlassBase {
   static get throttle() { return 5000; }
   static get css() {
     return ZCSS + `
-    .kl { display:flex; flex-direction:column; gap:6px; margin-top:6px; }
-    .kr { display:grid; grid-template-columns: 76px 150px minmax(40px,1fr) 110px; gap:10px; align-items:center; padding:8px 10px; border-radius:12px;
+    .kl { display:flex; flex-direction:column; gap:6px; margin-top:6px; container-type:inline-size; }
+    .kr { display:grid; grid-template-columns: 76px minmax(0,150px) minmax(40px,1fr) minmax(110px,auto); gap:10px; align-items:center; padding:8px 10px; border-radius:12px;
       background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.1)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.2)); }
     .km { font-weight:700; font-size:15px; white-space:nowrap; } .km small, .kp small, .kv small { display:block; font-size:11px; font-weight:400; opacity:.7; }
     .kp { font-size:13px; font-weight:600; white-space:nowrap; } .kp.mehr { color:#c62828; } .kp.weniger { color:#2e7d32; } .kp.gut.mehr { color:#2e7d32; } .kp.gut.weniger { color:#c62828; }
@@ -1935,14 +2043,21 @@ class KostenMod extends GlassBase {
     .kb i { display:block; height:100%; background: var(--ea-akzent,#000080); opacity:.75; }
     .kb i.run { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.6) 0 3px, transparent 3px 7px); }
     .kv { text-align:right; font-weight:700; white-space:nowrap; }
-    @media (max-width: 560px) { .kr { grid-template-columns: 72px 1fr auto; } .kb { display:none; } }
+    /* v1.3.3: nach der Breite der Card statt des Browserfensters (@media) – in einer schmalen Spalte auf einem breiten Bildschirm
+       blieb sonst das breite Raster stehen und Verbrauch und Kosten waren rechts abgeschnitten. Die letzte Spalte waechst mit
+       ihrem Inhalt („· 3 Tage ohne Daten“ ragte vorher aus der Zeile). */
+    @container (max-width: 520px) { .kr { grid-template-columns: 72px minmax(96px,1fr) auto; } .kb { display:none; } .kp small, .kv small { white-space:normal; } }
+    @container (max-width: 310px) { .kr { grid-template-columns: minmax(0,1fr) auto; row-gap:2px; } .kp { grid-column: 1 / -1; grid-row: 2; } }
+    @supports not (container-type: inline-size) { @media (max-width: 560px) { .kr { grid-template-columns: 72px 1fr auto; } .kb { display:none; } } }
     `;
   }
   update() {
     const c = this._config, jt0 = zTeile(Date.now(), this._hass), tag = `${jt0.y}-${jt0.m}-${jt0.d}`;
     if (!isSet(c.entity)) { this.box.innerHTML = `<div class="load">Bitte einen Zähler wählen</div>`; return; }
     const n = Math.min(36, Math.max(1, Math.round(nf(c.monate, 12)))), sig = `${c.entity}|${n}|${c.vergleich}|${tag}`;
-    if (sig !== this._qsig || !this._at || Date.now() - this._at > 30 * 60e3 || (this._err && Date.now() - this._at > 60e3)) {
+    /* v1.3.4: _esig = zuletzt angefragt; schlug schon der erste Abruf fehl, kam er sonst alle 5 s statt nach 1 min */
+    if ((sig !== this._qsig && sig !== this._esig) || !this._at || Date.now() - this._at > (this._err ? 60e3 : 30 * 60e3)) {
+      if (!this._loading) this._esig = sig;
       const h = this._hass;
       this._load(async () => {
         const zur = c.vergleich === "vormonat" ? 1 : 12;
@@ -2238,7 +2353,7 @@ class Hero extends Base {
     this._dirty = false;
   }
   update() {
-    if (this._dirty || !this.shadowRoot.querySelector(".hero")) this._build();
+    if (this._dirty || !this.shadowRoot.querySelector(".hero")) { this._build(); REG.util.guardText(this.box); }
     const h = this._hass, c = this._config, $ = (id) => this.shadowRoot.getElementById(id);
     const pvR = num(h, c.solar), gridR = num(h, c.grid), battR = num(h, c.battery), homeR = num(h, c.home), soc = num(h, c.battery_soc);
     const pv = pvR == null ? 0 : Math.max(0, Math.abs(pvR)), grid = gridR || 0, batt = battR || 0;
@@ -2306,6 +2421,7 @@ class Hero extends Base {
 
 /* ===================== energie-trend: Verlauf ===================== */
 class Trend extends Base {
+  static get grenzen() { return { hours: [1, 744, 24], bucket_min: [1, 240, 5] }; }
   static get defaults() {
     return {
       hours: 24,
@@ -2380,7 +2496,8 @@ class Trend extends Base {
         if (hasSt(s.entity)) {
           /* Statistik-Abschnitte ueberschreiben; Abschnitte ohne Statistik vor dem Ende bleiben Luecken */
           const tb = Math.floor(tail / bms), sm = new Array(n).fill(0), ct = new Array(n).fill(0);
-          for (const r of st[s.entity]) { if (r.mean == null) continue; const k = Math.floor((tms(r.start) - t0) / bms); if (k >= 0 && k < n) { sm[k] += r.mean; ct[k]++; } }
+          /* v1.3.4: ist das Raster feiner als die 5-min-Statistik, gilt der Mittelwert fuer alle Felder seines Abschnitts (vorher nur fuer eines: lauter Einzelpunkte, keine Linie) */
+          for (const r of st[s.entity]) { if (r.mean == null) continue; const k0 = Math.floor((tms(r.start) - t0) / bms), k1 = bms < 300e3 ? Math.ceil((tms(r.end) - t0) / bms) : k0 + 1; for (let k = Math.max(0, k0); k < Math.min(n, k1); k++) { sm[k] += r.mean; ct[k]++; } }
           for (let i = 0; i < n; i++) {
             if (this._times[i] >= tb * bms && out[i] != null && !ct[i]) continue;
             let v = ct[i] ? sm[i] / ct[i] : null;
@@ -2393,14 +2510,14 @@ class Trend extends Base {
       this._fetchedAt = Date.now();
       this._err = null;
     } catch (e) {
-      this._err = e.message || String(e);
+      this._err = e.message || String(e); this._fetchedAt = Date.now();
     } finally {
       this._loading = false;
       if (this.el.isConnected) this._render();   // Board inzwischen verlassen: nicht mehr zeichnen
     }
   }
   update(force) {
-    if (!this._fetchedAt || Date.now() - this._fetchedAt > 5 * 60e3) { this._fetch(); return; }
+    if (!this._fetchedAt || Date.now() - this._fetchedAt > (this._err ? 60e3 : 5 * 60e3)) { this._fetch(); return; }
     if (force) this._render();
   }
   _render() {
@@ -2412,24 +2529,22 @@ class Trend extends Base {
     const W = this._width(), H = compact ? 200 : 230;
     const pL = 40, pR = 6, pT = 8, pB = 22, pw = W - pL - pR, ph = H - pT - pB;
     const vals = this._data.filter((a, si) => vis(si)).flat().filter((v) => v != null);
-    let mx = Math.max(500, ...vals), mn = Math.min(0, ...vals);
-    const unit = mx - mn > 6000 ? 2000 : mx - mn > 2500 ? 1000 : 500;
+    let mx = 500, mn = 0; for (const v of vals) { if (v > mx) mx = v; if (v < mn) mn = v; }
+    const unit = REG.util.stufe(mx - mn > 6000 ? 2000 : mx - mn > 2500 ? 1000 : 500, mx - mn);
     mx = Math.ceil(mx / unit) * unit; mn = Math.floor(mn / unit) * unit;
     const n = this._times.length;
     const X = (i) => pL + (i / Math.max(1, n - 1)) * pw;
     const Y = (v) => pT + ((mx - v) / (mx - mn)) * ph;
     let g = "";
-    for (let v = mn; v <= mx + 1; v += unit) {
+    for (const v of REG.util.achse(mn, mx + 1, unit)) {
       g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${v === 0 ? 0.35 : 0.1}"/>`;
       g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${Math.abs(v) >= 1000 ? fmtN(v / 1000, 0) + "k" : fmtN(v, 0)}</text>`;
     }
-    const stepH = compact ? 6 : 3;
-    for (let i = 0; i < n; i++) {
-      const d = new Date(this._times[i]);
-      if (d.getMinutes() === 0 && d.getHours() % stepH === 0) {
-        g += `<line x1="${X(i)}" x2="${X(i)}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.06"/>`;
-        g += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(d.getHours()).padStart(2, "0")}:00</text>`;
-      }
+    const tA = this._times[0], tE = this._times[n - 1], bmsA = n > 1 ? this._times[1] - tA : 1;
+    for (const z of REG.util.zeitachse(tA, tE, pw, compact ? 6 : 3)) {   /* v1.3.4: ueber 24 h ueberlappten die Zeiten, ohne Datum */
+      const x = X((z.t - tA) / bmsA);
+      g += `<line x1="${x}" x2="${x}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.06"/>`;
+      g += `<text x="${x}" y="${H - 6}" text-anchor="middle">${z.txt}</text>`;
     }
     /* Zeitpunkte, an denen keine einzige Serie einen Wert hat, leicht grau hinterlegen */
     for (let i = 0; i < n; i++) if (this._data.every((a, si) => !vis(si) || a[i] == null)) {
@@ -2438,7 +2553,7 @@ class Trend extends Base {
     }
     let gaps = 0;
     this._data.forEach((arr, si) => {
-      const s = ser[si];
+      const s = ser[si], col = REG.util.farbe(s.color, si);
       if (!vis(si)) return;
       let i = 0, line = "", area = "";
       while (i < n) {
@@ -2451,12 +2566,12 @@ class Trend extends Base {
         if (e < n) gaps++;
         i = e;
       }
-      if (area) g += `<path d="${area}" fill="${s.color}" fill-opacity="${si === 0 ? 0.18 : 0.07}" stroke="none"/>`;
-      if (line) g += `<path d="${line}" fill="none" stroke="${s.color}" stroke-width="${si === 0 ? 2.2 : 1.6}" stroke-linejoin="round"/>`;
+      if (area) g += `<path d="${area}" fill="${col}" fill-opacity="${si === 0 ? 0.18 : 0.07}" stroke="none"/>`;
+      if (line) g += `<path d="${line}" fill="none" stroke="${col}" stroke-width="${si === 0 ? 2.2 : 1.6}" stroke-linejoin="round"/>`;
     });
-    g += `<line id="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-akzent,#000080)" stroke-width="1" stroke-dasharray="3,3" style="display:none"/>`;
+    g += `<line id="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" style="display:none;stroke:var(--ea-akzent,#000080)" stroke-width="1" stroke-dasharray="3,3"/>`;   /* v1.3.4: zweites style-Attribut wurde ignoriert – die Linie stand immer links neben der Achse */
     g += `<rect id="hit" x="${pL}" y="${pT}" width="${pw}" height="${ph}" fill="transparent"/>`;
-    const legend = ser.map((s, si) => `<span${L.attr(this, si, ` class="ent" data-entity="${esc(s.entity)}"`)}><i style="background:${s.color}"></i>${esc(s.name)}</span>`).join("");
+    const legend = ser.map((s, si) => `<span${L.attr(this, si, ` class="ent" data-entity="${esc(s.entity)}"`)}><i style="background:${REG.util.farbe(s.color, si)}"></i>${esc(s.name || s.entity)}</span>`).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-bell-curve-cumulative"></ha-icon>Verlauf ${fmtN(Number(c.hours) || 24)} h</div>
       <div class="wrap"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip" id="tip"></div></div>
       <div class="legend">${legend}</div>
@@ -2469,9 +2584,8 @@ class Trend extends Base {
       const px = ((ev.clientX - r.left) / r.width) * W;
       const i = Math.max(0, Math.min(n - 1, Math.round(((px - pL) / pw) * (n - 1))));
       cx.setAttribute("x1", X(i)); cx.setAttribute("x2", X(i)); cx.style.display = "";
-      const d = new Date(this._times[i]);
-      tip.innerHTML = `<b>${d.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}</b>` +
-        ser.map((s, si) => (vis(si) ? `<div><i style="background:${s.color}"></i>${esc(s.name)}: ${fmtW((this._data[si] || [])[i], !!s.signed)}</div>` : "")).join("");
+      tip.innerHTML = `<b>${REG.util.zeitTip(this._times[i], tE - tA)}</b>` +
+        ser.map((s, si) => (vis(si) ? `<div><i style="background:${REG.util.farbe(s.color, si)}"></i>${esc(s.name || s.entity)}: ${fmtW((this._data[si] || [])[i], !!s.signed)}</div>` : "")).join("");
       tip.style.display = "block";
       const left = (X(i) / W) * r.width;
       tip.style.left = Math.min(r.width - tip.offsetWidth - 4, Math.max(4, left + 10)) + "px";
@@ -2625,7 +2739,7 @@ class Kwh extends Base {
       }
       const nt = r.quelle === "extern" ? notes[notes.length - 1] : anyExt ? { k: "ha", t: `${r.name}: intern (Home Assistant)` } : null;
       const mx = Math.max(0.001, ...v.filter((x) => x != null));
-      return `<div class="inner r" style="--c:${r.color || "#666"}">
+      return `<div class="inner r" style="--c:${esc(r.color || "#666")}">
         <div class="rh"><ha-icon icon="${esc(r.icon || "mdi:flash")}"></ha-icon>${esc(r.name)}${nt ? qIcon(nt.k, nt.t) : ""}</div>
         <div class="cells">${v.map((x, i) => r.quelle !== "extern" && !eOn[i] ? `<div class="cell"></div>` : `<div class="cell ent" data-entity="${esc(ents[i])}"><span class="cl">${esc(cols[i] ?? "")}</span>
           <span class="cv num">${fmtKwh(x)}</span><div class="mb"><i style="width:${Math.max(0, Math.min(100, ((x || 0) / mx) * 100)).toFixed(0)}%"></i></div></div>`).join("")}</div>
@@ -2637,6 +2751,7 @@ class Kwh extends Base {
 
 /* ===================== energie-wr: Wechselrichter + Zaehlerstaende ===================== */
 class Wr extends Base {
+  static get grenzen() { return { meter_decimals: [0, 6, 2] }; }
   static get defaults() {
     return {
       inverters: [
@@ -2699,7 +2814,7 @@ class Wr extends Base {
     this._tLoading = true;
     try {
       const c = this._config;
-      const ids = [...new Set((c.meters || []).map((m) => m.entity).filter(Boolean))];
+      const ids = [...new Set((c.meters || []).map((m) => m && m.entity).filter(Boolean))];
       if (ids.length) {
         const days = Math.max(1, Number(c.trend_days) || 10);
         const outl = Number(c.trend_outlier), outF = 1 + (isNaN(outl) ? 100 : outl) / 100;
@@ -2766,8 +2881,8 @@ class Wr extends Base {
   }
   update() {
     const h = this._hass, c = this._config;
-    const wantTrend = (c.trend !== false || c.trend_pct !== false) && (c.meters || []).some((m) => m.trend !== false || m.trend_pct !== false);
-    if (wantTrend && !this._tLoading && (!this._tAt || Date.now() - this._tAt > 15 * 60e3)) this._fetchTrend();
+    const wantTrend = (c.trend !== false || c.trend_pct !== false) && (c.meters || []).some((m) => m && (m.trend !== false || m.trend_pct !== false));
+    if (wantTrend && !this._tLoading && (!this._tAt || Date.now() - this._tAt > (this._tErr ? 60e3 : 15 * 60e3))) this._fetchTrend();   /* v1.3.4: nach Fehler nach 1 min neu statt 15 min Fehlersymbol */
     const inv = (c.inverters || []).filter((i) => i && isSet(i.entity)), vals = inv.map((i) => num(h, i.entity)), tot = num(h, c.total), totOn = isSet(c.total);
     const ref = Math.max(1, Math.abs(tot || 0), ...vals.map((v) => Math.abs(v || 0)));
     const items = inv.map((x, k) => `<div class="it ent" data-entity="${esc(x.entity)}"><ha-icon icon="${esc(x.icon || "mdi:solar-panel")}"></ha-icon><span class="nm">${esc(x.name)}</span><span class="vv num">${fmtW(vals[k])}</span>
@@ -2777,8 +2892,8 @@ class Wr extends Base {
       if (!m || !isSet(m.entity)) return "";
       const dec = m.decimals != null && m.decimals !== "" ? Number(m.decimals) : md;
       const tp = this._trendParts(m.entity, dec, m);
-      const fl = c.flow !== false && m.flow !== false && isSet(m.power) ? `<div class="fl" data-k="${k}"><b style="background:${m.color || "#666"}"></b></div>` : "";
-      return `<div class="inner m ent" data-entity="${esc(m.entity)}"><div class="kr"><span class="k"><i style="background:${m.color || "#666"}"></i>${esc(m.name)}</span>${tp.ic}</div>
+      const fl = c.flow !== false && m.flow !== false && isSet(m.power) ? `<div class="fl" data-k="${k}"><b style="background:${esc(m.color || "#666")}"></b></div>` : "";
+      return `<div class="inner m ent" data-entity="${esc(m.entity)}"><div class="kr"><span class="k"><i style="background:${esc(m.color || "#666")}"></i>${esc(m.name)}</span>${tp.ic}</div>
       <div class="vr"><span class="v num">${fmtN(num(h, m.entity), dec)}<small>kWh</small></span>${tp.pc}</div>${fl}</div>`;
     }).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:solar-power-variant"></ha-icon>Wechselrichter</div>
@@ -2839,6 +2954,7 @@ class Wr extends Base {
 
 /* ===================== energie-monate: letzte 12 Monate ===================== */
 class Monate extends Base {
+  static get grenzen() { return { months: [1, 60, 12] }; }
   static get defaults() { return { bezug: "", einspeisung: "", months: 12 }; }
   static get throttle() { return 60000; }
   static get css() {
@@ -2858,13 +2974,13 @@ class Monate extends Base {
       this._start = start;
       this._res = await this._hass.callWS({ type: "recorder/statistics_during_period",
         start_time: start.toISOString(), end_time: now.toISOString(),
-        statistic_ids: [c.bezug, c.einspeisung].filter(Boolean), period: "month", types: ["change"] });
+        statistic_ids: [c.bezug, c.einspeisung].filter(Boolean), period: "month", types: ["change"], units: { energy: "kWh" } });
       this._at = Date.now(); this._err = null;
-    } catch (e) { this._err = e.message || String(e); }
+    } catch (e) { this._err = e.message || String(e); this._at = Date.now(); }
     finally { this._loading = false; if (this.el.isConnected) this._render(); }
   }
   update(force) {
-    if (!this._at || Date.now() - this._at > 30 * 60e3) { this._fetch(); return; }
+    if (this._alt(30 * 60e3)) { this._fetch(); return; }
     if (force) this._render();
   }
   _render() {
@@ -3004,9 +3120,11 @@ customElements.whenDefined("energie-atlas-editor").then(() => {
     const K = REG.modules[m.type], D = (K && K.defaults) || {};
     const fields = [{ name: "half", label: "Halbe Breite (zwei nebeneinander)", selector: { boolean: {} } },
       ...((REG.editors[m.type] && REG.editors[m.type].fields) || []), ...(spec.base ? spec.base(m) : [])];
-    const data = { ...m, half: !!m.half, ...(spec.toBase ? spec.toBase(m) : {}) };
+    /* v1.3.4: Vorgaben anzeigen; eine geleerte Entitaet mit Vorgabe bleibt leer (wie im Kern) – vorher sprang sie auf die Vorgabe zurueck */
+    const istE = (v) => typeof v === "string" && /^[a-z_]+\.[a-z0-9_]*[a-z0-9]$/.test(v);
+    const data = { ...Object.fromEntries(((REG.editors[m.type] && REG.editors[m.type].fields) || []).map((f) => [f.name, D[f.name] ?? ""])), ...m, half: !!m.half, ...(spec.toBase ? spec.toBase(m) : {}) };
     body.appendChild(this._form(fields, data, (v) => {
-      for (const f of fields) if (!/^(col|rg)\d$/.test(f.name)) { if (v[f.name] === "" || v[f.name] == null) delete m[f.name]; else m[f.name] = v[f.name]; }
+      for (const f of fields) if (!/^(col|rg)\d$/.test(f.name)) { if (v[f.name] === "" || v[f.name] == null) { if (istE(D[f.name])) m[f.name] = ""; else delete m[f.name]; } else m[f.name] = v[f.name]; }
       if (spec.fromBase) spec.fromBase(v, m);
       this._emit();
     }));
@@ -3071,6 +3189,7 @@ function diff(pts, t0, t1) { const a = sumAt(pts, t0), b = sumAt(pts, t1); if (a
 const sameDay = (date, yearsBack) => { const d = new Date(date); d.setFullYear(d.getFullYear() - yearsBack); return d.getTime(); };
 function parseDate(s) { if (!s || typeof s !== "string") return null; const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
 const addYears = (d, n) => new Date(d.getFullYear() + n, d.getMonth(), d.getDate());
+const vortag = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
 const today0 = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
 const dshort = (d) => (d ? `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.${d.getFullYear()}` : "–");
 const dtiny = (d) => (d ? `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")}.` : "–");
@@ -3169,7 +3288,7 @@ const STYLE = `
 /* ---------- gemeinsame Modul-Basis (Atlas: constructor(config, el) + set hass) ---------- */
 class Base {
   constructor(c, el, defaults) {
-    this._config = { ...defaults, ...(c || {}) };
+    this._config = REG.util.formen({ ...defaults, ...(c || {}) }, defaults);
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${STYLE}${REG.util.leg ? REG.util.leg.css : ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
@@ -3408,7 +3527,7 @@ const H = {
 class VBase extends Base {
   get H() { return { ...H, ...((this._config && this._config.helfer) || {}) }; }
   constructor(c, el) { super(c, el, { bezug: "", einspeisung: "", jahre: 3, historie: [] }); }
-  _start() { return new Date(new Date().getFullYear() - (Math.max(3, Number(this._config.jahre) || 3) + 2), 0, 1); }
+  _start() { return new Date(new Date().getFullYear() - (Math.min(30, Math.max(3, Math.round(Number(this._config.jahre)) || 3)) + 2), 0, 1); }
   _st(id) { const s = this._hass && this._hass.states[id]; return s ? s.state : null; }
   _num(id, d = null) { const v = parseFloat(this._st(id)); return isNaN(v) ? d : v; }
   _attr(id, a) { const s = this._hass && this._hass.states[id]; const v = s ? parseFloat(s.attributes[a]) : NaN; return isNaN(v) ? null : v; }
@@ -3417,11 +3536,12 @@ class VBase extends Base {
     const bStart = parseDate(this._st(this.H.b_start)), pStart = parseDate(this._st(this.H.p_start)) || bStart;
     if (!bStart) return null;
     return {
+      /* v1.3.4: alter Preis ohne Wert = "ohne Daten" statt 0 ct (die Monate davor waeren sonst kostenlos) */
       t0: today0(), now: Date.now(), bStart, pStart,
-      bEnd: new Date(addYears(bStart, 1).getTime() - DAY), pEnd: new Date(addYears(pStart, 1).getTime() - DAY),
+      bEnd: vortag(addYears(bStart, 1)), pEnd: vortag(addYears(pStart, 1)),   /* v1.3.4: Kalendertag statt minus 24 h (Zeitumstellung) */
       stichtag: parseDate(this._st(this.H.stichtag)),
-      ap: this._num(this.H.b_ap), apAlt: this._num(this.H.b_ap_alt, 0), gp: this._num(this.H.b_gp), gpAlt: this._num(this.H.b_gp_alt, 0),
-      bWechsel: parseDate(this._st(this.H.b_wechsel)), v: this._num(this.H.p_v), vAlt: this._num(this.H.p_v_alt, 0), pWechsel: parseDate(this._st(this.H.p_wechsel)),
+      ap: this._num(this.H.b_ap), apAlt: this._num(this.H.b_ap_alt), gp: this._num(this.H.b_gp), gpAlt: this._num(this.H.b_gp_alt),
+      bWechsel: parseDate(this._st(this.H.b_wechsel)), v: this._num(this.H.p_v), vAlt: this._num(this.H.p_v_alt), pWechsel: parseDate(this._st(this.H.p_wechsel)),
     };
   }
   _priceAt(d, start, wechsel, alt, neu) { return wechsel && wechsel > start && d < wechsel ? alt : neu; }
@@ -3457,7 +3577,7 @@ class VBase extends Base {
   }
   draw(compact) {
     const c = this._ctx();
-    if (!c) return `<div class="err">Abrechnungsbeginn (${this.H.b_start}) fehlt.</div>`;
+    if (!c) return `<div class="err">Abrechnungsbeginn (${esc(this.H.b_start)}) fehlt.</div>`;
     return this.part(this._series(), c, compact);
   }
   _pctCell(cur, prev, lowerGood) {
@@ -3466,7 +3586,7 @@ class VBase extends Base {
     return `<span class="${cls}">${p >= 0 ? "+" : "−"}${fmt(Math.abs(p), 0)} %</span>`;
   }
   _signed(v, d = 2) { return v == null || isNaN(v) ? "–" : `${v >= 0 ? "+" : "−"}${fmt(Math.abs(v), d)} €`; }
-  _cls(v) { return v == null ? "neutral" : v >= 0 ? "good" : "bad"; }
+  _cls(v) { return v == null || isNaN(v) ? "neutral" : v >= 0 ? "good" : "bad"; }
 }
 class VSaldo extends VBase {
   part(s, c, compact) {
@@ -3479,7 +3599,7 @@ class VSaldo extends VBase {
       const rows = [];
       if (fS && fS[key]) rows.push([`zum ${dtiny(c.stichtag)}`, fS[key][field] ?? fS[key]]);
       if (fE && fE[key]) rows.push([`zum ${dtiny(c.bEnd)} (Jahr)`, fE[key][field] ?? fE[key]]);
-      return rows.map(([l, v]) => `<div class="row"><span class="lbl">${l}</span><span class="v ${this._cls(v)}">${this._signed(v, 0)} <span class="note">${v >= 0 ? lblPos : lblNeg}</span></span></div>`).join("");
+      return rows.map(([l, v]) => `<div class="row"><span class="lbl">${l}</span><span class="v ${this._cls(v)}">${this._signed(v, 0)} <span class="note">${v == null || isNaN(v) ? "nicht berechenbar" : v >= 0 ? lblPos : lblNeg}</span></span></div>`).join("");
     };
     const bAp = this._attr(this.H.s_b_kosten, "arbeitspreis_anteil"), bGp = this._attr(this.H.s_b_kosten, "grundpreis_anteil");
     const days = Math.round((c.t0 - c.bStart) / DAY), total = Math.round((c.bEnd - c.bStart) / DAY) + 1, pct = Math.min(100, Math.max(0, (days / total) * 100));
@@ -3491,7 +3611,7 @@ class VSaldo extends VBase {
       ${row(`Arbeitspreis ${fmt(c.ap, 2)} ct`, eur(bAp), this.H.s_b_kosten)}
       ${row(`Grundpreis ${fmt(c.gp, 2)} €/a`, eur(bGp), this.H.s_b_kosten)}
       ${row("Abschläge gezahlt", eur(this._num(this.H.s_b_ab)), this.H.s_b_ab)}
-      <div class="hero row" data-e="${this.H.s_b_saldo}" style="cursor:pointer"><span class="lbl">${bSaldo != null && bSaldo < 0 ? "Nachzahlung heute" : "Guthaben heute"}</span><span class="big ${this._cls(bSaldo)}">${this._signed(bSaldo)}</span></div>
+      <div class="hero row" data-e="${esc(this.H.s_b_saldo)}" style="cursor:pointer"><span class="lbl">${bSaldo != null && bSaldo < 0 ? "Nachzahlung heute" : "Guthaben heute"}</span><span class="big ${this._cls(bSaldo)}">${this._signed(bSaldo)}</span></div>
       <div class="fc"><div class="note">Hochrechnung ${howTxt(fE && fE.bez && fE.bez.how)}</div>${fcRows("bez", "saldo", "Guthaben", "Nachzahlung")}</div>
     </div>`;
     const tP = `<div class="tile">
@@ -3501,7 +3621,7 @@ class VSaldo extends VBase {
       ${row(`Vergütung ${fmt(c.v, 2)} ct`, eur(this._num(this.H.s_p_verg)), this.H.s_p_verg)}
       ${row("Abschläge erhalten", eur(this._num(this.H.s_p_ab)), this.H.s_p_ab)}
       ${row("&nbsp;", "&nbsp;")}
-      <div class="hero row" data-e="${this.H.s_p_saldo}" style="cursor:pointer"><span class="lbl">${pSaldo != null && pSaldo < 0 ? "zu viel erhalten" : "Versorger schuldet noch"}</span><span class="big ${this._cls(pSaldo)}">${this._signed(pSaldo)}</span></div>
+      <div class="hero row" data-e="${esc(this.H.s_p_saldo)}" style="cursor:pointer"><span class="lbl">${pSaldo != null && pSaldo < 0 ? "zu viel erhalten" : "Versorger schuldet noch"}</span><span class="big ${this._cls(pSaldo)}">${this._signed(pSaldo)}</span></div>
       <div class="fc"><div class="note">Hochrechnung ${howTxt(fE && fE.pv && fE.pv.how)}</div>${fcRows("pv", "saldo", "Versorger zahlt", "zurück")}</div>
     </div>`;
     const gRow = (l, f) => (f && f.ges != null ? `<div class="row"><span class="lbl">${l}</span><span class="v ${this._cls(f.ges)}">${this._signed(f.ges, 0)}</span></div>` : "");
@@ -3525,7 +3645,7 @@ class VMonate extends VBase {
     const segs = [];
     let a = new Date(c.bStart);
     while (a <= c.t0 && segs.length < 14) {
-      const next = new Date(a.getFullYear(), a.getMonth() + 1, 1), endExcl = new Date(Math.min(next.getTime(), c.bEnd.getTime() + DAY));
+      const next = new Date(a.getFullYear(), a.getMonth() + 1, 1), endExcl = new Date(Math.min(next.getTime(), addYears(c.bStart, 1).getTime()));
       segs.push({ a, b: endExcl });
       a = endExcl;
     }
@@ -3534,10 +3654,11 @@ class VMonate extends VBase {
       const cur = sg.b.getTime() > nowT, t1 = cur ? nowT : sg.b.getTime(), tA = sg.a.getTime();
       const b = diff(s.b, tA, t1), e = diff(s.e, tA, t1);
       const bP = diff(s.b, addYears(sg.a, -1).getTime(), t1 - 365 * DAY), eP = diff(s.e, addYears(sg.a, -1).getTime(), t1 - 365 * DAY);
-      const tage = (t1 - tA) / DAY;
-      const ap = this._priceAt(sg.a, c.bStart, c.bWechsel, c.apAlt, c.ap), gp = this._priceAt(sg.a, c.bStart, c.bWechsel, c.gpAlt, c.gp);
-      const v = this._priceAt(sg.a, c.pStart, c.pWechsel, c.vAlt, c.v);
-      const k = b == null || ap == null || gp == null ? null : (b * ap) / 100 + (gp * tage) / 365, vg = e == null || v == null ? null : (e * v) / 100;
+      /* v1.3.4: Preiswechsel mitten im Monat – Monat am Wechseltag teilen (vorher galt der alte Preis bis zum Monatsende) */
+      const teile = (w) => { const x = w ? w.getTime() : 0; return x > tA && x < t1 ? [[tA, x], [x, t1]] : [[tA, t1]]; };
+      const summe = (w, f) => teile(w).reduce((a, [x0, x1]) => { const y = a == null ? null : f(new Date(x0), x0, x1); return y == null ? null : a + y; }, 0);
+      const k = b == null ? null : summe(c.bWechsel, (d, x0, x1) => { const ap = this._priceAt(d, c.bStart, c.bWechsel, c.apAlt, c.ap), gp = this._priceAt(d, c.bStart, c.bWechsel, c.gpAlt, c.gp), m = diff(s.b, x0, x1); return ap == null || gp == null || m == null ? null : (m * ap) / 100 + (gp * (x1 - x0)) / DAY / 365; });
+      const vg = e == null ? null : summe(c.pWechsel, (d, x0, x1) => { const v = this._priceAt(d, c.pStart, c.pWechsel, c.vAlt, c.v), m = diff(s.e, x0, x1); return v == null || m == null ? null : (m * v) / 100; });
       if (k == null || vg == null) sum.miss++;
       sum.b += b || 0; sum.bP += bP || 0; sum.e += e || 0; sum.eP += eP || 0; sum.k += k || 0; sum.v += vg || 0;
       const partial = sg.a.getDate() !== 1;
@@ -3575,7 +3696,7 @@ class VJahre extends VBase {
   part(s, c, compact) {
     const n = Math.max(1, Math.min(6, parseInt(this._config.jahre, 10) || 3));
     const hist = Array.isArray(this._config.historie) ? this._config.historie : [];
-    const histFor = (start) => hist.find((h) => { const v = parseDate(String(h.von || "")); return v && Math.abs(v - start) < 3 * DAY; });
+    const histFor = (start) => hist.find((h) => { const v = parseDate(String((h && h.von) || "")); return v && Math.abs(v - start) < 3 * DAY; });
     const fE = this._forecast(s, c, c.bEnd), years = [];
     for (let i = n; i >= 0; i--) {
       const a = addYears(c.bStart, -i), bExcl = addYears(c.bStart, -i + 1), cur = i === 0, t1 = cur ? c.now : bExcl.getTime();
@@ -3624,7 +3745,7 @@ const DOMICON = { input_number: "mdi:ray-vertex", input_datetime: "mdi:calendar-
 const decOf = (step) => { const s = String(step ?? 1); return s.includes(".") ? s.split(".")[1].length : 0; };
 class Eingabe {
   constructor(c, el) {
-    this._config = { name: "", icon: "mdi:form-select", rows: [], ...(c || {}) };
+    this._config = REG.util.formen({ name: "", icon: "mdi:form-select", rows: [], ...(c || {}) }, { rows: [{}] });
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="glass"></div>`;
@@ -3679,7 +3800,12 @@ class Eingabe {
   set hass(h) {
     this._hass = h;
     const box = this.shadowRoot.querySelector(".glass"), c = this._config, rows = c.rows || [];
+    /* v1.3.4: Felder neu aufbauen, wenn eine Entitaet erst spaeter erscheint oder sich Auswahl/Grenzen aendern. Vorher einmalig: Lud das Dashboard,
+       waehrend HA startete, blieb eine Auswahlliste leer bzw. fehlte das Eingabefeld bis zum Neuladen der Seite. Nicht, solange ein Feld den Fokus hat. */
+    const fsig = JSON.stringify(rows.map((r) => { const s = r && r.entity && h.states[r.entity], a = (s && s.attributes) || {}; return s ? [a.min, a.max, a.step, a.options, a.has_date, a.has_time, a.unit_of_measurement, a.friendly_name, a.icon] : 0; }));
+    if (this._built && fsig !== this._fsig && !this.shadowRoot.activeElement) this._built = false;
     if (!this._built) {
+      this._fsig = fsig;
       box.innerHTML = `${c.name ? `<div class="title"><ha-icon icon="${esc(c.icon)}"></ha-icon>${esc(c.name)}</div>` : ""}<div class="rows">${rows.map((r, i) => {
         if (!r || !isSet(r.entity)) return r && r.label ? `<div class="sec">${esc(r.label)}</div>` : "";
         const s = h.states[r.entity], dom = String(r.entity).split(".")[0];
@@ -3738,6 +3864,7 @@ for (const [type, K, label, fields] of LIST) {
   REG.modules[type] = K;
   REG.editors[type] = { label, fields, blank: () => ({ type, ...(type === "eingabe" ? { name: "Eingaben", rows: [] } : {}) }) };
 }
+REG.ent["eingabe"] = ["entity"];   /* v1.3.4: Entitaets-Auswahl je Zeile */
 REG.req = REG.req || {};
 for (const t of ["strom-jahr-kpi", "strom-jahr-jahre", "vertrag-saldo", "vertrag-monate", "vertrag-jahre"]) REG.req[t] = ["bezug", "einspeisung"];
 REG.req["eingabe"] = ["rows"];
@@ -3835,11 +3962,11 @@ const BASE_CSS = `
 
 class SlcBase extends REG.util.GlassBase {
   static get baseCss() { return BASE_CSS; }
-  async _stats(ids, start, period, types, end) {
+  async _stats(ids, start, period, types, end, units) {
     return this._hass.callWS({
       type: "recorder/statistics_during_period",
       start_time: start.toISOString(), end_time: (end || new Date()).toISOString(),
-      statistic_ids: (ids || []).filter(isSet), period, types,
+      statistic_ids: (ids || []).filter(isSet), period, types, ...(units ? { units } : {}),
     });
   }
 }
@@ -3992,8 +4119,9 @@ class SlcSun extends SlcBase {
   async _fetchPeak() {
     if (this._pl) return;
     this._pl = true;
+    if (this._ptag !== midnight().getTime()) { this._ptag = midnight().getTime(); this._peak = null; }   /* v1.3.4: neuer Tag */
     try {
-      const res = await this._stats([this._config.solar], midnight(), "5minute", ["max"]);
+      const res = await this._stats([this._config.solar], midnight(), "5minute", ["max"], null, { power: "W" });   /* v1.3.4: in W wie der Live-Wert (kW-Sensoren) */
       let mx = null, t = null;
       for (const r of res[this._config.solar] || []) if (r.max != null && (mx == null || r.max > mx)) { mx = r.max; t = new Date(r.start); }
       this._peak = { v: mx, t };
@@ -4014,13 +4142,13 @@ class SlcSun extends SlcBase {
     return { rise: today(s.attributes.next_rising), set: today(s.attributes.next_setting), nextRise: s.attributes.next_rising ? new Date(s.attributes.next_rising) : null, elev: s.attributes.elevation };
   }
   update() {
-    if (this._dirty) this._build();
+    if (this._dirty) { this._build(); REG.util.guardText(this.box); }
     const h = this._hass, c = this._config, $ = (id) => this.$(id);
     const vis = (id, sel, on) => { const e = $(id), b = e && e.closest(sel); if (b) b.style.display = on ? "" : "none"; };
     vis("st", ".status", isSet(c.status)); vis("m-s", ".mix", isSet(c.share_solar) || isSet(c.share_batt) || isSet(c.share_grid));
     vis("k-aut", ".kpi", isSet(c.autarky)); vis("k-eig", ".kpi", isSet(c.selfuse)); vis("k-pv", ".kpi", isSet(c.today));
     vis("k-exp", ".kpi", isSet(c.export_today)); vis("k-week", ".kpi", isSet(c.week)); vis("rise", ".times", isSet(c.sun));
-    if (!this._pat || Date.now() - this._pat > 5 * 60e3) this._fetchPeak();
+    if (!this._pat || Date.now() - this._pat > 5 * 60e3 || this._ptag !== midnight().getTime()) this._fetchPeak();
     const pvRaw = numP(h, c.solar), pv = Math.max(0, Math.abs(pvRaw || 0));
     const gm = c.gauge_max || (c.kwp || 10) * 1000;
     const kw = (w) => fmtN(w / 1000, w % 1000 ? 1 : 0) + " kW";
@@ -4093,10 +4221,7 @@ class SlcSun extends SlcBase {
         sunG.style.display = "none";
         moonG.style.display = "";
         moonG.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
-        // Mondphase (synodischer Monat, Referenz-Neumond 06.01.2000 18:14 UTC)
-        const syn = 29.530588853;
-        let p = ((now - Date.UTC(2000, 0, 6, 18, 14)) / 864e5 / syn) % 1;
-        if (p < 0) p += 1;
+        const p = REG.util.mond(now).p;   /* v1.3.4: gemeinsame, genaue Mondphase */
         const off = 18 * (p < 0.5 ? p * 2 : (1 - p) * 2);
         $("mshadow").setAttribute("cx", (p < 0.5 ? -off : off).toFixed(2));
         const ill = Math.round(((1 - Math.cos(2 * Math.PI * p)) / 2) * 100);
@@ -4143,13 +4268,14 @@ class SlcSun extends SlcBase {
       const pk = Math.max(this._peak.v, pv);
       $("k-peak").textContent = fmtW(pk);
       $("k-peakt").textContent = `Spitze heute · ${hhmm(pk > this._peak.v ? now : this._peak.t)}`;
-    }
+    } else { $("k-peak").textContent = "–"; $("k-peakt").textContent = "Spitze heute"; }   /* v1.3.4: nach Mitternacht ohne neue Statistik blieb sonst die Spitze von gestern stehen */
   }
   getCardSize() { return 6; }
 }
 
 /* ---------------- slc-storage: Speicherpark ---------------- */
 class SlcStorage extends SlcBase {
+  static get grenzen() { return { eta_lookback_h: [1, 744, 48] }; }
   static get defaults() {
     return {
       max_w: 3000,
@@ -4222,7 +4348,8 @@ class SlcStorage extends SlcBase {
   }
   async _fetchHist() {
     if (this._hl) return;
-    const ids = [...(this._config.big || []), ...(this._config.small || [])].filter((b) => b.soc && b.soc_max != null && b.soc_min != null).map((b) => b.soc);
+    const lst = (x) => (Array.isArray(x) ? x : []);   /* v1.3.3: Verzeichnis statt Liste oder leerer Eintrag -> kein ungefangener Fehler */
+    const ids = [...lst(this._config.big), ...lst(this._config.small)].filter((b) => b && b.soc && b.soc_max != null && b.soc_min != null).map((b) => b.soc);
     if (!ids.length) return;
     this._hl = true;
     try {
@@ -4305,16 +4432,17 @@ class SlcStorage extends SlcBase {
   }
   update() {
     const h = this._hass, c = this._config;
-    if (!this._hAt || Date.now() - this._hAt > 5 * 60e3) this._fetchHist();
-    let net = 0, netAny = false;
+    if (!this._hAt || Date.now() - this._hAt > (this._hErr ? 60e3 : 5 * 60e3)) this._fetchHist();
+    let net = 0, netAny = false; const nMiss = [];
     const bigs = c.big.map((b) => {
       const { soc, p, e } = this._calc(b);
-      if (b.sum !== false && p != null) { net += p; netAny = true; }
+      if (b.sum !== false) { if (p != null) { net += p; netAny = true; } else nMiss.push(b.name || "?"); }
       const cls = p > 15 ? "chg" : p < -15 ? "dis" : "";
       const col = p > 15 ? C.batt : p < -15 ? C.dis : "var(--ea-text,#555)";
       const eta = this._eta(b, soc);
+      const sh = Math.min(100, Math.max(0, soc || 0));   /* v1.3.4: Lesefehler (z. B. 65535 %) laeuft nicht ueber die Karte */
       return `<div class="inner bt">
-        <div class="cell"><div class="liq ${cls}" style="height:calc(${soc || 0}% - 6px * ${(soc || 0) / 100});background:${socColor(soc)}"></div><div class="pct num">${fmtN(soc, 0)}%</div></div>
+        <div class="cell"><div class="liq ${cls}" style="height:calc(${sh}% - 6px * ${sh / 100});background:${socColor(soc)}"></div><div class="pct num">${fmtN(soc, 0)}%</div></div>
         <div>
           <div class="bn"><ha-icon icon="${esc(b.icon || "mdi:battery")}"></ha-icon>${esc(b.name)}</div>
           <div class="bp num" style="color:${col}">${fmtW(p, true)}</div>
@@ -4336,15 +4464,15 @@ class SlcStorage extends SlcBase {
     }).join("");
     const tk = numE(h, c.total_kwh), cs = num(h, c.combined_soc);
     const ncol = net > 15 ? C.batt : net < -15 ? C.dis : "var(--ea-text,#555)";
-    const names = c.big.filter((b) => b.sum !== false).map((b) => b.name).join(" + ");
+    const names = esc(c.big.filter((b) => b.sum !== false).map((b) => b.name).join(" + "));   /* v1.3.3: Namen aus der Konfiguration nicht als HTML */
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:battery-charging-high"></ha-icon>Speicherpark</div>
       <div class="bigs">${bigs}</div>
       ${smalls ? `<div class="smalls">${smalls}</div>` : ""}
       <div class="inner sum">
         ${isSet(c.total_kwh) ? `<div><span class="kl">Gespeichert gesamt</span><span class="kv num">${fmtKwh(tk)} kWh</span></div>` : ""}
         ${isSet(c.combined_soc) ? `<div><span class="kl">SoC ${names}</span><span class="kv num" style="color:${socColor(cs)}">${fmtN(cs, 0)} %</span></div>` : ""}
-        <div><span class="kl">Netto ${names}</span><span class="kv num" style="color:${ncol}">${netAny ? fmtW(net, true) : "–"}</span></div>
-        <div class="wide"><div class="bidi">${this._bidi(net, c.max_w * c.big.length)}</div></div>
+        <div><span class="kl">Netto ${names}</span><span class="kv num" style="color:${ncol}">${netAny ? fmtW(net, true) : "–"}</span>${netAny && nMiss.length ? `<span class="kl" style="color:#a11a1a">ohne ${esc(nMiss.join(", "))}</span>` : ""}</div>
+        <div class="wide"><div class="bidi">${this._bidi(net, c.max_w * Math.max(1, c.big.length))}</div></div>
       </div>
       <div class="sub">+ laden / − entladen · B2500 ≈ PV-Eingang − Ausgang · Prognose: SoC-Trend, Fenster ${c.eta_window_empty_min || 40} min (leer) bis ${c.eta_window_full_min || 3} min (voll)</div>`;
   }
@@ -4373,20 +4501,20 @@ class SlcDay extends SlcBase {
       const c = this._config, ids = c.series.map((s) => s.entity);
       if (c.soc && isSet(c.soc.entity)) ids.push(c.soc.entity);
       this._t0 = midnight();
-      this._res = await this._stats(ids, this._t0, "5minute", ["mean"]);
+      this._res = await this._stats(ids, this._t0, "5minute", ["mean"], null, { power: "W" });   /* v1.3.4: kW-Sensoren in W */
       this._at = Date.now(); this._err = null;
-    } catch (e) { this._err = e.message || String(e); }
-    finally { this._loading = false; this._render(); }
+    } catch (e) { this._err = e.message || String(e); this._at = Date.now(); }
+    finally { this._loading = false; if (!this._gone) this._render(); }
   }
   update(force) {
-    if (!this._at || Date.now() - this._at > 5 * 60e3 || midnight().getTime() !== (this._t0 && this._t0.getTime())) { this._fetch(); return; }
+    if (this._alt(5 * 60e3) || midnight().getTime() !== (this._t0 && this._t0.getTime())) { this._fetch(); return; }
     if (force) this._render();
   }
   _render() {
     if (this._err) { this.box.innerHTML = `<div class="err">Fehler: ${esc(this._err)}</div>`; return; }
     if (!this._res) return;
     const c = this._config, compact = this._compact();
-    const n = 288, t0 = this._t0.getTime(), bms = 300e3;
+    const t0 = this._t0.getTime(), bms = 300e3, TR = REG.util.tagRaster(t0), n = TR.n, F = c.series.map((s, k) => REG.util.farbe(s.color, k));
     const arr = (id, abs) => {
       const out = new Array(n).fill(null);
       for (const r of this._res[id] || []) {
@@ -4406,27 +4534,27 @@ class SlcDay extends SlcBase {
     const pL = 40, pR = soc ? 34 : 6, pT = 10, pB = 22, pw = W - pL - pR, ph = H - pT - pB;
     const vals = data.filter((a, k) => vis(k)).flat().filter((v) => v != null);
     let mx = Math.max(500, ...vals), mn = Math.min(0, ...vals);
-    const unit = mx - mn > 8000 ? 2000 : mx - mn > 3000 ? 1000 : 500;
+    const unit = REG.util.stufe(mx - mn > 8000 ? 2000 : mx - mn > 3000 ? 1000 : 500, mx - mn);
     mx = Math.ceil(mx / unit) * unit; mn = Math.floor(mn / unit) * unit;
     const X = (i) => pL + (i / (n - 1)) * pw;
     const Y = (v) => pT + ((mx - v) / (mx - mn)) * ph;
-    const YS = (p) => pT + ((100 - p) / 100) * ph;
+    const YS = (p) => pT + ((100 - Math.min(100, Math.max(0, p))) / 100) * ph;
     let g = "";
     const s = this._hass.states[c.sun];
     if (s && s.attributes.next_rising && s.attributes.next_setting) {
-      const day = (iso) => { const d = new Date(iso); return (((d.getHours() * 60 + d.getMinutes()) / 1440) * (n - 1)); };
+      const day = TR.zeit;
       const ri = day(s.attributes.next_rising), si = day(s.attributes.next_setting);
       g += `<rect x="${pL}" y="${pT}" width="${(X(ri) - pL).toFixed(1)}" height="${ph}" fill="rgba(0,0,60,0.06)"/>`;
       g += `<rect x="${X(si).toFixed(1)}" y="${pT}" width="${(W - pR - X(si)).toFixed(1)}" height="${ph}" fill="rgba(0,0,60,0.06)"/>`;
     }
-    for (let v = mn; v <= mx + 1; v += unit) {
+    for (const v of REG.util.achse(mn, mx + 1, unit)) {
       g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${v === 0 ? 0.35 : 0.1}"/>`;
       g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${Math.abs(v) >= 1000 ? fmtN(v / 1000, 0) + "k" : fmtN(v, 0)}</text>`;
     }
-    if (soc) for (const p of [0, 50, 100]) g += `<text x="${W - pR + 4}" y="${YS(p) + 4}" style="fill:${esc(c.soc.color)}">${p}%</text>`;
+    if (soc) for (const p of [0, 50, 100]) g += `<text x="${W - pR + 4}" y="${YS(p) + 4}" style="fill:${esc(c.soc.color || C.soc)}">${p}%</text>`;
     const stepH = compact ? 6 : 3;
     for (let hh = 0; hh <= 24; hh += stepH) {
-      const i = Math.min(n - 1, (hh * 12));
+      const i = TR.std(hh);
       g += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(hh).padStart(2, "0")}</text>`;
     }
     const nowI = ((Date.now() - t0) / bms);
@@ -4441,14 +4569,14 @@ class SlcDay extends SlcBase {
         while (i < N) { if (a[i] == null) { i++; continue; } let e = i; while (e < N && a[e] != null) e++;
           for (let q = i; q < e; q++) ar += `${q === i ? "M" : "L"}${X(q).toFixed(1)},${Y(a[q]).toFixed(1)} `;
           ar += `L${X(e - 1).toFixed(1)},${Y(0).toFixed(1)} L${X(i).toFixed(1)},${Y(0).toFixed(1)} Z `; i = e; }
-        g += `<path d="${ar}" fill="${esc(sr.color)}" fill-opacity=".28"/>`;
+        g += `<path d="${ar}" fill="${F[si]}" fill-opacity=".28"/>`;
       }
-      g += `<path d="${d}" fill="none" stroke="${esc(sr.color)}" stroke-width="${sr.area ? 2.2 : 1.6}" stroke-linejoin="round"/>`;
+      g += `<path d="${d}" fill="none" stroke="${F[si]}" stroke-width="${sr.area ? 2.2 : 1.6}" stroke-linejoin="round"/>`;
     });
-    if (soc) g += `<path d="${line(soc, YS)}" fill="none" stroke="${esc(c.soc.color)}" stroke-width="1.6" stroke-dasharray="4 3"/>`;
+    if (soc) g += `<path d="${line(soc, YS)}" fill="none" stroke="${esc(c.soc.color || C.soc)}" stroke-width="1.6" stroke-dasharray="4 3"/>`;
     g += `<line id="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/>`;
     g += `<rect id="hit" x="${pL}" y="${pT}" width="${pw}" height="${ph}" fill="transparent"/>`;
-    const all = socAll ? [...c.series, { ...c.soc, pct: true }] : c.series;
+    const all = [...c.series.map((s, k) => ({ ...s, color: s.color || REG.util.farbe("", k) })), ...(socAll ? [{ ...c.soc, color: c.soc.color || C.soc, pct: true }] : [])];
     const dataAll = socAll ? [...data, socAll] : data;
     const legend = all.map((s, k) => `<span${L.attr(this, k)}><i style="background:${esc(s.color)}"></i>${esc(s.name)}</span>`).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-areaspline"></ha-icon>Tagesverlauf heute</div>
@@ -4554,6 +4682,7 @@ class SlcGenerators extends SlcBase {
 
 /* ---------------- slc-yield: Tageserträge ---------------- */
 class SlcYield extends SlcBase {
+  static get grenzen() { return { days: [1, 92, 14] }; }
   static get defaults() {
     return { power: "", today: "", month: "", days: 14 };
   }
@@ -4576,11 +4705,11 @@ class SlcYield extends SlcBase {
       this._start = start; this._t0 = t;
       this._res = await this._stats([c.power], start, "hour", ["mean"], t);
       this._at = Date.now(); this._err = null;
-    } catch (e) { this._err = e.message || String(e); }
-    finally { this._loading = false; this._render(); }
+    } catch (e) { this._err = e.message || String(e); this._at = Date.now(); }
+    finally { this._loading = false; if (!this._gone) this._render(); }
   }
   update(force) {
-    if (!this._at || Date.now() - this._at > 30 * 60e3 || midnight().getTime() !== (this._t0 && this._t0.getTime())) { this._fetch(); return; }
+    if (this._alt(30 * 60e3) || midnight().getTime() !== (this._t0 && this._t0.getTime())) { this._fetch(); return; }
     this._render();
   }
   _render() {
@@ -4600,30 +4729,30 @@ class SlcYield extends SlcBase {
     const avg = past.length ? past.reduce((a, b) => a + b, 0) / past.length : null;
     const best = Math.max(0, ...vals.filter((v) => v != null));
     const bestI = vals.indexOf(best);
-    const sum = vals.reduce((a, v) => a + (v || 0), 0);
+    const da = vals.some((v) => v != null), sum = da ? vals.reduce((a, v) => a + (v || 0), 0) : null;   /* v1.3.4: ohne Daten "–" statt 0 */
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = compact ? 180 : 200;
     const pL = 34, pR = 4, pT = 16, pB = 22, pw = W - pL - pR, ph = H - pT - pB;
-    const unit = best > 80 ? 20 : best > 40 ? 10 : 5;
+    const unit = REG.util.stufe(best > 80 ? 20 : best > 40 ? 10 : 5, best);
     const tmax = Math.max(unit, Math.ceil(best / unit) * unit);
     const Y = (v) => pT + ph - (v / tmax) * ph;
-    const step = pw / c.days, bw = step * 0.66;
+    const step = pw / c.days, bw = step * 0.66, jede = Math.max(compact ? 2 : 1, Math.ceil((compact ? 17 : 32) / step));   /* v1.3.4: bei vielen Tagen Beschriftung ausduennen */
     let g = "";
-    for (let v = 0; v <= tmax; v += unit) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.1"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+    for (const v of REG.util.achse(0, tmax, unit)) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.1"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
     vals.forEach((v, i) => {
       const x = pL + step * i + (step - bw) / 2, d = days[i], today = i === c.days - 1;
       if (v != null) {
         const op = today ? 0.5 : 0.92;
-        g += `<rect x="${x.toFixed(1)}" y="${Y(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${(pT + ph - Y(v)).toFixed(1)}" rx="3" fill="url(#gy)" fill-opacity="${op}" ${i === bestI ? 'stroke="#e86a1c" stroke-width="1.5"' : ""}><title>${WD[d.getDay()]} ${d.getDate()}.${d.getMonth() + 1}.: ${fmtN(v, 1)} kWh</title></rect>`;
-        if (!compact || i === bestI || today) g += `<text x="${(x + bw / 2).toFixed(1)}" y="${(Y(v) - 4).toFixed(1)}" text-anchor="middle" style="font-size:10px;font-weight:600">${fmtN(v, 0)}</text>`;
+        g += `<rect x="${x.toFixed(1)}" y="${Y(v).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(0, pT + ph - Y(v)).toFixed(1)}" rx="3" fill="url(#gy)" fill-opacity="${op}" ${i === bestI ? 'stroke="#e86a1c" stroke-width="1.5"' : ""}><title>${WD[d.getDay()]} ${d.getDate()}.${d.getMonth() + 1}.: ${fmtN(v, 1)} kWh</title></rect>`;
+        if ((!compact && step >= 20) || i === bestI || today) g += `<text x="${(x + bw / 2).toFixed(1)}" y="${(Y(v) - 4).toFixed(1)}" text-anchor="middle" style="font-size:10px;font-weight:600">${fmtN(v, 0)}</text>`;
       }
       const lbl = compact ? `${d.getDate()}` : `${WD[d.getDay()]} ${d.getDate()}`;
-      if (!compact || i % 2 === (c.days - 1) % 2) g += `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" style="font-size:10px${today ? ";font-weight:700" : ""}">${today ? "Heute" : lbl}</text>`;
+      if ((c.days - 1 - i) % jede === 0) g += `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" style="font-size:10px${today ? ";font-weight:700" : ""}">${today ? "Heute" : lbl}</text>`;
     });
     if (avg != null) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(avg)}" y2="${Y(avg)}" style="stroke:var(--ea-akzent,#000080)" stroke-dasharray="5 4" stroke-opacity=".7"/>`;
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-bar"></ha-icon>Ertrag letzte ${c.days} Tage</div>
       <div class="stats">
         <div class="inner"><span class="kl">Ø pro Tag</span><span class="kv num">${fmtKwh(avg)} kWh</span></div>
-        <div class="inner"><span class="kl">Bester Tag</span><span class="kv num" style="color:#e86a1c">${fmtKwh(best)} kWh</span></div>
+        <div class="inner"><span class="kl">Bester Tag</span><span class="kv num" style="color:#e86a1c">${fmtKwh(da ? best : null)} kWh</span></div>
         <div class="inner"><span class="kl">Summe ${c.days} T</span><span class="kv num">${fmtN(sum, 0)} kWh</span></div>
         ${isSet(c.month) ? `<div class="inner"><span class="kl">Monat</span><span class="kv num">${fmtKwh(numE(h, c.month))} kWh</span></div>` : ""}
       </div>
@@ -4641,6 +4770,13 @@ const defs = [
   ["slc-generators", SlcGenerators, "Solar Glas: Erzeuger"],
   ["slc-yield", SlcYield, "Solar Glas: Tageserträge"],
 ];
+/* v1.3.4: Felder, die eine Entitaet erwarten (Entitaets-Auswahl im Editor, auch in Listen) */
+Object.assign(REG.ent, {
+  "slc-sun": ["autarky", "export_today", "grid", "selfuse", "share_batt", "share_grid", "share_solar", "solar", "status", "storage_net", "storage_out_extra", "sun", "today", "week"],
+  "slc-storage": ["combined_soc", "energy", "power", "soc", "total_kwh"],
+  "slc-day": ["entity", "sun"],
+  "slc-generators": ["power", "today", "total_now", "total_today"],
+  "slc-yield": ["month", "power", "today"] });
 const OBJ_ = { object: {} };
 for (const [type, K, label] of defs) {
   const F_ = (name, label, selector) => ({ name, label, selector });
@@ -4654,7 +4790,7 @@ for (const [type, K, label] of defs) {
   } else {
     /* kein eigenes Schema: Felder aus den Standardwerten ableiten */
     fields = Object.entries(K.defaults || {}).map(([k, v]) =>
-      typeof v === "string" && /^[a-z_]+\.[a-z0-9_]+$/.test(v) ? F_(k, k, { entity: {} })
+      typeof v === "string" && (REG.util.entFeld(type, k) || /^[a-z_]+\.[a-z0-9_]+$/.test(v)) ? F_(k, k, { entity: {} })
       : typeof v === "number" ? F_(k, k, { number: { mode: "box", step: "any" } })
       : typeof v === "boolean" ? F_(k, k, { boolean: {} })
       : typeof v === "string" ? F_(k, k, { text: {} }) : F_(k, `${k} (YAML)`, OBJ_));
@@ -4715,7 +4851,9 @@ const INV = [
 ];
 const COLS = ["Heute", "7 Tage", "14 Tage", "Monat"];
 const RLBL = { today: "Heute", yesterday: "Gestern", week: "Woche", month: "Monat", year: "Jahr" };
-const colL = (rs) => (rs || []).slice(0, 4).map((r) => { const m = /^last:(\d+)(h|d)$/.exec(r || ""); return RLBL[r] || (m ? `${m[1]} ${m[2] === "h" ? "h" : "Tage"}` : String(r)); });
+const colL = (rs) => (rs || []).slice(0, 4).map((r) => { const m = /^last:(\d+)(h|d)$/.exec(r || ""); return RLBL[r] || (m ? `${m[1]} ${m[2] === "h" ? "h" : "Tage"}` : escQ(r)); });
+/* v1.3.4: Zeitraeume fuer extern: nur Text, sonst die vier ueblichen */
+const rgs = (v) => { const a = (Array.isArray(v) ? v : [v]).filter((x) => typeof x === "string" && x); return a.length ? a : R4; };
 
 /* ---- Datenquelle extern: Verbrauch je Zeitraum aus dem Zaehlerstand. DB-Server -> HA-Statistik -> null (Luecke) ---- */
 const SPANS = (ranges) => {
@@ -4782,7 +4920,7 @@ if (!REG.extSums) { REG.extSums = extSums; REG.extSpans = SPANS; }
 const R4 = ["today", "last:7d", "last:14d", "month"];
 /* Werte je Zeitraum: intern = Sensoren, extern = Zaehlerstand (DB -> HA-Statistik -> null); Hinweise landen in notes */
 function srcVals(mod, h, obj, ents, qk, zk, ranges, notes, name) {
-  const iv = (ents || []).map((id) => kwh(h, id));
+  const iv = [].concat(ents || []).map((id) => kwh(h, id));   /* v1.3.3: einzelne Entitaet statt Liste = nur "heute" */
   if (!obj || obj[qk] !== "extern") return iv;
   const r = mod._ext(obj[zk], ranges, obj[zk + "_statistik"]);
   if (!r) { notes.push({ k: "load", t: `${name}: lade vom DB-Server…` }); return ranges.map(() => null); }
@@ -4825,6 +4963,7 @@ const BASE_CSS = `
   .pills { display:flex; flex-wrap:wrap; gap:6px; }
   .pill { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:12px; font-size:12px; font-weight:600;
     background: rgba(var(--ea-krgb,255,255,255),0.45); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.45); white-space:nowrap; }
+  .pills .pill { white-space:normal; max-width:100%; box-sizing:border-box; overflow-wrap:anywhere; }   /* v1.3.4: lange Listen brechen um statt ueber die Karte zu ragen */
   .pill ha-icon { --mdc-icon-size:15px; }
   .pill.ok { color:#1b6b1b; } .pill.warn { color:#a35200; } .pill.bad { color:#a11a1a; background: rgba(255,205,205,0.6); }
   .box { padding:8px 10px; display:flex; flex-direction:column; }
@@ -4858,16 +4997,17 @@ class WrBase extends REG.util.GlassBase {
       statistic_ids: ids.filter(Boolean), period: "5minute", types: ["mean"], units: { power: "W" } });
   }
   _series(id) {
-    const n = 288, t0 = this._t0.getTime(), out = new Array(n).fill(null);
+    const n = this._n(), t0 = this._t0.getTime(), out = new Array(n).fill(null);
     for (const r of (this._res && this._res[id]) || []) {
       const ts = typeof r.start === "number" ? r.start : Date.parse(r.start), i = Math.round((ts - t0) / 300e3);
       if (i >= 0 && i < n && r.mean != null) out[i] = Math.max(0, Math.abs(r.mean));
     }
     return out;
   }
+  _n() { return REG.util.tagRaster(this._t0.getTime()).n; }   /* v1.3.4: Umstellungstag 276/300 Felder */
   _sunRange(n) {
     const s = this._hass.states["sun.sun"]; if (!s || !s.attributes.next_rising || !s.attributes.next_setting) return [0, n - 1];
-    const idx = (iso) => { const d = new Date(iso); return Math.round(((d.getHours() * 60 + d.getMinutes()) / 1440) * (n - 1)); };
+    const TR = REG.util.tagRaster(this._t0.getTime()), idx = (iso) => Math.round(TR.zeit(iso));
     return [Math.max(0, idx(s.attributes.next_rising) - 12), Math.min(n - 1, idx(s.attributes.next_setting) + 12)];
   }
 }
@@ -4890,9 +5030,9 @@ class WrOverview extends WrBase {
     .load2 { margin:8px 0 4px; }
     .rank { padding:8px 12px; }
     .rk { display:grid; grid-template-columns: 112px 1fr 92px; align-items:center; gap:8px; padding:4px 0; font-size:13px; }
-    .compact .rk { grid-template-columns: 92px 1fr 82px; }
+    .compact .rk { grid-template-columns: clamp(92px, 27%, 118px) 1fr 82px; }   /* v1.3.4: „Hoymiles 1600“ war abgeschnitten */
     .rk .n { font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; display:flex; align-items:center; gap:6px; }
-    .rk .n i { width:8px; height:8px; border-radius:50%; flex:none; }
+    .rk .n i { width:8px; height:8px; border-radius:50%; flex:none; } .rk .n span { overflow:hidden; text-overflow:ellipsis; min-width:0; }
     .rk .bar { height:14px; border-radius:7px; background: var(--ea-tr,rgba(0,0,0,0.07)); overflow:hidden; position:relative; }
     .rk .bar i { position:absolute; left:0; top:0; bottom:0; border-radius:7px; transition: width .8s; }
     .rk .bar .med { position:absolute; top:-2px; bottom:-2px; width:2px; background:var(--ea-akzent,#000080); opacity:.5; }
@@ -4903,14 +5043,14 @@ class WrOverview extends WrBase {
   update() {
     const h = this._hass, c = this._config, I = c.inverters || [], notes = [];
     const rows = I.map((u) => {
-      const p = power(h, u), t = srcVals(this, h, u, [(u.energy || [])[0]], "quelle", "zaehler", ["today"], notes, u.name)[0];
+      const p = power(h, u), t = srcVals(this, h, u, [[].concat(u.energy || [])[0]], "quelle", "zaehler", ["today"], notes, u.name)[0];
       return { u, p, t, spec: t != null && u.kwp ? t / u.kwp : null, util: u.kwp && p != null ? (p / (u.kwp * 1000)) * 100 : null };
     });
     let tp = c.total_power ? pw(h, c.total_power) : null;
     const tpOwn = tp != null, pSet = rows.filter((r) => isSet(r.u.power)), pMiss = pSet.filter((r) => r.p == null).length;
     tp = tpOwn ? Math.max(0, tp * (c.total_invert ? -1 : 1)) : pSet.length && pMiss === pSet.length ? null : rows.reduce((a, r) => a + (r.p || 0), 0);
     const kwp = I.reduce((a, u) => a + (u.kwp || 0), 0);
-    const te = srcVals(this, h, c, c.total_energy || [], "total_quelle", "total_zaehler", c.ranges || R4, notes, "Gesamt");
+    const te = srcVals(this, h, c, c.total_energy || [], "total_quelle", "total_zaehler", rgs(c.ranges), notes, "Gesamt");
     const teOn = anySet(c.total_energy) || c.total_quelle === "extern";
     const med = median(rows.map((r) => r.spec));
     const sorted = [...rows].sort((a, b) => (b.spec ?? -1) - (a.spec ?? -1));
@@ -4919,9 +5059,10 @@ class WrOverview extends WrBase {
     const odd = med != null && med * Math.max(...I.map((u) => u.kwp || 0)) >= c.min_kwh
       ? rows.filter((r) => r.spec != null && r.spec < med * (c.warn_ratio / 100)) : [];
     const offline = rows.filter((r) => isSet(r.u.power) && (st(h, r.u.power) == null || ["unavailable", "unknown"].includes(st(h, r.u.power).state)));
+    const farb = (r) => REG.util.farbe(r.u.color, I.indexOf(r.u));
     const rk = sorted.map((r) => `<div class="rk">
-        <span class="n"><i style="background:${escQ(r.u.color)}"></i>${escQ(r.u.name)}</span>
-        <span class="bar"><i style="width:${(((r.spec || 0) / mx) * 100).toFixed(1)}%;background:${odd.includes(r) ? C.bad : r.u.color}"></i>${med ? `<span class="med" style="left:${((med / mx) * 100).toFixed(1)}%"></span>` : ""}</span>
+        <span class="n" title="${escQ(r.u.name)}"><i style="background:${farb(r)}"></i><span>${escQ(r.u.name)}</span></span>
+        <span class="bar"><i style="width:${(((r.spec || 0) / mx) * 100).toFixed(1)}%;background:${odd.includes(r) ? C.bad : farb(r)}"></i>${med ? `<span class="med" style="left:${((med / mx) * 100).toFixed(1)}%"></span>` : ""}</span>
         <span class="v">${fmtN(r.spec, 2)} <small>kWh/kWp</small></span></div>`).join("");
     const pills = [];
     if (odd.length) pills.push(...odd.map((r) => `<span class="pill bad"><ha-icon icon="mdi:alert-outline"></ha-icon>${escQ(r.u.name)}: nur ${fmtN((r.spec / med) * 100, 0)} % vom Median</span>`));
@@ -4935,7 +5076,7 @@ class WrOverview extends WrBase {
           <span class="big num">${fmtW(tp)}</span>
           <div class="hb load2"><i style="width:${kwp && tp != null ? Math.min(100, (tp / (kwp * 1000)) * 100).toFixed(1) : 0}%;background:linear-gradient(90deg,#ffe08a,${C.solar},#e86a1c)"></i></div>
           <span class="kl num">${fmtN(kwp ? (tp / (kwp * 1000)) * 100 : null, 0)} % von ${fmtN(kwp, 1)} kW Nennleistung · ${active} von ${I.length} aktiv${!tpOwn && pMiss && tp != null ? ` · <span style="color:#a11a1a">Teilsumme ohne ${pMiss}</span>` : ""}</span>
-          ${teOn ? `<div class="g4" style="margin-top:10px">${(c.total_quelle === "extern" ? colL(c.ranges || R4) : COLS).map((l, i) => `<div class="inner box"><span class="kl">${l}</span><span class="kv num">${fmtKwh(te[i])}</span></div>`).join("")}</div>
+          ${teOn ? `<div class="g4" style="margin-top:10px">${(c.total_quelle === "extern" ? colL(rgs(c.ranges)) : COLS).map((l, i) => `<div class="inner box"><span class="kl">${l}</span><span class="kv num">${fmtKwh(te[i])}</span></div>`).join("")}</div>
           <span class="kl" style="margin-top:4px;text-align:center">kWh gesamt</span>` : ""}
         </div>
         <div class="inner rank">
@@ -4955,14 +5096,14 @@ class WrDay extends WrBase {
   static get defaults() { return { inverters: INV.map((u) => ({ name: u.name, color: u.color, power: u.power })) }; }
   static get throttle() { return 30000; }
   update(force) {
-    if (!this._at || Date.now() - this._at > 5 * 60e3 || midnight().getTime() !== (this._t0 && this._t0.getTime())) {
+    if (this._alt(5 * 60e3) || midnight().getTime() !== (this._t0 && this._t0.getTime())) {
       this._load(async () => { this._res = await this._today((this._config.inverters || []).map((u) => u.power)); });
     } else if (force || this._resized) { this._resized = false; this._draw(); }
   }
   _draw() {
     if (this._err) { this.box.innerHTML = `<div class="err">Fehler: ${escQ(this._err)}</div>`; return; }
     if (!this._res) return;
-    const c = this._config, I = (c.inverters || []).filter((u) => u && isSet(u.power)), compact = this._compact(), n = 288, t0 = this._t0.getTime();
+    const c = this._config, I = (c.inverters || []).filter((u) => u && isSet(u.power)), compact = this._compact(), n = this._n(), t0 = this._t0.getTime(), F = I.map((u, k) => REG.util.farbe(u.color, k)), TR = REG.util.tagRaster(t0);
     /* v1.2.0: Legende klickbar – ausgeblendete WR tragen nichts zum Stapel bei */
     const L = REG.util.leg; L.init(this, c, I.map((u) => u.name), I.map((u) => u.hidden)); const vis = (k) => !L.aus(this, k);
     const data = I.map((u, k) => (vis(k) ? this._series(u.power) : new Array(n).fill(null)));
@@ -4973,11 +5114,11 @@ class WrDay extends WrBase {
     let [a0, a1] = this._sunRange(n); a1 = Math.max(a1, Math.min(n - 1, last));
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = compact ? 200 : 230;
     const pL = 40, pR = 6, pT = 10, pB = 22, pwid = W - pL - pR, ph = H - pT - pB, span = Math.max(1, a1 - a0);
-    let mx = Math.max(500, ...acc); const u = mx > 4000 ? 1000 : mx > 1500 ? 500 : 250; mx = Math.ceil(mx / u) * u;
+    let mx = Math.max(500, ...acc); const u = REG.util.stufe(mx > 4000 ? 1000 : mx > 1500 ? 500 : 250, mx); mx = Math.ceil(mx / u) * u;
     const X = (i) => pL + ((i - a0) / span) * pwid, Y = (v) => pT + ((mx - v) / mx) * ph;
     let g = "";
-    for (let v = 0; v <= mx; v += u) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${v ? 0.1 : 0.35}"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v >= 1000 ? fmtN(v / 1000, 1) + "k" : v}</text>`;
-    for (let hh = 0; hh <= 24; hh++) { const i = hh * 12; if (i < a0 || i > a1 || hh % (compact ? 3 : 2)) continue; g += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(hh).padStart(2, "0")}</text>`; }
+    for (const v of REG.util.achse(0, mx, u)) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${v ? 0.1 : 0.35}"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v >= 1000 ? fmtN(v / 1000, 1) + "k" : v}</text>`;
+    for (let hh = 0; hh < 24; hh++) { const i = TR.std(hh); if (i < a0 || i > a1 || hh % (compact ? 3 : 2)) continue; g += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(hh).padStart(2, "0")}</text>`; }
     /* Abschnitte mit Daten; wo kein WR einen Wert hat, bleibt eine sichtbare Luecke (grau hinterlegt) */
     const segs = []; let sg0 = -1;
     for (let i = a0; i <= Math.min(last, a1) + 1; i++) { const ok = i <= Math.min(last, a1) && has[i]; if (ok && sg0 < 0) sg0 = i; if (!ok && sg0 >= 0) { segs.push([sg0, i - 1]); sg0 = -1; } }
@@ -4990,13 +5131,13 @@ class WrDay extends WrBase {
         for (let i = s1; i >= s0; i--) bot += `L${X(i).toFixed(1)},${Y(sl.lo[i]).toFixed(1)} `;
         area += `${top}${bot}Z `; line += top;
       }
-      if (area && vis(k)) g += `<path d="${area}" fill="${I[k].color}" fill-opacity=".6"/><path d="${line}" fill="none" stroke="${I[k].color}" stroke-width="1.2"/>`;
+      if (area && vis(k)) g += `<path d="${area}" fill="${F[k]}" fill-opacity=".6"/><path d="${line}" fill="none" stroke="${F[k]}" stroke-width="1.2"/>`;
     });
     g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/><rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
     const pk = Math.max(...acc), pki = acc.indexOf(pk);
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-areaspline"></ha-icon>Tagesverlauf Wechselrichter</div>
       <div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
-      <div class="legend">${I.map((u, k) => `<span${L.attr(this, k)}><i style="background:${escQ(u.color)}"></i>${escQ(u.name)}</span>`).join("")}</div>
+      <div class="legend">${I.map((u, k) => `<span${L.attr(this, k)}><i style="background:${F[k]}"></i>${escQ(u.name)}</span>`).join("")}</div>
       <div class="sub">Gestapelt · 5-Min-Mittel · Spitze ${fmtW(pk)} um ${hhmm(new Date(t0 + pki * 300e3))} · Zeitachse Sonnenauf- bis -untergang</div>`;
     if (this.box.__same) return;   /* unveraendert: Listener haengen schon */
     const svg = this.shadowRoot.querySelector("svg"), tip = this.shadowRoot.querySelector(".tip"), cx = this.shadowRoot.querySelector(".cx"), hit = this.shadowRoot.querySelector(".hit");
@@ -5005,7 +5146,7 @@ class WrDay extends WrBase {
       const i = Math.max(a0, Math.min(a1, Math.round(a0 + ((((ev.clientX - r.left) / r.width) * W - pL) / pwid) * span)));
       cx.setAttribute("x1", X(i)); cx.setAttribute("x2", X(i)); cx.style.display = "";
       if (i > last) { tip.style.display = "none"; return; }
-      tip.innerHTML = `<b>${hhmm(new Date(t0 + i * 300e3))} · ${fmtW(acc[i])}</b>` + I.map((u, k) => (vis(k) ? `<div><i style="background:${escQ(u.color)}"></i>${escQ(u.name)}: ${fmtW(data[k][i])}</div>` : "")).join("");
+      tip.innerHTML = `<b>${hhmm(new Date(t0 + i * 300e3))} · ${fmtW(acc[i])}</b>` + I.map((u, k) => (vis(k) ? `<div><i style="background:${F[k]}"></i>${escQ(u.name)}: ${fmtW(data[k][i])}</div>` : "")).join("");
       tip.style.display = "block";
       const left = (X(i) / W) * r.width;
       tip.style.left = (left > r.width / 2 ? Math.max(4, left - tip.offsetWidth - 10) : left + 10) + "px"; tip.style.top = "8px";
@@ -5025,7 +5166,7 @@ class WrCompare extends WrBase {
     this._xLoading = true;
     const out = {};
     try {
-      const I = this._config.inverters || [], spans = SPANS(this._config.ranges);
+      const I = this._config.inverters || [], spans = SPANS(rgs(this._config.ranges));
       await Promise.all(I.map(async (u, i) => { if (!u || u.quelle !== "extern") return; out[i] = u.zaehler ? await extSums(this._hass, this._ds, u.zaehler, spans, u.zaehler_statistik) : { st: "nozaehler" }; }));
     } finally {
       this._ext = out; this._xAt = Date.now(); this._xLoading = false;
@@ -5036,10 +5177,10 @@ class WrCompare extends WrBase {
   static get css() {
     return `
     .tbl { padding:6px 10px; }
-    .tr { display:grid; grid-template-columns: 1.3fr repeat(4, 1fr); gap:4px; align-items:center; padding:3px 0; font-size:13px; }
+    .tr { display:grid; grid-template-columns: minmax(58px,1.65fr) repeat(4, 1fr); gap:4px; align-items:center; padding:3px 0; font-size:13px; }
     .tr.h { font-size:11px; opacity:.65; } .tr.h span { text-align:center; }
     .tr .n { font-weight:600; display:flex; align-items:center; gap:6px; white-space:nowrap; overflow:hidden; }
-    .tr .n i { width:8px; height:8px; border-radius:50%; flex:none; }
+    .tr .n i { width:8px; height:8px; border-radius:50%; flex:none; } .tr .n span { overflow:hidden; text-overflow:ellipsis; min-width:0; }
     .cl { text-align:center; border-radius:7px; padding:5px 2px; font-variant-numeric: tabular-nums; font-weight:700; line-height:1.15; }
     .cl small { display:block; font-weight:400; font-size:10px; opacity:.7; }
     .tr.sum .cl.gap small { color:#a35200; opacity:1; }
@@ -5055,7 +5196,7 @@ class WrCompare extends WrBase {
     if (I.some((u) => u && u.quelle === "extern") && !this._xLoading && (!this._xAt || Date.now() - this._xAt > 5 * 60e3)) this._fetchExt();
     const X = this._ext || {}, notes = [], qk = {}, anyX = I.some((u) => u && u.quelle === "extern");
     const vals = I.map((u, i) => {
-      const iv = (u.energy || []).map((id) => kwh(h, id));
+      const iv = [].concat(u.energy || []).map((id) => kwh(h, id));
       if (u.quelle !== "extern") { if (anyX) qk[i] = ["ha", `${u.name}: intern (Home Assistant)`]; return iv; }
       const x = X[i];
       if (!x) { qk[i] = ["load", `${u.name}: lade vom DB-Server…`]; return iv.map(() => null); }
@@ -5064,12 +5205,12 @@ class WrCompare extends WrBase {
       qk[i] = ["warn", `${u.name}: ${x.st === "leer" ? "extern ohne Daten" : "extern nicht erreichbar"} · ${Array.isArray(x.v) ? "HA-Statistik" : "keine Daten"}`];
       return Array.isArray(x.v) ? x.v : iv.map(() => null);
     });
-    const show = (v, u) => (v == null ? null : mode === "spec" && u.kwp ? v / u.kwp : v);
+    const show = (v, u) => (v == null ? null : mode !== "spec" ? v : u.kwp ? v / u.kwp : null);   /* v1.3.4: ohne Nennleistung kein kWh/kWp (vorher standen dort die kWh und verdarben die Farbskala) */
     // Heatmap je Spalte: bester Wert gruen, schwaechster rot
     const colScale = COLS.map((_, j) => { const a = I.map((u, i) => show(vals[i][j], u)).filter((x) => x != null); return [Math.min(...a), Math.max(...a)]; });
     const bg = (v, j) => { if (v == null) return "transparent"; const [lo, hi] = colScale[j]; const t = hi > lo ? (v - lo) / (hi - lo) : 1;
       const r = Math.round(220 - 150 * t), g = Math.round(90 + 110 * t); return `rgba(${r},${g},70,0.35)`; };
-    const rows = I.map((u, i) => `<div class="tr"><span class="n"><i style="background:${escQ(u.color)}"></i>${qk[i] ? qIcon(qk[i][0], qk[i][1]) : ""}${escQ(u.name)}</span>${COLS.map((_, j) => {
+    const rows = I.map((u, i) => `<div class="tr"><span class="n"><i style="background:${REG.util.farbe(u.color, i)}"></i>${qk[i] ? qIcon(qk[i][0], qk[i][1]) : ""}<span title="${escQ(u.name)}">${escQ(u.name)}</span></span>${COLS.map((_, j) => {
       const v = show(vals[i][j], u);
       return `<span class="cl" style="background:${bg(v, j)}">${fmtN(v, mode === "spec" ? 2 : 1)}<small>${mode === "spec" ? fmtKwh(vals[i][j]) + " kWh" : u.kwp ? fmtN(vals[i][j] != null ? vals[i][j] / u.kwp : null, 2) + "/kWp" : ""}</small></span>`;
     }).join("")}</div>`).join("");
@@ -5077,7 +5218,7 @@ class WrCompare extends WrBase {
     const sums = COLS.map((_, j) => {
       let s = 0, n = 0, tot = 0, kA = 0, kH = 0; const miss = [];
       I.forEach((u, i) => {
-        if (!u || !(u.quelle === "extern" || isSet((u.energy || [])[j]))) return;
+        if (!u || !(u.quelle === "extern" || isSet([].concat(u.energy || [])[j]))) return;
         tot++; kA += u.kwp || 0;
         const v = vals[i][j];
         if (v == null) { miss.push(u.name); return; }
@@ -5089,7 +5230,7 @@ class WrCompare extends WrBase {
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:table-large"></ha-icon>Erträge im Vergleich</div>
       <div class="seg"><button data-m="spec" class="${mode === "spec" ? "on" : ""}">kWh/kWp</button><button data-m="abs" class="${mode === "abs" ? "on" : ""}">kWh</button></div>
       <div class="inner tbl">
-        <div class="tr h"><span></span>${(anyX ? colL(c.ranges || R4) : COLS).map((l) => `<span>${l}</span>`).join("")}</div>${rows}
+        <div class="tr h"><span></span>${(anyX ? colL(rgs(c.ranges)) : COLS).map((l) => `<span>${l}</span>`).join("")}</div>${rows}
         <div class="tr sum"><span class="n">Summe</span>${sums.map((x) => `<span class="cl${x.gap ? " gap" : ""}"${x.gap ? ` title="${escQ(x.tip)}"` : ""}>${fmtKwh(x.s)}<small>${x.gap ? fmtN(x.cov, 0) + " % · " : ""}${fmtN(x.s != null && x.k ? x.s / x.k : null, 2)}/kWp</small></span>`).join("")}</div>
       </div>
       <div class="sub">Farbe je Spalte: grün = bester, rot = schwächster Wert · Summe in kWh${sums.some((x) => x.gap) ? " · % = Anteil der Nennleistung mit Daten, Summe ohne fehlende WR" : ""}</div>`;
@@ -5119,7 +5260,7 @@ class WrUnit extends WrBase {
   update(force) {
     const h = this._hass, c = this._config;
     const p = power(h, c), util = c.kwp && p != null ? Math.min(100, (p / (c.kwp * 1000)) * 100) : null;
-    const notes = [], en = srcVals(this, h, c, c.energy || [], "quelle", "zaehler", c.ranges || R4, notes, c.name || "WR");
+    const notes = [], en = srcVals(this, h, c, c.energy || [], "quelle", "zaehler", rgs(c.ranges), notes, c.name || "WR");
     const cmp = c.compare ? pw(h, c.compare) : null, cmpOk = c.compare && cmp != null;
     let dev = "";
     if (cmpOk && p != null && Math.max(p, Math.abs(cmp)) >= 30) {
@@ -5133,6 +5274,7 @@ class WrUnit extends WrBase {
       return `<div class="inner"><span class="kl">${escQ(pt.name)}</span><b class="num">${fmtW(v)}</b><div class="hb" style="margin-top:4px"><i style="width:${c.kwp ? Math.min(100, ((v || 0) / ((c.kwp * 1000) / c.ports.length)) * 100) : 0}%;background:${escQ(c.color || C.solar)}"></i></div></div>`; }).join("")}</div>` : "";
     if (this._dirty || !this._built) {
       this.box.innerHTML = `<div id="top"></div><div class="spark" id="sp"${isSet(c.power) ? "" : ' style="display:none"'}><div class="load">…</div></div><div id="bot"></div>`;
+      ["top", "bot"].forEach((x) => REG.util.guardHTML(this.$(x)));   /* v1.3.4: unveraendertes HTML nicht alle 3 s neu aufbauen */
       this._built = true; this._dirty = false; if (this._res) this._draw();
     }
     this.$("top").innerHTML = `
@@ -5144,8 +5286,8 @@ class WrUnit extends WrBase {
       <div class="hb"><i style="width:${util || 0}%;background:${escQ(c.color || C.solar)}"></i></div>
       <div class="pills" style="margin-top:8px">${dev}${tp}${vi}</div>${ports}`;
     const enOn = anySet(c.energy) || c.quelle === "extern";
-    this.$("bot").innerHTML = (enOn ? `<div class="g4" style="margin-top:8px">${(c.quelle === "extern" ? colL(c.ranges || R4) : COLS).map((l, i) => `<div class="inner box"><span class="kl">${l}</span><span class="kv num">${fmtKwh(en[i])}</span><span class="kl num" style="font-size:10px">${c.kwp && en[i] != null ? fmtN(en[i] / c.kwp, 2) + " /kWp" : "kWh"}</span></div>`).join("")}</div>` : "") + noteHtml(notes);
-    if (!this._at || Date.now() - this._at > 5 * 60e3 || midnight().getTime() !== (this._t0 && this._t0.getTime())) {
+    this.$("bot").innerHTML = (enOn ? `<div class="g4" style="margin-top:8px">${(c.quelle === "extern" ? colL(rgs(c.ranges)) : COLS).map((l, i) => `<div class="inner box"><span class="kl">${l}</span><span class="kv num">${fmtKwh(en[i])}</span><span class="kl num" style="font-size:10px">${c.kwp && en[i] != null ? fmtN(en[i] / c.kwp, 2) + " /kWp" : "kWh"}</span></div>`).join("")}</div>` : "") + noteHtml(notes);
+    if (this._alt(5 * 60e3) || midnight().getTime() !== (this._t0 && this._t0.getTime())) {
       if (isSet(c.power)) this._load(async () => { this._res = await this._today([c.power]); });
     } else if (force || this._resized) { this._resized = false; this._draw(); }
   }
@@ -5153,7 +5295,7 @@ class WrUnit extends WrBase {
     const box = this.$("sp"); if (!box) return;
     if (this._err) { box.innerHTML = `<div class="err">Fehler: ${escQ(this._err)}</div>`; return; }
     if (!this._res) return;
-    const c = this._config, n = 288, d = this._series(c.power), [a0, a1] = this._sunRange(n), span = Math.max(1, a1 - a0);
+    const c = this._config, n = this._n(), d = this._series(c.power), [a0, a1] = this._sunRange(n), span = Math.max(1, a1 - a0);
     const W = Math.max(260, (this._w || 400) - 32), H = 64, mx = Math.max(c.kwp ? c.kwp * 1000 : 100, ...d.filter((v) => v != null));
     const X = (i) => ((i - a0) / span) * W, Y = (v) => H - 2 - (v / mx) * (H - 6);
     /* Linie und Flaeche je Abschnitt - fehlende Werte bleiben Luecke */
@@ -5210,6 +5352,10 @@ for (const [type, K, label] of defs) {
   REG.modules[type] = K;
   REG.editors[type] = { label: label.replace(/ Glas:/, ":"), group: "Wechselrichter", groupIcon: "mdi:solar-power-variant", fields, blank: () => ({ type }) };
 }
+/* v1.3.4: Felder, die eine Entitaet erwarten (Entitaets-Auswahl im Editor, auch in Listen) */
+Object.assign(REG.ent, { "wr-overview": ["power", "energy:4", "total_energy:4", "total_power", "total_zaehler", "total_zaehler_statistik", "zaehler", "zaehler_statistik", "compare", "temp", "voltage", "current"],
+  "wr-day": ["power"], "wr-compare": ["energy:4", "zaehler", "zaehler_statistik"],
+  "wr-unit": ["power", "energy:4", "zaehler", "zaehler_statistik", "compare", "temp", "voltage", "current"] });
 REG.req = REG.req || {};
 REG.req["wr-unit"] = ["power"];
 for (const t of ["wr-overview", "wr-day", "wr-compare"]) REG.req[t] = ["inverters"];
@@ -5295,6 +5441,7 @@ const BASE_CSS = `
   .pills { display:flex; flex-wrap:wrap; gap:6px; }
   .pill { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:12px; font-size:12px; font-weight:600;
     background: rgba(var(--ea-krgb,255,255,255),0.45); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.45); white-space:nowrap; }
+  .pills .pill { white-space:normal; max-width:100%; box-sizing:border-box; overflow-wrap:anywhere; }   /* v1.3.4: lange Listen brechen um statt ueber die Karte zu ragen */
   .pill ha-icon { --mdc-icon-size:15px; }
   .pill.ok { color:#1b6b1b; } .pill.warn { color:#a35200; } .pill.bad { color:#a11a1a; background: rgba(255,205,205,0.6); }
   .ring { width:42px; height:42px; border-radius:50%; flex:none; display:flex; align-items:center; justify-content:center;
@@ -5340,7 +5487,7 @@ class SigBase extends REG.util.GlassBase {
   _nightRects(X, pL, pT, ph, Wr, n) {
     const s = this._hass.states[this._config.sun || "sun.sun"];
     if (!s || !s.attributes.next_rising || !s.attributes.next_setting) return "";
-    const idx = (iso) => { const d = new Date(iso); return ((d.getHours() * 60 + d.getMinutes()) / 1440) * (n - 1); };
+    const idx = REG.util.tagRaster(this._t0 ? this._t0.getTime() : midnight().getTime()).zeit;
     const ri = idx(s.attributes.next_rising), si = idx(s.attributes.next_setting);
     return `<rect x="${pL}" y="${pT}" width="${Math.max(0, X(ri) - pL).toFixed(1)}" height="${ph}" fill="rgba(0,0,60,0.06)"/>` +
       `<rect x="${X(si).toFixed(1)}" y="${pT}" width="${Math.max(0, Wr - X(si)).toFixed(1)}" height="${ph}" fill="rgba(0,0,60,0.06)"/>`;
@@ -5389,7 +5536,7 @@ class SigHero extends SigBase {
     .hero { display:grid; grid-template-columns: 1.45fr 1fr; gap:14px; align-items:stretch; }
     .compact .hero { grid-template-columns: 1fr; gap:10px; }
     .flow { position:relative; height: 370px; }
-    .compact .flow { height: 320px; }
+    .compact .flow { height: 320px; margin-bottom: 12px; }
     .flow svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
     .ln { fill:none; stroke-width:2; vector-effect: non-scaling-stroke; opacity:.2; }
     .ln.on { opacity:1; stroke-width:4; stroke-linecap:round; stroke-dasharray: 0.1 13; animation: sigflow linear infinite; }
@@ -5449,7 +5596,7 @@ class SigHero extends SigBase {
         <div class="circ">${extra}<ha-icon icon="${icon}" id="i-${id}"></ha-icon></div>
         <div class="nv num" id="v-${id}">–</div><div class="nl" id="l-${id}">${label}</div>
       </div>`;
-    const strs = (c.strings || []).map((s, i) => node(`s${i}`, SP[i], "mdi:solar-panel", `${esc(s.name)}${s.sub ? " · " + s.sub : ""}`, C.solar)).join("");
+    const strs = (c.strings || []).map((s, i) => node(`s${i}`, SP[i], "mdi:solar-panel", `${esc(s.name)}${s.sub ? " · " + esc(s.sub) : ""}`, C.solar)).join("");
     const short = String(c.name || "").replace(/^SigenStor\s*/i, "") || "WR";
     this.box.innerHTML = `
       <div class="hero">
@@ -5457,7 +5604,7 @@ class SigHero extends SigBase {
           <svg viewBox="0 0 100 100" preserveAspectRatio="none">${paths}</svg>
           ${strs}
           <div class="dev" style="left:${INV[0]}%;top:${INV[1]}%"><div class="devbox" id="devbox">
-            <div class="dn">${short.toUpperCase()}</div><div class="dv num" id="v-inv">–</div><div class="dl" id="l-inv">PV gesamt</div>
+            <div class="dn">${esc(short.toUpperCase())}</div><div class="dv num" id="v-inv">–</div><div class="dl" id="l-inv">PV gesamt</div>
           </div></div>
           ${node("bat", BAT, "mdi:home-battery", "Akku", C.batt, "big", '<div class="soc" id="soc"></div>')}
           ${node("ac", AC, "mdi:home-lightning-bolt", "AC-Ausgang", C.ac, "big")}
@@ -5507,36 +5654,36 @@ class SigHero extends SigBase {
   _pill(id, text, cls, icon) {
     const p = this.$(id);
     if (!p) return;
-    p.className = `pill ${cls || ""}`;
-    const s = p.querySelector("span");
-    if (s) s.textContent = text; else p.textContent = text;
-    if (icon) { const i = p.querySelector("ha-icon"); if (i) i.setAttribute("icon", icon); }
+    if (p.className !== `pill ${cls || ""}`) p.className = `pill ${cls || ""}`;
+    const s = p.querySelector("span") || p;
+    if (s.textContent !== text) s.textContent = text;
+    if (icon) { const i = p.querySelector("ha-icon"); if (i && i.getAttribute("icon") !== icon) i.setAttribute("icon", icon); }
   }
   update() {
-    if (this._dirty) this._build();
+    if (this._dirty) { this._build(); REG.util.guardText(this.box); REG.util.guardHTML(this.$("k-pvl")); }
     const h = this._hass, c = this._config, $ = (id) => this.$(id);
     const vis = (id, sel, on) => { const e = $(id), b = sel ? e && e.closest(sel) : e; if (b) b.style.display = on ? "" : "none"; };
     vis("p-run", null, isSet(c.running)); vis("p-grid", null, isSet(c.grid_status)); vis("p-ems", null, isSet(c.ems_mode));
     vis("p-alarm", null, anySet(c.alarms)); vis("p-pcs", null, isSet(c.pcs_temp)); vis("p-cell", null, isSet(c.cell_temp));
     vis("c-wr", ".cmp", isSet(c.shelly)); vis("n-ac", null, isSet(c.ac_power)); vis("p-ac", null, isSet(c.ac_power));
     vis("k-pv", ".kpi", isSet(c.pv_today)); vis("k-y", ".kpi", isSet(c.pv_yesterday)); vis("k-c", ".kpi", isSet(c.charge_today)); vis("k-d", ".kpi", isSet(c.discharge_today));
-    let sum = 0;
+    let sum = 0, sumOk = false;
     (c.strings || []).forEach((s, i) => {
       const wr = pw(h, s.power), w = Math.max(0, wr || 0);
-      sum += w;
+      sum += w; if (wr != null) sumOk = true;
       this._line(`p-s${i}`, w);
       $(`v-s${i}`).textContent = wr == null ? "–" : fmtW(w);
       $(`n-s${i}`).classList.toggle("off", w <= 15);
     });
-    const pv = c.pv_power ? Math.max(0, pw(h, c.pv_power) ?? sum) : sum;
+    const pvR = (c.pv_power ? pw(h, c.pv_power) : null) ?? (sumOk ? sum : null), pv = Math.max(0, pvR || 0);   /* v1.3.4: ohne jeden Wert "–" statt "0 W / PV ruht" */
     const batR = pw(h, c.battery_power), bat = batR || 0;
     const acR = pw(h, c.ac_power), ac = acR || 0;
     const soc = num(h, c.soc), cap = kwh(h, c.capacity);
     this._line("p-bat", bat, bat < 0);
     this._line("p-ac", ac, ac < 0);
 
-    $("v-inv").textContent = fmtW(pv);
-    $("l-inv").textContent = pv > 15 ? `PV · ${fmtN(Math.min(100, (pv / (c.pv_max || 16000)) * 100), 0)} % Last` : "PV ruht";
+    $("v-inv").textContent = pvR == null ? "–" : fmtW(pv);
+    $("l-inv").textContent = pvR == null ? "PV gesamt" : pv > 15 ? `PV · ${fmtN(Math.min(100, (pv / (c.pv_max || 16000)) * 100), 0)} % Last` : "PV ruht";
     $("v-bat").textContent = fmtW(batR, true);
     $("l-bat").textContent = `${bat > 15 ? "lädt" : bat < -15 ? "entlädt" : "Ruhe"}${soc != null ? " · " + fmtN(soc, 0) + " %" : ""}`;
     $("n-bat").style.setProperty("--c", bat < -15 ? C.dis : C.batt);
@@ -5553,7 +5700,7 @@ class SigHero extends SigBase {
     const gs = txt(h, c.grid_status);
     this._pill("p-grid", tr(gs), /On Grid/i.test(gs || "") ? "ok" : "warn");
     this._pill("p-ems", tr(txt(h, c.ems_mode)), "");
-    const al0 = (c.alarms || []).map((id) => txt(h, id)), al = al0.filter((v) => v != null && v !== "unavailable" && v !== "unknown"), alNa = al0.length - al.length;
+    const al0 = [].concat(c.alarms || []).map((id) => txt(h, id)), al = al0.filter((v) => v != null && v !== "unavailable" && v !== "unknown"), alNa = al0.length - al.length;
     const bad = al.filter((v) => v !== (c.alarm_ok || "No Problem"));
     this._pill("p-alarm", bad.length ? `${bad.length} Alarm${bad.length > 1 ? "e" : ""}` : !al0.length ? "Keine Alarme" : alNa === al0.length ? "Alarme: keine Daten" : alNa ? `Keine Alarme · ${alNa} n. v.` : "Keine Alarme", bad.length ? "bad" : alNa ? "warn" : "ok",
       bad.length ? "mdi:alert-octagon-outline" : "mdi:shield-check-outline");
@@ -5583,7 +5730,7 @@ class SigHero extends SigBase {
       }
     }
 
-    const pt0 = num(h, c.pv_today), py = num(h, c.pv_yesterday);
+    const pt0 = kwh(h, c.pv_today), py = kwh(h, c.pv_yesterday);   /* v1.3.4: Wh/MWh umrechnen */
     $("k-pv").textContent = fmtKwh(pt0) + " kWh";
     $("r-pv").style.setProperty("--p", pt0 != null && py ? Math.min(100, (pt0 / py) * 100) : 0);
     $("k-pvl").innerHTML = pt0 != null && py ? `PV heute <small>· ${fmtN((pt0 / py) * 100, 0)} % v. gestern</small>` : "PV heute";
@@ -5640,6 +5787,7 @@ class SigStrings extends SigBase {
       <div class="tiles" id="tiles" style="--n:${Math.max(1, (this._config.strings || []).length)}"></div>
       <div class="inner tot" id="tot"></div>
       <div id="chart"><div class="load">Lade Tagesverlauf…</div></div>`;
+    ["tiles", "tot"].forEach((x) => REG.util.guardHTML(this.$(x)));   /* v1.3.4: unveraendertes HTML nicht alle 3 s neu aufbauen */
     this._dirty = false;
     if (this._res) this._draw();
   }
@@ -5654,24 +5802,24 @@ class SigStrings extends SigBase {
     this.$("tiles").innerHTML = S.map((s, k) => {
       const v = vals[k], share = sumT ? ((v.t || 0) / sumT) * 100 : 0;
       return `<div class="inner tile" style="--c:${esc(s.color || C.solar)}">
-        <div class="tn"><i></i>${esc(s.name)}<small>${s.sub ? "· " + s.sub : ""}</small></div>
+        <div class="tn"><i></i>${esc(s.name)}<small>${s.sub ? "· " + esc(s.sub) : ""}</small></div>
         <div class="tp num">${v.pr == null ? "–" : fmtW(v.p)}</div>
-        <div class="tui num">${isSet(s.voltage) ? `<span>${fmtN(v.u, 0)} V</span>` : ""}${isSet(s.current) ? `<span>${fmtN(v.i, 2)} A</span>` : ""}<span>${fmtN(share, 0)} % v. Tag</span></div>
+        <div class="tui num">${isSet(s.voltage) ? `<span>${fmtN(v.u, 0)} V</span>` : ""}${isSet(s.current) ? `<span>${fmtN(v.i, 2)} A</span>` : ""}<span>${v.t == null ? "–" : fmtN(share, 0)} % v. Tag</span></div>
         <div class="share"><i style="width:${share.toFixed(1)}%"></i></div>
         <div class="per">${per("heute", v.t, s.today)}${per("7 T", v.w, s.week)}${per("14 T", v.w2, s.two_weeks)}${per("Monat", v.m, s.month)}</div>
       </div>`;
     }).join("");
     // Verteilung nach Ausrichtung (Untertitel)
     const dir = {};
-    S.forEach((s, k) => { const key = s.sub || s.name; dir[key] = (dir[key] || 0) + (vals[k].t || 0); });
-    const dirTxt = Object.entries(dir).map(([k, v]) => `${k} ${fmtN(sumT ? (v / sumT) * 100 : 0, 0)} %`).join(" · ");
-    const tt = c.total_today ? kwh(h, c.total_today) : sumT;
+    S.forEach((s, k) => { const key = s.sub || s.name || `String ${k + 1}`; dir[key] = (dir[key] || 0) + (vals[k].t || 0); });
+    const dirTxt = Object.entries(dir).map(([k, v]) => `${esc(k)} ${fmtN(sumT ? (v / sumT) * 100 : 0, 0)} %`).join(" · ");
+    const tt = c.total_today ? kwh(h, c.total_today) : vals.some((v) => v.t != null) ? sumT : null;
     this.$("tot").innerHTML = `
-      <div><span class="kl">Strings jetzt</span><span class="kv num" style="color:${C.solar}">${fmtW(sumP)}</span></div>
-      <div><span class="kl">Auslastung</span><span class="kv num">${c.kwp ? fmtN(Math.min(100, (sumP / (c.kwp * 1000)) * 100), 0) + " %" : "–"}</span></div>
+      <div><span class="kl">Strings jetzt</span><span class="kv num" style="color:${C.solar}">${vals.some((v) => v.pr != null) ? fmtW(sumP) : "–"}</span></div>
+      <div><span class="kl">Auslastung</span><span class="kv num">${c.kwp && vals.some((v) => v.pr != null) ? fmtN(Math.min(100, (sumP / (c.kwp * 1000)) * 100), 0) + " %" : "–"}</span></div>
       <div><span class="kl">Heute gesamt</span><span class="kv num">${fmtKwh(tt)} kWh</span></div>
-      <div><span class="kl">Verteilung heute</span><span class="kv num" style="font-size:13px">${dirTxt || "–"}</span></div>`;
-    if (!this._at || Date.now() - this._at > 5 * 60e3 || midnight().getTime() !== (this._t0 && this._t0.getTime())) {
+      <div><span class="kl">Verteilung heute</span><span class="kv num" style="font-size:13px">${vals.some((v) => v.t != null) && dirTxt ? dirTxt : "–"}</span></div>`;
+    if (this._alt(5 * 60e3) || midnight().getTime() !== (this._t0 && this._t0.getTime())) {
       this._load(async () => {
         this._t0 = midnight();
         this._res = await this._stats((c.strings || []).map((s) => s.power), this._t0, "5minute", ["mean"], null, { power: "W" });
@@ -5684,7 +5832,7 @@ class SigStrings extends SigBase {
     if (this._err) { box.innerHTML = `<div class="err">Fehler: ${esc(this._err)}</div>`; return; }
     if (!this._res) return;
     const c = this._config, S = c.strings || [], compact = this._compact();
-    const n = 288, t0 = this._t0.getTime(), bms = 300e3;
+    const t0 = this._t0.getTime(), bms = 300e3, TR = REG.util.tagRaster(t0), n = TR.n;
     /* v1.2.0: Legende klickbar – ausgeblendete Strings tragen nichts zum Stapel bei */
     const L = REG.util.leg; L.init(this, c, S.map((s) => s.name), S.map((s) => s.hidden)); const vis = (k) => !L.aus(this, k);
     const data = S.map((s, k) => (vis(k) ? bucket(this._res[s.power], t0, bms, n, "mean", (v) => Math.max(0, v)) : new Array(n).fill(null)));
@@ -5695,15 +5843,15 @@ class SigStrings extends SigBase {
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = compact ? 190 : 220;
     const pL = 40, pR = 6, pT = 10, pB = 22, pwid = W - pL - pR, ph = H - pT - pB;
     let mx = Math.max(1000, ...acc);
-    const u = mx > 8000 ? 2000 : mx > 3000 ? 1000 : 500;
+    const u = REG.util.stufe(mx > 8000 ? 2000 : mx > 3000 ? 1000 : 500, mx);
     mx = Math.ceil(mx / u) * u;
     const X = (i) => pL + (i / (n - 1)) * pwid, Y = (v) => pT + ((mx - v) / mx) * ph;
     let g = this._nightRects(X, pL, pT, ph, W - pR, n);
-    for (let v = 0; v <= mx + 1; v += u) {
+    for (const v of REG.util.achse(0, mx + 1, u)) {
       g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${v === 0 ? 0.35 : 0.1}"/>`;
       g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v >= 1000 ? fmtN(v / 1000, 0) + "k" : fmtN(v, 0)}</text>`;
     }
-    for (let hh = 0; hh <= 24; hh += compact ? 6 : 3) g += `<text x="${X(Math.min(n - 1, hh * 12))}" y="${H - 6}" text-anchor="middle">${String(hh).padStart(2, "0")}</text>`;
+    for (let hh = 0; hh <= 24; hh += compact ? 6 : 3) g += `<text x="${X(TR.std(hh))}" y="${H - 6}" text-anchor="middle">${String(hh).padStart(2, "0")}</text>`;
     const last = has.lastIndexOf(true);
     /* Abschnitte mit Daten; wo kein String einen Wert hat, bleibt eine Luecke */
     const segs = []; let s0 = -1;
@@ -5718,14 +5866,14 @@ class SigStrings extends SigBase {
         for (let i = a1; i >= a0; i--) bot += `L${X(i).toFixed(1)},${Y(sl.lo[i]).toFixed(1)} `;
         area += `${top}${bot}Z `; line += top;
       }
-      const col = S[k].color || C.solar;
+      const col = esc(S[k].color || C.solar);
       if (area && vis(k)) g += `<path d="${area}" fill="${col}" fill-opacity=".55"/><path d="${line}" fill="none" stroke="${col}" stroke-width="1.4"/>`;
     });
     const nowI = (Date.now() - t0) / bms;
     if (nowI < n) g += `<line x1="${X(nowI)}" x2="${X(nowI)}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-akzent,#000080)" stroke-opacity=".5"/>`;
     g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/>`;
     g += `<rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
-    const legend = S.map((s, k) => `<span${L.attr(this, k)}><i style="background:${esc(s.color || C.solar)}"></i>${esc(s.name)}${s.sub ? " · " + s.sub : ""}</span>`).join("");
+    const legend = S.map((s, k) => `<span${L.attr(this, k)}><i style="background:${esc(s.color || C.solar)}"></i>${esc(s.name)}${s.sub ? " · " + esc(s.sub) : ""}</span>`).join("");
     box.innerHTML = `<div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
       <div class="legend">${legend}</div><div class="sub">Tagesverlauf gestapelt · 5-Min-Mittel · Nacht hinterlegt</div>`;
     this._hover(box, W, pL, pwid, n, X, (i) => {
@@ -5741,6 +5889,7 @@ class SigStrings extends SigBase {
 /* sig-battery: Akku                                                      */
 /* ===================================================================== */
 class SigBattery extends SigBase {
+  static get grenzen() { return { hours: [1, 744, 24] }; }
   static get defaults() {
     return {
       name: "Sigenergy Akku",
@@ -5798,6 +5947,7 @@ class SigBattery extends SigBase {
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:home-battery"></ha-icon><span id="bt">Akku</span></div>
       <div class="btop"><div class="bcell"><div class="liq" id="liq"></div><div class="pct num" id="pct">–</div></div><div id="binfo"></div></div>
       <div id="rest"></div><div id="chart" style="margin-top:10px"><div class="load">Lade Verlauf…</div></div>`;
+    ["binfo", "rest"].forEach((x) => REG.util.guardHTML(this.$(x))); REG.util.guardText(this.box);   /* v1.3.4 */
     this._dirty = false;
     if (this._res) this._draw();
   }
@@ -5824,7 +5974,8 @@ class SigBattery extends SigBase {
     const row = (lbl, color, ids) => `<div class="tr"><span class="lb"><i style="background:${color}"></i>${lbl}</span>${(ids || []).map((id) => `<b>${fmtKwh(kwh(h, id))}</b>`).join("")}</div>`;
     const liq = this.$("liq");
     if (liq.className !== `liq ${cls}`.trim()) liq.className = `liq ${cls}`.trim();
-    liq.style.height = `calc(${soc || 0}% - 8px * ${(soc || 0) / 100})`;
+    const sh = Math.min(100, Math.max(0, soc || 0));   /* v1.3.4: Lesefehler (z. B. 65535 %) laeuft nicht ueber die Karte */
+    liq.style.height = `calc(${sh}% - 8px * ${sh / 100})`;
     liq.style.background = socColor(soc);
     this.$("pct").textContent = `${fmtN(soc, 0)}%`;
     this.$("binfo").innerHTML = `
@@ -5841,11 +5992,11 @@ class SigBattery extends SigBase {
         ${isSet(c.total_charge) && isSet(c.total_discharge) ? `<div class="inner chip"><span class="kl">Wirkungsgrad</span><span class="kv num">${fmtN(eff, 1)} %</span></div>` : ""}
       </div>
       ${anySet(c.charge) || anySet(c.discharge) ? `<div class="inner tbl">
-        <div class="tr h"><span></span>${(c.cols || []).map((x) => `<span>${x}</span>`).join("")}</div>
+        <div class="tr h"><span></span>${(c.cols || []).map((x) => `<span>${esc(x)}</span>`).join("")}</div>
         ${anySet(c.charge) ? row("Geladen", C.batt, c.charge) : ""}${anySet(c.discharge) ? row("Entladen", C.dis, c.discharge) : ""}
       </div>` : ""}
       <div class="sub">Zyklen = Σ entladen ÷ Kapazität · Wirkungsgrad = Σ entladen ÷ Σ geladen (Lebenszeit) · Durchsatz ${fmtE(td)}</div>`;
-    if (!this._at || Date.now() - this._at > 5 * 60e3) {
+    if (this._alt(5 * 60e3)) {
       this._load(async () => {
         const end = new Date(); this._t0 = new Date(Math.floor((end.getTime() - c.hours * 3600e3) / 300e3) * 300e3);
         this._res = await this._stats([c.soc, c.power], this._t0, "5minute", ["mean"], end, { power: "W" });
@@ -5866,21 +6017,19 @@ class SigBattery extends SigBase {
     const pL = 40, pR = 34, pT = 10, pB = 22, pwid = W - pL - pR, ph = H - pT - pB;
     const vals = P.filter((v) => v != null);
     let mx = Math.max(500, ...vals), mn = Math.min(-500, ...vals);
-    const u = mx - mn > 5000 ? 2000 : mx - mn > 2000 ? 1000 : 500;
+    const u = REG.util.stufe(mx - mn > 5000 ? 2000 : mx - mn > 2000 ? 1000 : 500, mx - mn);
     mx = Math.ceil(mx / u) * u; mn = Math.floor(mn / u) * u;
-    const X = (i) => pL + (i / (n - 1)) * pwid, Y = (v) => pT + ((mx - v) / (mx - mn)) * ph, YS = (p) => pT + ((100 - p) / 100) * ph;
+    const X = (i) => pL + (i / (n - 1)) * pwid, Y = (v) => pT + ((mx - v) / (mx - mn)) * ph, YS = (p) => pT + ((100 - Math.min(100, Math.max(0, p))) / 100) * ph;
     let g = "";
-    for (let v = mn; v <= mx + 1; v += u) {
+    for (const v of REG.util.achse(mn, mx + 1, u)) {
       g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${v === 0 ? 0.35 : 0.1}"/>`;
       g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${Math.abs(v) >= 1000 ? fmtN(v / 1000, 0) + "k" : fmtN(v, 0)}</text>`;
     }
     for (const p of [0, 50, 100]) g += `<text x="${W - pR + 4}" y="${YS(p) + 4}" style="fill:${C.soc}">${p}%</text>`;
-    for (let i = 0; i < n; i++) {
-      const d = new Date(t0 + i * bms);
-      if (d.getMinutes() === 0 && d.getHours() % (compact ? 6 : 3) === 0) {
-        g += `<line x1="${X(i)}" x2="${X(i)}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.06"/>`;
-        g += `<text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(d.getHours()).padStart(2, "0")}:00</text>`;
-      }
+    for (const z of REG.util.zeitachse(t0, t0 + (n - 1) * bms, pwid, compact ? 6 : 3)) {   /* v1.3.4: ueber 24 h ueberlappten die Zeiten, ohne Datum */
+      const x = X((z.t - t0) / bms);
+      g += `<line x1="${x}" x2="${x}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.06"/>`;
+      g += `<text x="${x}" y="${H - 6}" text-anchor="middle">${z.txt}</text>`;
     }
     // Leistung als Balken (laden blau nach oben, entladen orange nach unten)
     const bw = Math.max(1, pwid / n);
@@ -5898,7 +6047,7 @@ class SigBattery extends SigBase {
       <div class="legend"><span${L.attr(this, 0)}><i style="background:${C.batt}"></i>Laden</span><span${L.attr(this, 1)}><i style="background:${C.dis}"></i>Entladen</span><span${L.attr(this, 2)}><i style="background:${C.soc}"></i>SoC</span></div>
       <div class="sub">Letzte ${c.hours} h · 5-Min-Mittel</div>`;
     this._hover(box, W, pL, pwid, n, X, (i) => (P[i] == null && S[i] == null ? "" :
-      `<b>${hhmm(new Date(t0 + i * bms))}</b>${P[i] == null ? "" : `<div><i style="background:${(P[i] || 0) >= 0 ? C.batt : C.dis}"></i>${fmtW(P[i], true)}</div>`}${vS ? `<div><i style="background:${C.soc}"></i>SoC ${fmtN(S[i], 0)} %</div>` : ""}`));
+      `<b>${REG.util.zeitTip(t0 + i * bms, (n - 1) * bms)}</b>${P[i] == null ? "" : `<div><i style="background:${(P[i] || 0) >= 0 ? C.batt : C.dis}"></i>${fmtW(P[i], true)}</div>`}${vS ? `<div><i style="background:${C.soc}"></i>SoC ${fmtN(S[i], 0)} %</div>` : ""}`));
   }
   getCardSize() { return 8; }
 }
@@ -5936,16 +6085,25 @@ class SigFlow extends SigBase {
     const g2l = Math.min(G, L), d2l = Math.min(D, L - g2l), p2l = Math.max(0, L - g2l - d2l);
     const p2c = Math.min(Math.max(0, P - p2l), Ch), g2c = Math.max(0, Math.min(G - g2l, Ch - p2c));
     const p2e = Math.max(0, P - p2l - p2c), d2e = Math.max(0, D - d2l);
-    const src = [["Solar", P, C.solar], ["Akku entladen", D, C.dis], ["Netzbezug", G, C.import]];
-    const snk = [["Verbrauch", L, C.home], ["Akku laden", Ch, C.batt], ["Einspeisung", E, C.export]];
+    const src = [["Solar", P, C.solar, c.pv], ["Akku entladen", D, C.dis, c.discharge], ["Netzbezug", G, C.import, c.import]];
+    const snk = [["Verbrauch", L, C.home, c.load], ["Akku laden", Ch, C.batt, c.charge], ["Einspeisung", E, C.export, c.export]];
     const links = [[0, 0, p2l], [0, 1, p2c], [0, 2, p2e], [1, 0, d2l], [1, 2, d2e], [2, 0, g2l], [2, 1, g2c]].filter((l) => l[2] > 0.005);
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = compact ? 220 : 250;
     const lw = compact ? 92 : 120, nw = 12, gap = 12;
     const x0 = lw, x1 = W - lw - nw;
     const tot = Math.max(0.01, src.reduce((a, s) => a + s[1], 0), snk.reduce((a, s) => a + s[1], 0));
-    const k = (H - 20 - gap * 2) / tot;
-    const place = (arr) => { let y = 10; return arr.map((s) => { const hh = Math.max(s[1] > 0 ? 3 : 1, s[1] * k); const r = { y, h: hh, off: 0 }; y += hh + gap; return r; }); };
-    const ps = place(src), pt = place(snk);
+    let k = (H - 20 - gap * 2) / tot, ps, pt;
+    /* v1.3.4: Mindestabstand von 29 px zwischen den Mitten – bei kleinen Werten (nachts, Winter) lagen die Beschriftungen uebereinander */
+    const place = (arr) => {
+      const r = [];
+      arr.forEach((s) => {
+        const hh = Math.max(s[1] > 0 ? 3 : 1, s[1] * k), p = r[r.length - 1];
+        r.push({ y: p ? Math.max(p.y + p.h + gap, p.y + p.h / 2 + 29 - hh / 2) : Math.max(10, 13 - hh / 2), h: hh, off: 0 });
+      });
+      return r;
+    };
+    const ende = (r) => Math.max(r[2].y + r[2].h - (H - 10), r[2].y + r[2].h / 2 - (H - 15));
+    for (let i = 0; i < 40; i++, k *= 0.98) { ps = place(src); pt = place(snk); if (Math.max(ende(ps), ende(pt)) <= 0.5) break; }
     let g = "";
     links.forEach(([a, b, val]) => {
       const hh = val * k, s = ps[a], t = pt[b];
@@ -5958,7 +6116,7 @@ class SigFlow extends SigBase {
       const p = pos[i], cy = p.y + p.h / 2;
       return `<rect x="${x}" y="${p.y.toFixed(1)}" width="${nw}" height="${p.h.toFixed(1)}" rx="3" fill="${s[2]}"/>
         <text x="${x + dx}" y="${(cy - 2).toFixed(1)}" text-anchor="${anchor}">${s[0]}</text>
-        <text class="v" x="${x + dx}" y="${(cy + 12).toFixed(1)}" text-anchor="${anchor}" style="fill:${s[2]}">${fmtKwh(s[1])} kWh</text>`;
+        <text class="v" x="${x + dx}" y="${(cy + 12).toFixed(1)}" text-anchor="${anchor}" style="fill:${s[2]}">${kwh(h, s[3]) == null ? "–" : `${fmtKwh(s[1])} kWh`}</text>`;
     }).join("");
     g += lbl(src, ps, x0, "end", -6) + lbl(snk, pt, x1, "start", nw + 6);
     const selfuse = P && !miss.length ? ((P - p2e) / P) * 100 : null;
@@ -5980,6 +6138,7 @@ class SigFlow extends SigBase {
 /* sig-history: letzte Tage aus Langzeitstatistik                         */
 /* ===================================================================== */
 class SigHistory extends SigBase {
+  static get grenzen() { return { days: [1, 92, 14] }; }
   static get defaults() {
     return {
       days: 14,
@@ -6000,7 +6159,7 @@ class SigHistory extends SigBase {
     `;
   }
   update(force) {
-    if (!this._at || Date.now() - this._at > 30 * 60e3 || midnight().getTime() !== (this._t0 && this._t0.getTime())) {
+    if (this._alt(30 * 60e3) || midnight().getTime() !== (this._t0 && this._t0.getTime())) {
       const c = this._config;
       this._load(async () => {
         const t = midnight(), start = new Date(t); start.setDate(start.getDate() - (c.days - 1));
@@ -6017,7 +6176,7 @@ class SigHistory extends SigBase {
     const days = Array.from({ length: c.days }, (_, i) => { const d = new Date(this._start); d.setDate(d.getDate() + i); return d; });
     const data = S.map((s) => days.map((d, i) => {
       if (i === c.days - 1) return kwh(h, s.today);
-      const r = (this._res[s.total] || []).find((x) => new Date(typeof x.start === "number" ? x.start : Date.parse(x.start)).toDateString() === d.toDateString());
+      const r = (this._res[s.total] || []).find((x) => new Date((typeof x.start === "number" ? x.start : Date.parse(x.start)) + 12 * 3600e3).toDateString() === d.toDateString());   /* v1.3.4: Tagesmitte – Browser in anderer Zeitzone als HA */
       return r && r.change != null ? Math.max(0, r.change) : null;
     }));
     const pv = data[0] || [];
@@ -6025,37 +6184,38 @@ class SigHistory extends SigBase {
     const avg = past.length ? past.reduce((a, b) => a + b, 0) / past.length : null;
     const best = Math.max(0, ...pv.filter((v) => v != null));
     const bestI = pv.indexOf(best);
-    const sumPv = pv.reduce((a, v) => a + (v || 0), 0);
+    const summe = (a) => ((a || []).some((v) => v != null) ? a.reduce((x, v) => x + (v || 0), 0) : null), sumPv = summe(pv);   /* v1.3.4: ohne Daten "–" statt 0 */
     const dx = S.findIndex((s) => s.durchsatz), di = dx >= 0 ? dx : S.findIndex((s) => /entlad|discharg/i.test(s.name || ""));
-    const sumDis = di >= 0 ? (data[di] || []).reduce((a, v) => a + (v || 0), 0) : null;
+    const sumDis = di >= 0 ? summe(data[di]) : null;
     /* v1.2.0: Legende klickbar – ausgeblendete Reihe weg, Balken ruecken zusammen, Skala neu (Kennzahlen oben bleiben) */
     const L = REG.util.leg; L.init(this, c, S.map((s) => s.name), S.map((s) => s.hidden)); const vis = (k) => !L.aus(this, k), slotOf = (k) => S.slice(0, k).filter((_, j) => vis(j)).length;
     const all = data.filter((_, k) => vis(k)).flat().filter((v) => v != null);
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = compact ? 190 : 210;
     const pL = 34, pR = 4, pT = 16, pB = 22, pwid = W - pL - pR, ph = H - pT - pB;
     const top = Math.max(1, ...all);
-    const u = top > 80 ? 20 : top > 40 ? 10 : 5, tmax = Math.max(u, Math.ceil(top / u) * u);
+    const u = REG.util.stufe(top > 80 ? 20 : top > 40 ? 10 : 5, top), tmax = Math.max(u, Math.ceil(top / u) * u);
     const Y = (v) => pT + ph - (v / tmax) * ph;
-    const step = pwid / c.days, gw = step * 0.8, bw = gw / Math.max(1, S.filter((_, k) => vis(k)).length);
+    const step = pwid / c.days, jede = Math.max(compact ? 2 : 1, Math.ceil((compact ? 17 : 32) / step)), F = S.map((s, k) => REG.util.farbe(s.color, k));   /* v1.3.4: viele Tage -> Beschriftung ausduennen */
+    const gw = step * 0.8, bw = gw / Math.max(1, S.filter((_, k) => vis(k)).length);
     let g = "";
-    for (let v = 0; v <= tmax; v += u) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.1"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+    for (const v of REG.util.achse(0, tmax, u)) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.1"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
     days.forEach((d, i) => {
       const x0 = pL + step * i + (step - gw) / 2, today = i === c.days - 1;
       S.forEach((s, k) => {
         const v = data[k][i];
         if (v == null || !vis(k)) return;
-        g += `<rect x="${(x0 + slotOf(k) * bw).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${(pT + ph - Y(v)).toFixed(1)}" rx="2"
-          fill="${esc(s.color)}" fill-opacity="${today ? 0.5 : 0.9}" ${k === 0 && i === bestI ? 'stroke="#e86a1c" stroke-width="1.5"' : ""}><title>${WD[d.getDay()]} ${d.getDate()}.${d.getMonth() + 1}. ${esc(s.name)}: ${fmtN(v, 1)} kWh</title></rect>`;
+        g += `<rect x="${(x0 + slotOf(k) * bw).toFixed(1)}" y="${Y(v).toFixed(1)}" width="${Math.max(1, bw - 1).toFixed(1)}" height="${Math.max(0, pT + ph - Y(v)).toFixed(1)}" rx="2"
+          fill="${F[k]}" fill-opacity="${today ? 0.5 : 0.9}" ${k === 0 && i === bestI ? 'stroke="#e86a1c" stroke-width="1.5"' : ""}><title>${WD[d.getDay()]} ${d.getDate()}.${d.getMonth() + 1}. ${esc(s.name)}: ${fmtN(v, 1)} kWh</title></rect>`;
       });
-      if (vis(0) && pv[i] != null && (!compact || i === bestI || today)) g += `<text x="${(x0 + bw / 2).toFixed(1)}" y="${(Y(pv[i]) - 4).toFixed(1)}" text-anchor="middle" style="font-size:10px;font-weight:600">${fmtN(pv[i], 0)}</text>`;
-      if (!compact || i % 2 === (c.days - 1) % 2) g += `<text x="${(x0 + gw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" style="font-size:10px${today ? ";font-weight:700" : ""}">${today ? "Heute" : compact ? d.getDate() : WD[d.getDay()] + " " + d.getDate()}</text>`;
+      if (vis(0) && pv[i] != null && ((!compact && step >= 20) || i === bestI || today)) g += `<text x="${(x0 + bw / 2).toFixed(1)}" y="${(Y(pv[i]) - 4).toFixed(1)}" text-anchor="middle" style="font-size:10px;font-weight:600">${fmtN(pv[i], 0)}</text>`;
+      if ((c.days - 1 - i) % jede === 0) g += `<text x="${(x0 + gw / 2).toFixed(1)}" y="${H - 6}" text-anchor="middle" style="font-size:10px${today ? ";font-weight:700" : ""}">${today ? "Heute" : compact ? d.getDate() : WD[d.getDay()] + " " + d.getDate()}</text>`;
     });
     if (avg != null && vis(0)) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(avg)}" y2="${Y(avg)}" style="stroke:var(--ea-akzent,#000080)" stroke-dasharray="5 4" stroke-opacity=".7"/>`;
-    const legend = S.map((s, k) => `<span${L.attr(this, k)}><i style="background:${esc(s.color)}"></i>${esc(s.name)}</span>`).join("");
+    const legend = S.map((s, k) => `<span${L.attr(this, k)}><i style="background:${F[k]}"></i>${esc(s.name)}</span>`).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:chart-bar"></ha-icon>Letzte ${c.days} Tage</div>
       <div class="stats">
         <div class="inner"><span class="kl">Ø PV pro Tag</span><span class="kv num">${fmtKwh(avg)} kWh</span></div>
-        <div class="inner"><span class="kl">Bester Tag</span><span class="kv num" style="color:#e86a1c">${fmtKwh(best)} kWh</span></div>
+        <div class="inner"><span class="kl">Bester Tag</span><span class="kv num" style="color:#e86a1c">${fmtKwh(sumPv == null ? null : best)} kWh</span></div>
         <div class="inner"><span class="kl">PV ${c.days} Tage</span><span class="kv num">${fmtN(sumPv, 0)} kWh</span></div>
         ${di >= 0 ? `<div class="inner"><span class="kl">Akku-Durchsatz</span><span class="kv num">${fmtN(sumDis, 0)} kWh</span></div>` : ""}
       </div>
@@ -6114,7 +6274,7 @@ class SigSystem extends SigBase {
     const h = this._hass, c = this._config;
     const pv = kwh(h, c.pv_total), ex = kwh(h, c.export_total), im = kwh(h, c.import_total);
     const flh = pv != null && c.kwp ? pv / c.kwp : null;
-    const al = (c.alarms || []).map((id) => ({ id, s: txt(h, id) }));
+    const al = [].concat(c.alarms || []).map((id) => ({ id, s: txt(h, id) }));
     const bad = al.filter((a) => a.s != null && a.s !== "unavailable" && a.s !== "unknown" && a.s !== (c.alarm_ok || "No Problem"));
     const na = al.filter((a) => a.s == null || a.s === "unavailable" || a.s === "unknown").length;
     const run = txt(h, c.running), prun = txt(h, c.plant_running), gs = txt(h, c.grid_status);
@@ -6221,6 +6381,14 @@ const defs = [
   ["sig-history", SigHistory, "Sigenergy Glas: Letzte Tage"],
   ["sig-system", SigSystem, "Sigenergy Glas: System & Lebenszeit"],
 ];
+/* v1.3.4: Felder, die eine Entitaet erwarten (Entitaets-Auswahl im Editor, auch in Listen) */
+Object.assign(REG.ent, {
+  "sig-hero": ["ac_power", "alarms", "battery_power", "capacity", "cell_temp", "charge_today", "discharge_today", "ems_mode", "grid_status", "pcs_temp", "power", "pv_power", "pv_today", "pv_yesterday", "running", "shelly", "soc"],
+  "sig-strings": ["current", "month", "power", "sun", "today", "total_today", "two_weeks", "voltage", "week"],
+  "sig-battery": ["capacity", "cell_temp", "charge:4", "discharge:4", "power", "rated_charge", "rated_discharge", "soc", "soh", "total_charge", "total_discharge"],
+  "sig-flow": ["charge", "discharge", "export", "import", "load", "pv"],
+  "sig-history": ["today", "total"],
+  "sig-system": ["alarms", "cell_temp", "ems_mode", "export_total", "fetch_time", "firmware", "grid_status", "import_total", "max_power", "model", "pcs_temp", "plant_running", "pv_total", "running"] });
 const OBJ_ = { object: {} };
 for (const [type, K, label] of defs) {
   const F_ = (name, label, selector) => ({ name, label, selector });
@@ -6234,7 +6402,7 @@ for (const [type, K, label] of defs) {
   } else {
     /* kein eigenes Schema: Felder aus den Standardwerten ableiten */
     fields = Object.entries(K.defaults || {}).map(([k, v]) =>
-      typeof v === "string" && /^[a-z_]+\.[a-z0-9_]+$/.test(v) ? F_(k, k, { entity: {} })
+      typeof v === "string" && (REG.util.entFeld(type, k) || /^[a-z_]+\.[a-z0-9_]+$/.test(v)) ? F_(k, k, { entity: {} })
       : typeof v === "number" ? F_(k, k, { number: { mode: "box", step: "any" } })
       : typeof v === "boolean" ? F_(k, k, { boolean: {} })
       : typeof v === "string" ? F_(k, k, { text: {} }) : F_(k, `${k} (YAML)`, OBJ_));
@@ -6327,6 +6495,7 @@ const BASE_CSS = `
   .pills { display:flex; flex-wrap:wrap; gap:6px; }
   .pill { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:12px; font-size:12px; font-weight:600;
     background: rgba(var(--ea-krgb,255,255,255),0.45); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.45); white-space:nowrap; }
+  .pills .pill { white-space:normal; max-width:100%; box-sizing:border-box; overflow-wrap:anywhere; }   /* v1.3.4: lange Listen brechen um statt ueber die Karte zu ragen */
   .pill ha-icon { --mdc-icon-size:15px; }
   .pill.ok { color:#1b6b1b; } .pill.warn { color:#a35200; } .pill.bad { color:#a11a1a; background: rgba(255,205,205,0.6); }
   .list { padding:4px 12px; }
@@ -6359,18 +6528,18 @@ class MstBase extends REG.util.GlassBase {
   _chart(box, t0, bms, n, alle, opt = {}) {
     /* v1.2.0: Legende klickbar – ausgeblendete Reihen weg, Achsen/Skala nur aus den sichtbaren */
     const L = REG.util.leg; L.init(this, this._config, alle.map((s) => s.name), alle.map((s) => s.hidden));
-    const series = alle.filter((s, k) => !L.aus(this, k));
+    const series = alle.filter((s, k) => !L.aus(this, k)), farb = (s) => REG.util.farbe(s.color, alle.indexOf(s));
     const compact = this._compact();
     const W = Math.max(300, (this._w || 600) - (compact ? 20 : 32)), H = opt.h || (compact ? 180 : 200);
     const hasP = series.some((s) => !s.pct), hasS = series.some((s) => s.pct);
     const pL = hasP ? 40 : 34, pR = hasP && hasS ? 34 : 6, pT = 10, pB = 22, pwid = W - pL - pR, ph = H - pT - pB;
     const pv = series.filter((s) => !s.pct).flatMap((s) => s.data).filter((v) => v != null);
     let mx = Math.max(200, ...pv), mn = Math.min(hasP ? -200 : 0, ...pv);
-    const u = mx - mn > 3000 ? 1000 : mx - mn > 1200 ? 500 : 200;
+    const u = REG.util.stufe(mx - mn > 3000 ? 1000 : mx - mn > 1200 ? 500 : 200, mx - mn);
     mx = Math.ceil(mx / u) * u; mn = Math.floor(mn / u) * u;
-    const X = (i) => pL + (i / (n - 1)) * pwid, Y = (v) => pT + ((mx - v) / (mx - mn)) * ph, YS = (p) => pT + ((100 - p) / 100) * ph;
+    const X = (i) => pL + (i / (n - 1)) * pwid, Y = (v) => pT + ((mx - v) / (mx - mn)) * ph, YS = (p) => pT + ((100 - Math.min(100, Math.max(0, p))) / 100) * ph;
     let g = "";
-    if (hasP) for (let v = mn; v <= mx + 1; v += u) {
+    if (hasP) for (const v of REG.util.achse(mn, mx + 1, u)) {
       g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${v === 0 ? 0.35 : 0.1}"/>`;
       g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${Math.abs(v) >= 1000 ? fmtN(v / 1000, 1) + "k" : fmtN(v, 0)}</text>`;
     }
@@ -6378,11 +6547,9 @@ class MstBase extends REG.util.GlassBase {
       if (!hasP) g += `<line x1="${pL}" x2="${W - pR}" y1="${YS(p)}" y2="${YS(p)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.1"/>`;
       if (hasP ? p % 50 === 0 : true) g += `<text x="${hasP ? W - pR + 4 : pL - 4}" y="${YS(p) + 4}" text-anchor="${hasP ? "start" : "end"}" style="fill:${hasP ? C.soc : "var(--ea-text,var(--primary-text-color,#000))"}">${p}%</text>`;
     }
-    for (let i = 0; i < n; i++) {
-      const d = new Date(t0 + i * bms);
-      if (d.getMinutes() === 0 && d.getHours() % (compact ? 6 : 3) === 0) {
-        g += `<line x1="${X(i)}" x2="${X(i)}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.06"/><text x="${X(i)}" y="${H - 6}" text-anchor="middle">${String(d.getHours()).padStart(2, "0")}:00</text>`;
-      }
+    for (const z of REG.util.zeitachse(t0, t0 + (n - 1) * bms, pwid, compact ? 6 : 3)) {   /* v1.3.4: ueber 24 h ueberlappten die Zeiten, ohne Datum */
+      const x = X((z.t - t0) / bms);
+      g += `<line x1="${x}" x2="${x}" y1="${pT}" y2="${pT + ph}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.06"/><text x="${x}" y="${H - 6}" text-anchor="middle">${z.txt}</text>`;
     }
     const bw = Math.max(1, pwid / n);
     series.forEach((s) => {
@@ -6390,18 +6557,18 @@ class MstBase extends REG.util.GlassBase {
         g += `<rect x="${(X(i) - bw / 2).toFixed(1)}" y="${Math.min(y0, y1).toFixed(1)}" width="${bw.toFixed(2)}" height="${Math.abs(y1 - y0).toFixed(1)}" fill="${v > 0 ? C.batt : C.dis}" fill-opacity=".55"/>`; }); return; }
       const yf = s.pct ? YS : Y; let d = "", on = false;
       s.data.forEach((v, i) => { if (v == null) { on = false; return; } d += `${on ? "L" : "M"}${X(i).toFixed(1)},${yf(v).toFixed(1)} `; on = true; });
-      g += `<path d="${d}" fill="none" stroke="${esc(s.color)}" stroke-width="${s.w || 2}" ${s.dash ? 'stroke-dasharray="4 3"' : ""} stroke-linejoin="round"/>`;
+      g += `<path d="${d}" fill="none" stroke="${farb(s)}" stroke-width="${s.w || 2}" ${s.dash ? 'stroke-dasharray="4 3"' : ""} stroke-linejoin="round"/>`;
     });
     g += `<line class="cx" x1="0" x2="0" y1="${pT}" y2="${pT + ph}" stroke-dasharray="3,3" style="display:none;stroke:var(--ea-akzent,#000080)"/><rect class="hit" x="${pL}" y="${pT}" width="${pwid}" height="${ph}" fill="transparent"/>`;
     box.innerHTML = `<div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
-      <div class="legend">${alle.map((s, k) => `<span${L.attr(this, k)}><i style="background:${s.bars ? `linear-gradient(90deg,${C.batt} 50%,${C.dis} 50%)` : s.color}"></i>${esc(s.name)}</span>`).join("")}</div>${opt.sub ? `<div class="sub">${esc(opt.sub)}</div>` : ""}`;
+      <div class="legend">${alle.map((s, k) => `<span${L.attr(this, k)}><i style="background:${s.bars ? `linear-gradient(90deg,${C.batt} 50%,${C.dis} 50%)` : farb(s)}"></i>${esc(s.name)}</span>`).join("")}</div>${opt.sub ? `<div class="sub">${esc(opt.sub)}</div>` : ""}`;
     const svg = box.querySelector("svg"), tip = box.querySelector(".tip"), cx = box.querySelector(".cx"), hit = box.querySelector(".hit");
     const move = (ev) => {
       const r = svg.getBoundingClientRect();
       const i = Math.max(0, Math.min(n - 1, Math.round(((((ev.clientX - r.left) / r.width) * W - pL) / pwid) * (n - 1))));
       cx.setAttribute("x1", X(i)); cx.setAttribute("x2", X(i)); cx.style.display = "";
       if (series.every((s) => s.data[i] == null)) { tip.style.display = "none"; return; }
-      tip.innerHTML = `<b>${hhmm(new Date(t0 + i * bms))}</b>` + series.map((s) => `<div><i style="background:${s.bars ? pcol(s.data[i] || 0) : s.color}"></i>${esc(s.name)}: ${s.pct ? fmtN(s.data[i], 0) + " %" : fmtW(s.data[i], true)}</div>`).join("");
+      tip.innerHTML = `<b>${REG.util.zeitTip(t0 + i * bms, (n - 1) * bms)}</b>` + series.map((s) => `<div><i style="background:${s.bars ? pcol(s.data[i] || 0) : farb(s)}"></i>${esc(s.name)}: ${s.pct ? fmtN(s.data[i], 0) + " %" : fmtW(s.data[i], true)}</div>`).join("");
       tip.style.display = "block";
       const left = (X(i) / W) * r.width;
       tip.style.left = (left > r.width / 2 ? Math.max(4, left - tip.offsetWidth - 10) : left + 10) + "px"; tip.style.top = "8px";
@@ -6460,10 +6627,11 @@ class MstFleet extends MstBase {
     const soc = CAPk && E != null ? (E / CAPk) * 100 : null;
     let reach = "";
     if (P < -30 && E) reach = `reicht bei ${fmtW(P)} noch ≈ ${hm(E / (-P / 1000))}`;
-    else if (P > 30 && CAP && E != null) reach = `voll in ≈ ${hm((CAP - E) / (P / 1000))}`;
+    else if (P > 30 && CAPk && E != null) reach = `voll in ≈ ${hm(Math.max(0, CAPk - E) / (P / 1000))}`;   /* v1.3.4: nur Einheiten mit Wert */
+    const breit = (this._w || 600) * (this._compact() ? 0.88 : 0.46);   /* v1.3.4: Name nur, wenn er in den Abschnitt passt */
     const seg = rows.map((r) => {
       const w = CAP ? ((r.e || 0) / CAP) * 100 : 0;
-      return `<i style="width:${w.toFixed(2)}%;background:${esc(r.u.color || C.batt)}" title="${esc(r.u.name)}: ${fmtKwh(r.e)} kWh"><span>${w > 9 ? r.u.name : ""}</span></i>`;
+      return `<i style="width:${w.toFixed(2)}%;background:${esc(r.u.color || C.batt)}" title="${esc(r.u.name)}: ${fmtKwh(r.e)} kWh"><span>${(w / 100) * breit > String(r.u.name ?? "").length * 6.6 + 4 ? esc(r.u.name) : ""}</span></i>`;
     }).join("");
     const units = rows.map((r) => {
       const u = r.u, sOn = isSet(u.soc), pOn = isSet(u.power) || anySet(u.pv) || isSet(u.output), eOn = isSet(u.energy) || isSet(u.capacity) || !!u.capacity_kwh;
@@ -6500,6 +6668,7 @@ class MstFleet extends MstBase {
 /* ===================================================================== */
 const V = (s) => `sensor.marstek_venus_a_${s}`;
 class MstVenus extends MstBase {
+  static get grenzen() { return { hours: [1, 744, 24] }; }
   static get defaults() {
     return {
       name: "Venus A", soc: V("batterie_soc"), power: V("batterieleistung"), ac_power: V("ac_leistung"),
@@ -6538,6 +6707,7 @@ class MstVenus extends MstBase {
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:home-battery-outline"></ha-icon><span id="nm"></span></div>
       <div class="vt"><div class="cell"><div class="liq" id="liq"></div><div class="lim" id="lmin"></div><div class="lim" id="lmax"></div><div class="pct num" id="pct">–</div></div><div id="info"></div></div>
       <div id="rest"></div><div id="chart" style="margin-top:10px"><div class="load">Lade Verlauf…</div></div>`;
+    REG.util.guardText(this.box); ["info", "rest"].forEach((x) => REG.util.guardHTML(this.$(x)));   /* v1.3.4: unveraendertes HTML nicht staendig neu aufbauen */
     this._dirty = false;
     if (this._res) this._draw();
   }
@@ -6546,11 +6716,12 @@ class MstVenus extends MstBase {
     const h = this._hass, c = this._config, $ = (id) => this.$(id);
     $("nm").textContent = c.name || "Venus A";
     const soc = num(h, c.soc), p = pw(h, c.power), ac = pw(h, c.ac_power), e = kwh(h, c.stored), cap = kwh(h, c.capacity);
-    const smin = num(h, c.soc_min), smax = num(h, c.soc_max), mc = num(h, c.max_charge), md = num(h, c.max_discharge);
+    const smin = num(h, c.soc_min), smax = num(h, c.soc_max), mc = pw(h, c.max_charge), md = pw(h, c.max_discharge);
     const cls = p > 15 ? "chg" : p < -15 ? "dis" : "";
     const liq = $("liq");
     if (liq.className !== `liq ${cls}`.trim()) liq.className = `liq ${cls}`.trim();
-    liq.style.height = `calc(${soc || 0}% - 8px * ${(soc || 0) / 100})`; liq.style.background = socColor(soc);
+    const sh = Math.min(100, Math.max(0, soc || 0));   /* v1.3.4: Lesefehler (z. B. 65535 %) laeuft nicht ueber die Karte */
+    liq.style.height = `calc(${sh}% - 8px * ${sh / 100})`; liq.style.background = socColor(soc);
     $("pct").textContent = `${fmtN(soc, 0)}%`;
     const lim = (el, v) => { el.style.display = v == null || v <= 0 || v >= 100 ? "none" : ""; el.style.bottom = `calc(4px + (100% - 8px) * ${(v || 0) / 100})`; };
     lim($("lmin"), smin); lim($("lmax"), smax);
@@ -6571,7 +6742,7 @@ class MstVenus extends MstBase {
       ${pOn ? `<div class="bidi" style="margin-top:8px">${bidi(p, p >= 0 ? mc : md)}</div>` : ""}
       ${pOn && limOn ? `<div class="kl" style="display:flex;justify-content:space-between;margin-top:3px"><span>${isSet(c.max_discharge) ? "− " + fmtW(md) : ""}</span><span>${isSet(c.max_charge) ? "+ " + fmtW(mc) : ""}</span></div>` : ""}
       ${pl ? `<div class="pills" style="margin-top:8px">${pl}</div>` : ""}`;
-    const ms = (c.mppt || []).map((id, i) => (isSet(id) ? `<div class="inner"><span class="kl">MPPT ${i + 1}</span><b class="num">${fmtW(pw(h, id))}</b></div>` : "")).filter(Boolean);
+    const ms = [].concat(c.mppt || []).map((id, i) => (isSet(id) ? `<div class="inner"><span class="kl">MPPT ${i + 1}</span><b class="num">${fmtW(pw(h, id))}</b></div>` : "")).filter(Boolean);
     const bal = txt(h, c.balance), vOn = isSet(c.voltage), tOn = isSet(c.temp), cyD = isSet(c.cycles), cyC = isSet(c.cycles_calc);
     const t1 = tiles([
       isSet(c.cell_min) || isSet(c.cell_max) ? `<div class="inner box"><span class="kl">Zellspannung</span><span class="kv num">${fmtN(cmin, 3)}–${fmtN(cmax, 3)} V</span></div>` : "",
@@ -6592,7 +6763,7 @@ class MstVenus extends MstBase {
       ${ms.length ? `<div class="mp" style="--n:${ms.length}">${ms.join("")}</div>` : ""}
       ${t2 ? `<div class="h2">Energie</div>${t2}` : ""}
       ${sm ? `<div class="sub">${sm}</div>` : ""}`;
-    if (!this._at || Date.now() - this._at > 5 * 60e3) {
+    if (this._alt(5 * 60e3)) {
       this._load(async () => {
         const end = new Date(); this._t0 = new Date(Math.floor((end.getTime() - c.hours * 3600e3) / 300e3) * 300e3);
         this._res = await this._stats([c.soc, c.power], this._t0, end);
@@ -6662,20 +6833,20 @@ class MstB2500 extends MstBase {
   }
   _click(e) {
     const b = e.target.closest("[data-act]"); if (!b || !this._hass) return;
-    const id = b.dataset.id, act = b.dataset.act;
+    const id = b.dataset.id, act = b.dataset.act, dom = (x) => String(x).split(".")[0];   /* v1.3.4: auch input_number / input_boolean */
     if (this._busy && Date.now() - this._busy < 1500) return;
     const fail = (err) => { b.title = `Fehler: ${(err && err.message) || err}`; b.style.outline = "2px solid #c0392b"; setTimeout(() => { b.style.outline = ""; }, 3000); };
-    if (act === "toggle") { const ts = st(this._hass, id); if (!ts || !["on", "off"].includes(ts.state)) return fail("Schalter nicht erreichbar"); this._busy = Date.now(); Promise.resolve(this._hass.callService("switch", ts.state === "on" ? "turn_off" : "turn_on", { entity_id: id })).catch(fail); return; }
+    if (act === "toggle") { const ts = st(this._hass, id); if (!ts || !["on", "off"].includes(ts.state)) return fail("Schalter nicht erreichbar"); this._busy = Date.now(); Promise.resolve(this._hass.callService(dom(id), ts.state === "on" ? "turn_off" : "turn_on", { entity_id: id })).catch(fail); return; }
     const s = st(this._hass, id); if (!s) return;
     if (isNaN(parseFloat(s.state))) return fail("aktueller Wert unbekannt");
     this._busy = Date.now();
     const step = (this._config.step || 10) * (act === "dec" ? -1 : 1);
     const mn = s.attributes.min ?? 0, mx = s.attributes.max ?? 800;
     const v = Math.max(mn, Math.min(mx, (parseFloat(s.state) || 0) + step));
-    Promise.resolve(this._hass.callService("number", "set_value", { entity_id: id, value: v })).catch(fail);
+    Promise.resolve(this._hass.callService(dom(id), "set_value", { entity_id: id, value: v })).catch(fail);
   }
   update() {
-    const h = this._hass, c = this._config;
+    const h = this._hass, c = this._config, step = Number(c.step) || 10;
     const units = (c.units || []).filter(Boolean).map((u) => {
       const { soc, e, cap } = unitEnergy(h, u);
       const pvs = (u.pv || []).map((id) => pw(h, id)).filter((v) => v != null), pvin = pvs.reduce((a, v) => a + v, 0);
@@ -6698,16 +6869,16 @@ class MstB2500 extends MstBase {
         ${fl ? `<div class="flow">${fl}</div>` : ""}
         ${dy.length ? `<div class="days" style="--n:${dy.length}">${dy.join("")}</div>` : ""}
         ${isSet(u.timer_power) ? `<div class="tm">
-          ${isSet(u.timer_switch) ? `<span class="sw" data-act="toggle" data-id="${u.timer_switch}" title="Timer 1 ein/aus"><span class="pill ${tsw === "on" ? "ok" : "warn"}"><ha-icon icon="mdi:timer-outline"></ha-icon>Timer 1 ${tr(tsw)}</span></span>` : "<span></span>"}
+          ${isSet(u.timer_switch) ? `<span class="sw" data-act="toggle" data-id="${esc(u.timer_switch)}" title="Timer 1 ein/aus"><span class="pill ${tsw === "on" ? "ok" : "warn"}"><ha-icon icon="mdi:timer-outline"></ha-icon>Timer 1 ${tr(tsw)}</span></span>` : "<span></span>"}
           <span class="kl">${isSet(u.dod) ? "Entladetiefe " + fmtN(dod, 0) + " %" : ""}</span>
-          <span class="ctl"><button data-act="dec" data-id="${u.timer_power}" title="− ${c.step} W"><ha-icon icon="mdi:minus"></ha-icon></button>
+          <span class="ctl"><button data-act="dec" data-id="${esc(u.timer_power)}" title="− ${step} W"><ha-icon icon="mdi:minus"></ha-icon></button>
             <span class="tv num">${fmtN(tp, 0)} W</span>
-            <button data-act="inc" data-id="${u.timer_power}" title="+ ${c.step} W"><ha-icon icon="mdi:plus"></ha-icon></button></span>
+            <button data-act="inc" data-id="${esc(u.timer_power)}" title="+ ${step} W"><ha-icon icon="mdi:plus"></ha-icon></button></span>
         </div>` : ""}
       </div>`;
     }).join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:battery-sync-outline"></ha-icon>B2500</div>${units}
-      <div class="sub">Tageswerte in kWh · Akku ≈ PV-Eingang − Ausgang · +/− ändert die Timer-1-Ausgabeleistung um ${c.step} W</div>`;
+      <div class="sub">Tageswerte in kWh · Akku ≈ PV-Eingang − Ausgang · +/− ändert die Timer-1-Ausgabeleistung um ${step} W</div>`;
   }
   getCardSize() { return 9; }
 }
@@ -6716,10 +6887,11 @@ class MstB2500 extends MstBase {
 /* mst-day                                                                */
 /* ===================================================================== */
 class MstDay extends MstBase {
+  static get grenzen() { return { hours: [1, 744, 24] }; }
   static get defaults() { return { hours: 24, units: UNITS.map((u) => ({ name: u.name, color: u.color, soc: u.soc })) }; }
   static get throttle() { return 30000; }
   update(force) {
-    if (!this._at || Date.now() - this._at > 5 * 60e3) {
+    if (this._alt(5 * 60e3)) {
       const c = this._config;
       this._load(async () => {
         const end = new Date(); this._t0 = new Date(Math.floor((end.getTime() - c.hours * 3600e3) / 300e3) * 300e3);
@@ -6773,7 +6945,7 @@ class MstControl extends MstBase {
       hn || sn ? `<div class="inner box"><span class="kl">Jetzt ${[hn ? "Haus" : "", sn ? "Solar" : ""].filter(Boolean).join(" / ")}</span><span class="kv num">${[hn ? fmtW(pw(h, c.home_now)) : "", sn ? fmtW(pw(h, c.solar_now)) : ""].filter(Boolean).join(" / ")}</span></div>` : "",
     ].filter(Boolean);
     const pl = [
-      isSet(c.peak_switch) || isSet(c.peak_limit) ? `<span class="pill ${pk === "on" ? "ok" : ""}"><ha-icon icon="mdi:chart-bell-curve"></ha-icon>Spitzenlast${isSet(c.peak_switch) ? " " + tr(pk) : ""}${pka === "on" ? " · greift" : ""}${isSet(c.peak_limit) ? " · " + fmtW(num(h, c.peak_limit)) : ""}</span>` : "",
+      isSet(c.peak_switch) || isSet(c.peak_limit) ? `<span class="pill ${pk === "on" ? "ok" : ""}"><ha-icon icon="mdi:chart-bell-curve"></ha-icon>Spitzenlast${isSet(c.peak_switch) ? " " + tr(pk) : ""}${pka === "on" ? " · greift" : ""}${isSet(c.peak_limit) ? " · " + fmtW(pw(h, c.peak_limit)) : ""}</span>` : "",
       isSet(c.unresponsive) ? `<span class="pill ${un && un !== "None" ? "bad" : un == null ? "" : "ok"}"><ha-icon icon="mdi:lan-connect"></ha-icon>${un == null ? "Reaktion: –" : un !== "None" ? "reagiert nicht: " + esc(un) : "alle reagieren"}</span>` : "",
       isSet(c.rs485) ? `<span class="pill ${rs === "on" ? "warn" : ""}"><ha-icon icon="mdi:serial-port"></ha-icon>RS485 ${tr(rs)}</span>` : "",
     ].join("");
@@ -6782,7 +6954,7 @@ class MstControl extends MstBase {
       isSet(c.active) ? it("Aktive Batterien", tr(txt(h, c.active))) : "",
       isSet(c.delay) ? it("Ladeverzögerung", tr(txt(h, c.delay))) : "",
       isSet(c.window) ? it("Entladefenster", tr(txt(h, c.window))) : "",
-      tg || db ? it([tg ? "Ziel-Netzleistung" : "", db ? "Totband" : ""].filter(Boolean).join(" · "), [tg ? fmtW(num(h, c.target)) : "", db ? fmtW(num(h, c.deadband)) : ""].filter(Boolean).join(" · ")) : "",
+      tg || db ? it([tg ? "Ziel-Netzleistung" : "", db ? "Totband" : ""].filter(Boolean).join(" · "), [tg ? fmtW(pw(h, c.target)) : "", db ? fmtW(pw(h, c.deadband)) : ""].filter(Boolean).join(" · ")) : "",
       isSet(c.quality) ? it("Regelqualität", tr(txt(h, c.quality))) : "",
     ].join("");
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:tune-variant"></ha-icon>Omnibattery-Steuerung</div>
@@ -6838,6 +7010,12 @@ for (const [type, K, label] of defs) {
   REG.modules[type] = K;
   REG.editors[type] = { label: label.replace(/ Glas:/, ":"), group: "Marstek", groupIcon: "mdi:home-battery", fields, blank: () => ({ type }) };
 }
+/* v1.3.4: Felder, die eine Entitaet erwarten (Entitaets-Auswahl im Editor, auch in Listen) */
+Object.assign(REG.ent, {
+  "mst-fleet": ["capacity", "energy", "output", "power", "pv", "soc"],
+  "mst-venus": ["mppt"],
+  "mst-day": ["soc"],
+  "mst-b2500": ["dod", "energy", "output", "pv", "soc", "temp", "timer_power", "timer_switch", "today_charge", "today_discharge", "today_out", "today_pv"] });
 REG.req = REG.req || {};
 for (const t of ["mst-fleet", "mst-b2500", "mst-day"]) REG.req[t] = ["units"];
 REG.req["mst-venus"] = ["soc"];
@@ -6867,7 +7045,8 @@ function series(rows, liveState) {
   const pts = (rows || []).filter((r) => r.sum != null).map((r) => ({ t: Math.min(new Date(r.end).getTime(), Date.now()), s: r.sum, st: r.state })).sort((a, b) => a.t - b.t);
   if (pts.length && liveState != null && !isNaN(liveState)) {
     const last = pts[pts.length - 1];
-    if (last.st != null && liveState > last.st) { const now = Date.now(); if (now > last.t) pts.push({ t: now, s: last.s + (liveState - last.st), st: liveState }); }
+    /* v1.3.4: gibt es schon eine Zeile von heute (endet "jetzt"), die neue Ablesung dort eintragen – sie erschien sonst erst nach 1 bis 1,5 h */
+    if (last.st != null && liveState > last.st) { const now = Date.now(), s = last.s + (liveState - last.st); if (now - last.t > 60e3) pts.push({ t: now, s, st: liveState }); else { last.s = s; last.st = liveState; } }
   }
   return pts;
 }
@@ -6977,6 +7156,8 @@ const STYLE = `
   .ev input:focus { outline:2px solid var(--ea-akzent,#000080); outline-offset:0; }
   .ev input.bad { border-color:#a11a1a; outline-color:#a11a1a; }
   .ev input.ok { border-color:#1b7a1b; }
+  .hw { grid-column: 2 / 4; font-size:12px; font-weight:600; text-align:right; color:#a11a1a; }
+  .hw[hidden] { display:none; }
   .sec { font-size:12px; font-weight:600; opacity:.65; margin:10px 6px 2px; }
   .compact .ev input { width:96px; }
 `;
@@ -6990,7 +7171,8 @@ class JahrMod {
       if (ft.length) this._config.farben = ft; }
     if (!Array.isArray(this._config.farben) || !this._config.farben.length) this._config.farben = p.farben;
     for (const k of ["entity", "name", "icon", "rate_einheit"]) if (!isSet(this._config[k])) this._config[k] = p[k];   /* leer = Voreinstellung */
-    if (!isSet(this._config.jahre)) this._config.jahre = 3;
+    REG.util.grenzen(REG.util.formen(this._config, p), { jahre: [1, 30, 3] });
+    this._config.farben = this._config.farben.map((x) => esc(x));
     const f = this._config.farben;
     this._col = (y, yy) => f[Math.min(y - yy, f.length - 1)];
     this.el = el;
@@ -7111,11 +7293,13 @@ class JahrMod {
     if (proj) max = Math.max(max, proj.value);
     const W = Math.max(300, Math.min(1400, this._w || this.el.clientWidth || 640));
     const H = compact ? 240 : Math.min(380, Math.max(260, W * 0.42));
-    const pL = compact ? 32 : 42, pB = 22, pT = 18, pR = compact ? 6 : 10;
-    const plotW = W - pL - pR, plotH = H - pT - pB;
     const raw = max / 5, p10 = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p10;
     const step = (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * p10;
-    const tmax = Math.ceil((max * 1.04) / step) * step;
+    let tmax = Math.ceil((max * 1.04) / step) * step;
+    if (proj && (1 - proj.value / tmax) * (H - 40) < (compact ? 14 : 16)) tmax += step;   /* v1.3.4: Prognose-Zahl lag auf „Q4“ */
+    /* v1.3.4: Rand waechst mit der Zahl – „12.500“ war links abgeschnitten */
+    const pL = Math.max(compact ? 32 : 42, Math.ceil(fmt(tmax, 0).length * (compact ? 5.8 : 6.4)) + 6), pB = 22, pT = 18, pR = compact ? 6 : 10;
+    const plotW = W - pL - pR, plotH = H - pT - pB;
     const X = (f) => pL + f * plotW, Y = (v) => pT + plotH - (v / tmax) * plotH;
     const fsz = compact ? 10 : 11;
     let g = "";
@@ -7125,7 +7309,7 @@ class JahrMod {
     }
     for (let v = 0; v <= tmax + 1e-9; v += step) {
       g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.10"/>`;
-      g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:${fsz}px">${fmt(v, 0)}</text>`;
+      g += `<text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:${fsz}px">${fmt(v, step < 1 ? Math.min(3, Math.ceil(-Math.log10(step) - 1e-9)) : 0)}</text>`;   /* v1.3.4: Schritt unter 1 m³ mit Nachkommastelle */
     }
     const mf = (i) => (new Date(2025, i, 1) - new Date(2025, 0, 1)) / (365 * DAY);
     MON.forEach((mn, i) => {
@@ -7221,7 +7405,7 @@ const DOMICON = { input_number: "mdi:ray-vertex", counter: "mdi:counter", sensor
 const decOf = (step) => { const s = String(step ?? 1); return s.includes(".") ? s.split(".")[1].length : 0; };
 class ZEingabe {
   constructor(c, el) {
-    this._config = { name: "Ablesung eintragen", icon: "mdi:counter", rows: [], ...(c || {}) };
+    this._config = REG.util.formen({ name: "Ablesung eintragen", icon: "mdi:counter", rows: [], ...(c || {}) }, { rows: [{}] });
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="glass"></div>`;
@@ -7230,7 +7414,11 @@ class ZEingabe {
   set hass(h) {
     this._hass = h;
     const box = this.shadowRoot.querySelector(".glass"), c = this._config, rows = c.rows || [];
+    /* v1.3.4: Entitaet kam erst spaeter oder Grenzen geaendert -> Felder neu aufbauen (nicht waehrend der Eingabe) */
+    const fsig = JSON.stringify(rows.map((r) => { const s = r && r.entity && h.states[r.entity], a = (s && s.attributes) || {}; return s ? [a.min, a.max, a.step, a.friendly_name, a.icon] : 0; }));
+    if (this._built && fsig !== this._fsig && !this.shadowRoot.activeElement && !box.querySelector("input[data-halt]")) this._built = false;
     if (!this._built) {
+      this._fsig = fsig;
       box.innerHTML = `<div class="title"><ha-icon icon="${esc(c.icon)}"></ha-icon>${esc(c.name)}</div><div class="rows">${rows.map((r, i) => {
         if (!r || !isSet(r.entity)) return r && r.label ? `<div class="sec">${esc(r.label)}</div>` : "";
         const s = h.states[r.entity], dom = String(r.entity).split(".")[0];
@@ -7239,25 +7427,27 @@ class ZEingabe {
         const val = dom === "input_number" && !r.readonly
           ? `<input type="number" inputmode="decimal" data-i="${i}"${s ? ` min="${esc(s.attributes.min)}" max="${esc(s.attributes.max)}" step="${esc(s.attributes.step)}"` : ""}><small data-u="${i}"></small>`
           : `<span data-v="${i}"></span>`;
-        return `<div class="er"><ha-icon icon="${esc(icon)}"></ha-icon><span class="en" data-e="${esc(r.entity)}" title="${esc(r.entity)}">${esc(name)}</span><span class="ev">${val}</span></div>`;
+        return `<div class="er"><ha-icon icon="${esc(icon)}"></ha-icon><span class="en" data-e="${esc(r.entity)}" title="${esc(r.entity)}">${esc(name)}</span><span class="ev">${val}</span>${val.startsWith("<input") ? `<span class="hw" data-h="${i}" hidden></span>` : ""}</div>`;
       }).join("")}</div>`;
       box.querySelectorAll("input[data-i]").forEach((inp) => {
         const r = rows[Number(inp.dataset.i)];
+        /* v1.3.4: Hinweis sichtbar (vorher nur als Tooltip); der getippte Wert bleibt so lange stehen */
+        const hinweis = (t, ms) => { const e = box.querySelector(`[data-h="${inp.dataset.i}"]`); if (e) { e.textContent = t; e.hidden = !t; } if (t) inp.dataset.halt = String(Date.now() + ms); else delete inp.dataset.halt; inp.title = t; };
+        inp._weg = () => { delete inp.dataset.ok; inp.classList.remove("bad"); hinweis("", 0); };
         const commit = () => {
           const v = parseFloat(String(inp.value).replace(",", "."));
-          if (isNaN(v)) { inp.classList.add("bad"); inp.title = "keine Zahl"; return; }
+          if (isNaN(v)) { inp.classList.add("bad"); hinweis("keine Zahl", 8e3); return; }
           const s = this._hass.states[r.entity];
-          if (s && String(v) === String(parseFloat(s.state))) return;
+          if (s && String(v) === String(parseFloat(s.state))) { inp._weg(); return; }
           const alt = s ? parseFloat(s.state) : NaN;
-          if (!isNaN(alt) && v < alt && inp.dataset.ok !== String(v)) { inp.dataset.ok = String(v); inp.classList.add("bad"); inp.title = `kleiner als bisher (${alt}) – Zählertausch? Zum Übernehmen nochmal Enter`; return; }
-          delete inp.dataset.ok;
-          inp.classList.remove("bad", "ok");
+          if (!isNaN(alt) && v < alt && inp.dataset.ok !== String(v)) { inp.dataset.ok = String(v); inp.classList.add("bad"); hinweis(`kleiner als bisher (${fmt(alt, decOf(s.attributes.step))}) – Zählertausch? Zum Übernehmen nochmal Enter`, 30e3); return; }
+          inp._weg(); inp.classList.remove("ok");
           this._hass.callService("input_number", "set_value", { entity_id: r.entity, value: v })
             .then(() => { inp.classList.add("ok"); inp.title = "übernommen"; setTimeout(() => inp.classList.remove("ok"), 2000); })
-            .catch((e) => { inp.classList.add("bad"); inp.title = e.message || String(e); });
+            .catch((e) => { inp.classList.add("bad"); hinweis(`nicht übernommen: ${e.message || e}`, 15e3); });
         };
         inp.addEventListener("change", commit);
-        inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { if (inp.dataset.ok) commit(); inp.blur(); } });
+        inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { const nochmal = !!inp.dataset.ok; if (nochmal) commit(); inp.blur(); if (!nochmal && inp.dataset.ok) setTimeout(() => inp.focus(), 0); } });
         inp.addEventListener("click", (e) => e.stopPropagation());
       });
       this._built = true;
@@ -7269,12 +7459,14 @@ class ZEingabe {
       const inp = box.querySelector(`input[data-i="${i}"]`);
       if (inp) {
         const u = box.querySelector(`[data-u="${i}"]`);
-        if (u) u.textContent = s ? s.attributes.unit_of_measurement || "" : "";
+        const ut = s ? s.attributes.unit_of_measurement || "" : ""; if (u && u.textContent !== ut) u.textContent = ut;
+        if (inp !== focused && inp.dataset.halt) { if (Date.now() < Number(inp.dataset.halt)) return; inp._weg(); }
         if (inp !== focused) inp.value = s && !isNaN(parseFloat(s.state)) ? parseFloat(s.state).toFixed(decOf(s.attributes.step)) : "";
         return;
       }
       const vEl = box.querySelector(`[data-v="${i}"]`);
       if (!vEl) return;
+      guardHTML(vEl);
       if (!s || s.state === "unavailable" || s.state === "unknown") { vEl.innerHTML = "–"; return; }
       const v = parseFloat(s.state), u = s.attributes.unit_of_measurement || "";
       const d = r.decimals != null ? Number(r.decimals) : s.attributes.step != null ? decOf(s.attributes.step) : Math.min(3, (String(s.state).split(".")[1] || "").length);
@@ -7300,6 +7492,7 @@ const LIST = [
     () => ({ type: "zaehler-eingabe", name: "Ablesung eintragen", icon: "mdi:counter", rows: [] })],
 ];
 for (const [type, K, label, fields, blank] of LIST) { REG.modules[type] = K; REG.editors[type] = { label, fields, blank }; }
+REG.ent["zaehler-eingabe"] = ["entity"];   /* v1.3.4: Entitaets-Auswahl je Zeile */
 REG.req = REG.req || {};
 REG.req["zaehler-eingabe"] = ["rows"];
 REG.ver = (REG.ver || 0) + 1;
@@ -7353,7 +7546,7 @@ const STYLE = `
 
 class HeizKurve {
   constructor(c, el) {
-    this._c = { ...DEF, ...(c || {}) };
+    this._c = REG.util.grenzen({ ...DEF, ...(c || {}) }, { tage: [1, 120, 14], fenster_min: [5, 1440, 30], norm_aussen: [-40, 5, -10], wp_gut: [30, 80, 55], wp_grenz: [30, 90, 65] });
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${STYLE}</style><div class="box"><div class="sub">Lade Historie…</div></div>`;
@@ -7366,6 +7559,7 @@ class HeizKurve {
     this._hass = h;
     if (!this._iv) this._iv = setInterval(() => this._load(), 15 * 60e3);
     if (!this._pts && !this._busy && !this._tried) { this._tried = true; this._load(); }
+    else if (this._err && !this._busy && Date.now() - (this._errAt || 0) > 60e3) this._load();   /* v1.3.4: nach einem Fehler schon nach 1 min statt 15 min */
     const r = h.states[this._c.roh], a = r ? r.attributes : {}, au = h.states[this._c.aussen];
     const sig = [a.neigung, a.niveau, a.raum_soll, a.raum_red, au && au.state].join("|");
     if (sig !== this._sig) { this._sig = sig; this._render(); }
@@ -7387,7 +7581,7 @@ class HeizKurve {
         end_time: new Date(end).toISOString(), entity_ids: [c.soll, c.aussen], minimal_response: true, no_attributes: true, significant_changes_only: false });
       this._pts = this._fenster(r[c.soll] || [], r[c.aussen] || [], start, end);
       this._err = null; this._stand = end;
-    } catch (e) { this._err = e.message || String(e); }
+    } catch (e) { this._err = e.message || String(e); this._errAt = Date.now(); }
     this._busy = false;
     this._render();
   }
@@ -7761,7 +7955,7 @@ class HeizSchema {
     if (brenner) gw.style.animationDuration = (3.2 - 2.4 * Math.min(1, Math.max(0, (le != null ? le : 30) / 100))).toFixed(2) + "s";
     const st = heizFlow ? "Heizkreis läuft" : ladung ? "Speicher wird geladen" : pumpe && vUnk ? "Pumpe läuft · Ventilstellung unbekannt" : brenner ? "Brenner an" : !phOk && has(c.pumpe) ? "Pumpenstatus unbekannt" : "Heizkreis steht";
     this._set("sub", [mood === "s" ? `Störung ${this._lastStc}` : null, st, zapfen ? "Zapfung erkannt (Kaltwasser fällt)" : null,
-      zirkEst ? "Zirkulation aus Temperatur geschätzt" : null].filter(Boolean).join(" · "));
+      zirkEst && has(c.zirkulation) ? "Zirkulation aus Temperatur geschätzt" : null].filter(Boolean).join(" · "));
   }
 }
 const EA = (name, label) => ({ name, label, selector: { entity: {} } });
@@ -7863,6 +8057,7 @@ const BASE_CSS = `
   .pills { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; }
   .pill { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:12px; font-size:12px; font-weight:600;
     background: rgba(var(--ea-krgb,255,255,255),0.45); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.45); white-space:nowrap; }
+  .pills .pill { white-space:normal; max-width:100%; box-sizing:border-box; overflow-wrap:anywhere; }   /* v1.3.4: lange Listen brechen um statt ueber die Karte zu ragen */
   .pill ha-icon { --mdc-icon-size:15px; }
   .pill.ok { color:#1b6b1b; } .pill.warn { color:#a35200; } .pill.bad { color:#a11a1a; background: rgba(255,205,205,0.6); } .pill.dry { color:#a35200; }
   .box { padding:8px 10px; display:flex; flex-direction:column; min-width:0; }
@@ -7942,7 +8137,7 @@ class KlHouse extends KlBase {
     .rooms > .tile { background: linear-gradient(160deg, color-mix(in srgb, var(--c) 42%, rgba(255,255,255,.55)), color-mix(in srgb, var(--c) 22%, rgba(255,255,255,.25))) !important;
       border-color: rgba(255,255,255,.55) !important; backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
     .tile .nm { display:flex; align-items:center; gap:4px; font-size:11px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .tile .nm ha-icon { --mdc-icon-size:14px; flex:none; color:var(--ea-akzent,#000080); }
+    .tile .nm ha-icon { --mdc-icon-size:14px; flex:none; color:var(--ea-akzent,#000080); } .tile .nm span { overflow:hidden; text-overflow:ellipsis; min-width:0; }
     .tile .t { font-size:20px; font-weight:800; line-height:1.15; } .tile .t small { font-size:11px; font-weight:600; opacity:.7; }
     .tile .h { font-size:11px; display:flex; align-items:center; gap:4px; }
     .tile .h i { width:7px; height:7px; border-radius:50%; display:inline-block; }
@@ -7972,6 +8167,7 @@ class KlHouse extends KlBase {
         <div class="issues pills" id="iss"></div>
         <div class="scale"><span>innen</span><span class="bar" style="background:linear-gradient(90deg,${IN.map((s) => s[1]).join(",")})"></span><span>14 – 28 °C</span>
         <span style="width:10px"></span><span>außen</span><span class="bar" style="background:linear-gradient(90deg,${OUT.map((s) => s[1]).join(",")})"></span><span>−10 – 35 °C</span></div>`;
+      ["house", "yard", "kpi", "iss"].forEach((x) => REG.util.guardHTML(this.$(x)));   /* v1.3.4: unveraendertes HTML nicht alle 5 s neu aufbauen */
       this._dirty = false;
     }
     const floors = (c.floors || []).map((fl) => ({ fl, rs: (fl.rooms || []).map((r) => roomInfo(h, r, fl, c)) }));
@@ -7983,7 +8179,7 @@ class KlHouse extends KlBase {
       const cls = x.na ? "na" : x.hum === "bad" || x.batLow ? "bad" : "";
       return `<div class="tile ${cls}" style="--c:${x.col}" data-e="${esc(x.r.temp)}" title="${esc(x.r.name)}: ${fmtN(x.t)} °C, ${fmtN(x.rh, 0)} % rF, Taupunkt ${fmtN(x.dp)} °C${x.bat != null ? `, Batterie ${fmtN(x.bat, 0)} %` : ""}">
         <div class="fl2">${flags.join("")}</div>
-        <div class="nm"><ha-icon icon="${esc(x.r.icon || "mdi:thermometer")}"></ha-icon>${esc(x.r.name)}</div>
+        <div class="nm"><ha-icon icon="${esc(x.r.icon || "mdi:thermometer")}"></ha-icon><span>${esc(x.r.name)}</span></div>
         <div class="t num">${fmtN(x.t)}<small> °C</small></div>
         ${isSet(x.r.hum) ? `<div class="h num">${x.out ? "" : `<i style="background:${HC[x.hum]}"></i>`}${fmtN(x.rh, 0)} %${x.dp != null ? ` · Tp ${fmtN(x.dp, 0)}°` : ""}</div>` : ""}</div>`;
     };
@@ -8036,6 +8232,7 @@ class KlHouse extends KlBase {
 /* ===================================================================== */
 /* klima-floors  (eine oder mehrere Etagen, auto-fit nebeneinander)       */
 /* ===================================================================== */
+const stdn = (fl, c) => Math.min(744, Math.max(1, Number(fl.hours || c.hours) || 24));
 class KlFloors extends KlBase {
   static get defaults() { return { min_width: 440, hours: 24, floors: FLOORS.map((fl) => ({ ...fl })), ...LIMITS }; }
   static get css() {
@@ -8064,10 +8261,10 @@ class KlFloors extends KlBase {
     .hv { display:flex; flex-direction:column; gap:3px; }
     .hv .hb { height:6px; border-radius:3px; background: var(--ea-tr,rgba(0,0,0,.08)); position:relative; overflow:hidden; }
     .hv .hb i { position:absolute; left:0; top:0; bottom:0; border-radius:3px; }
-    .hv .hl { display:flex; justify-content:space-between; font-size:11px; } .hv .hl b { font-size:13px; }
+    .hv .hl { display:flex; justify-content:space-between; gap:4px; font-size:11px; white-space:nowrap; } .hv .hl b { font-size:13px; }
     .bt { text-align:center; font-size:11px; line-height:1.1; } .bt ha-icon { --mdc-icon-size:18px; display:block; margin:0 auto; }
     @container (max-width: 520px) {
-      .row { grid-template-columns: 30px minmax(70px,1fr) 66px 80px 34px; } .sp { display:none; } .ic { width:28px; height:28px; }
+      .row { grid-template-columns: 30px minmax(70px,1fr) 66px 86px 34px; } .sp { display:none; } .ic { width:28px; height:28px; }
     }
     @container (max-width: 360px) { .row { grid-template-columns: minmax(70px,1fr) 62px 70px 30px; gap:6px; } .ic { display:none; } }
     `;
@@ -8081,8 +8278,8 @@ class KlFloors extends KlBase {
       this._dirty = false;
     }
     const byH = {};
-    for (const fl of fls) { const hrs = Number(fl.hours || c.hours) || 24; for (const r of fl.rooms || []) if (st(h, r.temp)) (byH[hrs] = byH[hrs] || new Set()).add(r.temp); }
-    if (Object.keys(byH).length && (!this._hist || Date.now() - (this._hAt || 0) > 15 * 60e3)) {
+    for (const fl of fls) { const hrs = stdn(fl, c); for (const r of fl.rooms || []) if (st(h, r.temp)) (byH[hrs] = byH[hrs] || new Set()).add(r.temp); }
+    if (Object.keys(byH).length && (!this._hist || Date.now() - (this._hAt || 0) > (Object.keys(this._hist).length ? 15 * 60e3 : 60e3))) {   /* v1.3.4: leere Antwort (HA startet) nach 1 min statt 15 min wiederholen */
       this._hAt = Date.now(); if (!this._hist) this._hist = {};
       this._load(async () => { const o = {}; for (const [hrs, ids] of Object.entries(byH)) Object.assign(o, await this._history([...ids], Number(hrs))); this._hist = o; });
     }
@@ -8092,9 +8289,10 @@ class KlFloors extends KlBase {
   _render() {
     const h = this._hass, c = this._config, hist = this._hist || {};
     (c.floors || []).forEach((fl, i) => {
-      const cfg = { ...c, ...fl }, hrs = Number(fl.hours || c.hours) || 24;
+      const cfg = { ...c, ...fl }, hrs = stdn(fl, c);
       const avgEl = this.shadowRoot.querySelector(`[data-a="${i}"]`), rowsEl = this.shadowRoot.querySelector(`[data-r="${i}"]`);
       if (!avgEl || !rowsEl) return;
+      REG.util.guardHTML(avgEl);
       const rs = (fl.rooms || []).map((r) => roomInfo(h, r, fl, cfg));
       const avg = (a) => (a.length ? a.reduce((s, x) => s + x, 0) / a.length : null);
       const at = avg(rs.filter((x) => x.t != null).map((x) => x.t)), ar = avg(rs.filter((x) => x.rh != null).map((x) => x.rh));
@@ -8104,7 +8302,7 @@ class KlFloors extends KlBase {
         const p = hist[x.r.temp];
         if (!p || p.length < 2) return { svg: `<svg viewBox="0 0 100 26"></svg>`, lo: null, hi: null, tr: null };
         const lo = Math.min(...p.map((q) => q.lo)), hi = Math.max(...p.map((q) => q.hi)), rg = Math.max(0.6, hi - lo);
-        const t0 = Date.now() - hrs * 3600e3, t1 = Date.now();
+        const t1 = Math.floor(Date.now() / 300e3) * 300e3, t0 = t1 - hrs * 3600e3;   /* v1.3.4: auf 5 min gerundet, sonst alle 5 s alle Zeilen neu */
         const pts = p.map((q) => [Math.max(0, ((q.t - t0) / (t1 - t0)) * 100), 24 - ((q.v - lo) / rg) * 22, q.t, q.s, q.b]);
         /* Luecken (nur Statistik-Stundenwerte): Abstand > 90 min trennt die Linie */
         const segs = []; let cur = [];
@@ -8114,7 +8312,7 @@ class KlFloors extends KlBase {
         const id = "g" + i + "_" + String(x.r.temp || "").replace(/[^a-z0-9]/gi, "");
         const fill = segs.filter((s) => s.length > 1).map((s) => `${ln(s)}L${s[s.length - 1][0].toFixed(1)},26L${s[0][0].toFixed(1)},26Z`).join("");
         const ref = p.filter((q) => q.t <= Date.now() - 3 * 3600e3 + 1800e3).pop();
-        const tr = ref && x.t != null ? x.t - ref.v : null;
+        const tr = ref && ref.t > Date.now() - 4.5 * 3600e3 && x.t != null ? x.t - ref.v : null;   /* v1.3.4: nach einer Luecke kein "in 3 h" gegen einen viel aelteren Wert */
         return { lo, hi, tr, svg: `<svg viewBox="0 0 100 26" preserveAspectRatio="none"><defs><linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1">
           <stop offset="0" stop-color="${x.col}" stop-opacity=".45"/><stop offset="1" stop-color="${x.col}" stop-opacity="0"/></linearGradient></defs>
           <path d="${fill}" fill="url(#${id})"/><path d="${segs.map(ln).join("")}" fill="none" stroke="${x.col}" stroke-width="1.8" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>` };
@@ -8170,7 +8368,7 @@ class KlAir extends KlBase {
   }
   update() {
     const h = this._hass, c = this._config;
-    if (this._dirty) { this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:window-open-variant"></ha-icon>${esc(c.name)}</div><div id="b"></div>`; this._dirty = false; }
+    if (this._dirty) { this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:window-open-variant"></ha-icon>${esc(c.name)}</div><div id="b"></div>`; REG.util.guardHTML(this.$("b")); this._dirty = false; }
     const ot = num(h, c.outdoor_temp), oh = num(h, c.outdoor_hum), oa = absH(ot, oh);
     const miss = [];
     const floors = (c.floors || []).filter((f) => !f.outdoor).map((fl) => ({ fl, rs: (fl.rooms || []).map((r) => roomInfo(h, r, fl, {})).filter((x) => { if (x.ah != null) return true; if (isSet(x.r.hum)) miss.push(x.r.name); return false; }) }));
@@ -8220,6 +8418,11 @@ const LIST = [
     f("min_rh", "Lüften empfehlen ab rF innen (%)", NUM(30, 100)), f("delta", "Mindest-Unterschied (g/m³)", NUM(0, 5, 0.1)),
     f("floors", "Etagen (YAML wie Haus, Außenbereiche werden ignoriert)", OBJ)]],
 ];
+/* v1.3.4: Felder, die eine Entitaet erwarten (Entitaets-Auswahl im Editor, auch in Listen) */
+Object.assign(REG.ent, {
+  "klima-house": ["bat", "hum", "outdoor_dew", "outdoor_hum", "outdoor_temp", "temp"],
+  "klima-floors": ["bat", "hum", "temp"],
+  "klima-air": ["bat", "hum", "outdoor_hum", "outdoor_temp", "temp"] });
 REG.req = REG.req || {};
 REG.req["klima-house"] = ["floors"]; REG.req["klima-floors"] = ["floors"]; REG.req["klima-air"] = ["floors", "outdoor_temp", "outdoor_hum"];
 for (const [type, K, label, fields] of LIST) {
@@ -8286,8 +8489,6 @@ const lineD = (segs) => segs.map((s) => (s.length > 1 ? smooth(s) : `M${s[0][0].
 const areaD = (segs, H) => segs.filter((s) => s.length > 1).map((s) => `${smooth(s)} L${s[s.length - 1][0].toFixed(1)},${H} L${s[0][0].toFixed(1)},${H} Z`).join(" ");
 
 /* Mondphase 0..1 (0 Neumond, 0.5 Vollmond) */
-const SYN = 29.530588853;
-const moonP = (d = new Date()) => { let p = ((d - Date.UTC(2000, 0, 6, 18, 14)) / 864e5 / SYN) % 1; return p < 0 ? p + 1 : p; };
 const moonName = (p) => p < 0.03 || p > 0.97 ? "Neumond" : p < 0.22 ? "Zunehmende Sichel" : p < 0.28 ? "Erstes Viertel"
   : p < 0.47 ? "Zunehmender Mond" : p < 0.53 ? "Vollmond" : p < 0.72 ? "Abnehmender Mond" : p < 0.78 ? "Letztes Viertel" : "Abnehmende Sichel";
 const moonSVG = (p, r) => {
@@ -8370,18 +8571,18 @@ const BASE_CSS = `
 class WxBase extends REG.util.GlassBase {
   static get baseCss() { return BASE_CSS; }
   _width() { return Math.max(260, this._w || this.el.clientWidth || 600); }
-  async _stats(ids, start, period, types, end) {
+  async _stats(ids, start, period, types, end, units) {
     return this._hass.callWS({
       type: "recorder/statistics_during_period",
       start_time: start.toISOString(), end_time: (end || new Date()).toISOString(),
-      statistic_ids: ids, period, types,
+      statistic_ids: ids, period, types, ...(units ? { units } : {}),
     });
   }
   /* periodisches Nachladen: key, maxAge ms, async loader -> setzt this[key] */
   _poll(key, maxAge, loader) {
     const st = (this._pl = this._pl || {});
     const s = st[key] || (st[key] = {});
-    if (s.loading || (s.at && Date.now() - s.at < maxAge)) return;
+    if (this._gone || s.loading || (s.at && Date.now() - s.at < (s.err ? Math.min(maxAge, 60e3) : maxAge))) return;   /* v1.3.4: nach einem Fehler schon nach 60 s neu versuchen */
     s.loading = true;
     loader().then((v) => { this[key] = v; s.err = null; }).catch((e) => { s.err = e.message || String(e); })
       .finally(() => { s.loading = false; s.at = Date.now(); this._update(true); });
@@ -8406,6 +8607,11 @@ class WxBase extends REG.util.GlassBase {
     hit.addEventListener("pointermove", move); hit.addEventListener("pointerdown", move); hit.addEventListener("pointerleave", leave);
   }
 }
+
+/* v1.3.4: Datenquelle aus der Wetter-Entitaet (vorher stand fest "met.no" da) */
+const quelle = (h, id) => { const a = (h.states[id] || {}).attributes || {}; return /met\.no/i.test(a.attribution || "") ? "met.no" : a.friendly_name || "Wetterdienst"; };
+/* Verlauf der letzten Stunden: Beginn auf 5 min gerundet, sonst waere das Bild bei jedem Durchlauf ein anderes (Animation springt, Tooltip weg) */
+const seit = (std) => Math.floor(Date.now() / 300e3) * 300e3 - std * 3600e3;
 
 /* ======================= wx-now: Aktuelles Wetter ======================= */
 class WxNow extends WxBase {
@@ -8470,7 +8676,7 @@ class WxNow extends WxBase {
     if (t != null) { mins.push(t); maxs.push(t); }
     const tmin = mins.length ? Math.min(...mins) : null, tmax = maxs.length ? Math.max(...maxs) : null;
     const hAgo = hist.filter((r) => ts(r.start) <= Date.now() - 3600e3).pop();
-    const dT = hAgo && t != null && hAgo.mean != null ? t - hAgo.mean : null;
+    const dT = hAgo && ts(hAgo.start) > Date.now() - 1.5 * 3600e3 && t != null && hAgo.mean != null ? t - hAgo.mean : null;
     const cond = this._cond();
     const condTxt = cond ? COND[cond.replace("-night", "")] || cond : "–";
     const compact = this._compact();
@@ -8478,7 +8684,7 @@ class WxNow extends WxBase {
     const good = hist.filter((r) => r.mean != null);
     let spark = "";
     if (good.length > 2) {
-      const W = 300, H = 64, t0 = Date.now() - 24 * 3600e3, vals = good.map((r) => r.mean), mn = Math.min(...vals) - 0.5, mx = Math.max(...vals) + 0.5;
+      const W = 300, H = 64, t0 = seit(24), vals = good.map((r) => r.mean), mn = Math.min(...vals) - 0.5, mx = Math.max(...vals) + 0.5;
       const pts = good.map((r) => [((ts(r.start) - t0) / (24 * 3600e3)) * W, H - 4 - ((r.mean - mn) / (mx - mn)) * (H - 14), ts(r.start)]);
       const segs = split(pts, 11 * 60e3);
       spark = `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">
@@ -8505,7 +8711,7 @@ class WxNow extends WxBase {
       isSet(c.pressure) ? tile("mdi:gauge", "Luftdruck", fmtN(hpa(h, c.pressure), 0), "hPa", !isSet(c.press_trend) ? "" : pt == null ? "– hPa / 3 h" : `${pt > 0.3 ? "↗" : pt < -0.3 ? "↘" : "→"} ${pt > 0 ? "+" : ""}${fmtN(pt, 1)} hPa / 3 h`) : "",
       isSet(c.wind) ? tile("mdi:weather-windy", "Wind", fmtN(kmh(h, c.wind), 0), "km/h", ws) : "",
       isSet(c.rain_today) ? tile("mdi:weather-rainy", "Regen heute", fmtN(num(h, c.rain_today), 1), "mm", !isSet(c.rain_rate) ? "" : num(h, c.rain_rate) == null ? "aktuell –" : num(h, c.rain_rate) > 0 ? `aktuell ${fmtN(num(h, c.rain_rate), 1)} mm/h` : "trocken") : "",
-      isSet(c.weather) ? tile("mdi:weather-cloudy", "Bewölkung", fmtN((h.states[c.weather] || { attributes: {} }).attributes.cloud_coverage, 0), "%", "laut met.no") : "",
+      isSet(c.weather) ? tile("mdi:weather-cloudy", "Bewölkung", fmtN((h.states[c.weather] || { attributes: {} }).attributes.cloud_coverage, 0), "%", esc("laut " + quelle(h, c.weather))) : "",
       isSet(c.max_gust) ? tile("mdi:weather-windy-variant", "Max. Böe heute", fmtN(kmh(h, c.max_gust), 0), "km/h") : "",
       isSet(c.rain_24h) ? tile("mdi:water-outline", "Regen 24 h", fmtN(num(h, c.rain_24h), 1), "mm", isSet(c.vpd) ? `Dampfdruckdefizit ${fmtN(num(h, c.vpd), 1)} hPa` : "") : "",
       isSet(c.uv) ? tile("mdi:weather-sunny-alert", "UV-Index", fmtN(uvN, 0), "", uvN == null ? "" : UVT[Math.min(11, Math.round(uvN))]) : "",
@@ -8537,6 +8743,7 @@ class WxNow extends WxBase {
 
 /* ======================= wx-forecast: Vorhersage ======================= */
 class WxForecast extends WxBase {
+  static get grenzen() { return { hours: [1, 240, 24], days: [0, 16, 0] }; }
   static get defaults() { return { weather: "", hours: 24, days: 0, sun: "sun.sun" }; }
   static get throttle() { return 60000; }
   static get css() {
@@ -8555,6 +8762,7 @@ class WxForecast extends WxBase {
   }
   onDisconnect() { for (const k of ["_unH", "_unD"]) { if (this[k]) { this[k].then((u) => u && u()).catch(() => {}); this[k] = null; } } }
   _sub() {
+    if (this._gone) return;
     const c = this._config, conn = this._hass.connection;
     if (!c.weather) { this._err = "keine Wetter-Entität eingestellt"; return; }
     if (this._retryAt && Date.now() < this._retryAt) return;   /* nach Fehler 60 s Pause, dann neuer Versuch */
@@ -8573,7 +8781,7 @@ class WxForecast extends WxBase {
       const mins = d.getHours() * 60 + d.getMinutes(), rm = r.getHours() * 60 + r.getMinutes(), sm = s.getHours() * 60 + s.getMinutes();
       return mins < rm || mins >= sm;
     };
-    const FH = this._fh.filter((f) => f && isFinite(f.temperature));   /* Eintraege ohne Temperatur nicht zeichnen */
+    const FH = this._fh.filter((f) => f && f.temperature != null && isFinite(f.temperature));   /* Eintraege ohne Temperatur nicht zeichnen */
     const nH = Math.max(0, Math.min(FH.length, compact ? Math.min(12, c.hours) : c.hours));
     if (!nH) { this.box.innerHTML = `<div class="err">Vorhersage: keine Daten</div>`; return; }
     const H = FH.slice(0, nH);
@@ -8584,7 +8792,7 @@ class WxForecast extends WxBase {
     const Y = (t) => 50 + (1 - (t - tmn) / Math.max(1, tmx - tmn)) * 52;
     const pts = H.map((f, i) => [X(i), Y(f.temperature)]);
     const d = smooth(pts);
-    const step = compact ? 2 : nH > 16 ? 3 : 2;
+    const step = Math.max(compact ? 2 : nH > 16 ? 3 : 2, Math.ceil((30 * nH) / pw));   /* v1.3.4: bei vielen Stunden ueberlappten Symbole und Zeiten */
     let g = `<defs><linearGradient id="gft" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${C.warm}" stop-opacity=".28"/><stop offset="1" stop-color="${C.warm}" stop-opacity="0"/></linearGradient></defs>`;
     g += `<path d="${d} L${pts[pts.length - 1][0]},118 L${pts[0][0]},118 Z" fill="url(#gft)"/><path d="${d}" fill="none" stroke="${C.warm}" stroke-width="2.2"/>`;
     H.forEach((f, i) => {
@@ -8605,9 +8813,9 @@ class WxForecast extends WxBase {
 
     let days = "";
     if (c.days > 0 && this._fd && this._fd.length) {
-      const D = this._fd.filter((f) => f && isFinite(f.temperature)).slice(0, c.days);
+      const D = this._fd.filter((f) => f && f.temperature != null && isFinite(f.temperature)).slice(0, c.days);
       const lo = Math.min(...D.map((f) => f.templow ?? f.temperature)), hi = Math.max(...D.map((f) => f.temperature));
-      const today = new Date().toDateString(), tom = new Date(Date.now() + 864e5).toDateString();
+      const today = new Date().toDateString(), tm = new Date(); tm.setDate(tm.getDate() + 1); const tom = tm.toDateString();
       days = `<div class="inner days">` + D.map((f) => {
         const dt = new Date(f.datetime), tl = f.templow ?? null, th = f.temperature;
         const a = (((tl ?? th) - lo) / Math.max(1, hi - lo)) * 100, b = ((th - lo) / Math.max(1, hi - lo)) * 100;
@@ -8623,7 +8831,7 @@ class WxForecast extends WxBase {
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:calendar-clock"></ha-icon>Vorhersage</div>
       <div class="wrap"><svg viewBox="0 0 ${W} ${HH}" width="100%">${g}</svg></div>
       ${days}
-      <div class="sub">Balken: Regenwahrscheinlichkeit · Quelle met.no</div>`;
+      <div class="sub">Balken: Regenwahrscheinlichkeit · Quelle ${esc(quelle(this._hass, c.weather))}</div>`;
   }
 }
 
@@ -8714,8 +8922,10 @@ class WxBaro extends WxBase {
     `;
   }
   update() {
-    const h = this._hass, c = this._config, vmin = Number(c.min), vmax = Number(c.max);
-    this._poll("_h48", 30 * 60e3, async () => (await this._stats([c.pressure], new Date(Date.now() - 48 * 3600e3), "hour", ["mean"]))[c.pressure] || []);
+    const h = this._hass, c = this._config; let vmin = Number(c.min), vmax = Number(c.max);
+    /* v1.3.3: Skala unbrauchbar (min = max, min > max, keine Zahl) -> Standard 960–1060 statt NaN im Bild (Zeiger und Striche fehlten) */
+    if (!(Number.isFinite(vmin) && Number.isFinite(vmax) && vmax > vmin)) { vmin = 960; vmax = 1060; }
+    this._poll("_h48", 30 * 60e3, async () => (await this._stats([c.pressure], new Date(Date.now() - 48 * 3600e3), "hour", ["mean"], null, { pressure: "hPa" }))[c.pressure] || []);
     const p = hpa(h, c.pressure), t3 = num(h, c.t3), t24 = num(h, c.t24);
     const cx = 100, cy = 100, R = 80, A0 = 150, SW = 240;
     const ang = (v) => A0 + ((Math.max(vmin, Math.min(vmax, v)) - vmin) / (vmax - vmin)) * SW;
@@ -8728,7 +8938,7 @@ class WxBaro extends WxBase {
       const m = pt(ang((a + b) / 2), R - 20);
       g += `<text x="${m[0].toFixed(1)}" y="${(m[1] + 3).toFixed(1)}" text-anchor="middle" style="font-size:8.5px;font-weight:700;fill:${col}">${nm}</text>`;
     });
-    for (let v = vmin; v <= vmax; v += 5) {
+    for (let v = vmin, n = 0; v <= vmax && n < 400; v += 5, n++) {   /* v1.3.3: höchstens 400 Striche (Skala versehentlich riesig) */
       const big = v % 20 === 0, p1 = pt(ang(v), R + 5), p2 = pt(ang(v), R + (big ? 11 : 8));
       g += `<line x1="${p1[0]}" y1="${p1[1]}" x2="${p2[0]}" y2="${p2[1]}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${big ? 0.7 : 0.35}"/>`;
       if (big) { const q = pt(ang(v), R + 20); g += `<text x="${q[0].toFixed(1)}" y="${(q[1] + 3).toFixed(1)}" text-anchor="middle" style="font-size:8.5px">${v}</text>`; }
@@ -8741,7 +8951,7 @@ class WxBaro extends WxBase {
     const good = (this._h48 || []).filter((r) => r.mean != null);
     let spark = "";
     if (good.length > 2) {
-      const W = 300, H = 44, t0 = Date.now() - 48 * 3600e3, vals = good.map((r) => r.mean), mn = Math.min(...vals) - 0.5, mx = Math.max(...vals) + 0.5;
+      const W = 300, H = 44, t0 = seit(48), vals = good.map((r) => r.mean), mn = Math.min(...vals) - 0.5, mx = Math.max(...vals) + 0.5;
       const pts = good.map((r) => [((ts(r.start) - t0) / (48 * 3600e3)) * W, H - 4 - ((r.mean - mn) / (mx - mn)) * (H - 8), ts(r.start)]);
       spark = `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none"><path d="${lineD(split(pts, 90 * 60e3))}" fill="none" stroke="${C.press}" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>
         <div class="kl" style="display:flex;justify-content:space-between"><span>vor 48 h · ${fmtN(mn + 0.5, 0)}–${fmtN(mx - 0.5, 0)} hPa</span><span>jetzt</span></div>`;
@@ -8762,6 +8972,7 @@ class WxBaro extends WxBase {
 
 /* ======================= wx-rain: Niederschlag ======================= */
 class WxRain extends WxBase {
+  static get grenzen() { return { days: [2, 92, 14] }; }
   static get defaults() {
     return { rate: "", hourly: "", daily: "", event: "",
       weekly: "", monthly: "", yearly: "", days: 14 };
@@ -8789,10 +9000,10 @@ class WxRain extends WxBase {
       const vals = Array.from({ length: nd }, (_, i) => {
         const d = new Date(start); d.setDate(d.getDate() + i);
         if (i === nd - 1) return [d, num(h, c.daily)];
-        const r = rows.find((x) => new Date(ts(x.start)).toDateString() === d.toDateString());
+        const r = rows.find((x) => new Date(ts(x.start) + 12 * 3600e3).toDateString() === d.toDateString());   /* v1.3.4: Tagesmitte – Browser in anderer Zeitzone als HA */
         return [d, r && r.change != null ? Math.max(0, r.change) : null];
       });
-      const W = this._width(), H = 92, pB = 16, mx = Math.max(2, ...vals.map((v) => v[1] || 0)), step = W / nd, bw = step * 0.62;
+      const W = this._width(), H = 92, pB = 16, mx = Math.max(2, ...vals.map((v) => v[1] || 0)), step = W / nd, bw = step * 0.62, jede = Math.max(2, Math.ceil(28 / step));
       let g = "";
       vals.forEach(([d, v], i) => {
         const x = i * step + (step - bw) / 2, lab = `${DOW[d.getDay()]} ${d.getDate()}.${d.getMonth() + 1}.`;
@@ -8801,9 +9012,10 @@ class WxRain extends WxBase {
         } else {
           const bh = (v / mx) * (H - pB - 14);
           g += `<rect x="${x.toFixed(1)}" y="${(H - pB - Math.max(bh, v > 0 ? 2 : 1)).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(bh, v > 0 ? 2 : 1).toFixed(1)}" rx="2" fill="${v > 0 ? C.rain : "rgba(0,0,0,.12)"}" fill-opacity="${i === nd - 1 ? 0.55 : 0.85}"><title>${lab}: ${fmtN(v, 1)} mm</title></rect>`;
-          if (v >= 0.5) g += `<text x="${(x + bw / 2).toFixed(1)}" y="${(H - pB - bh - 3).toFixed(1)}" text-anchor="middle" style="font-size:9px">${fmtN(v, v < 10 ? 1 : 0)}</text>`;
+          if (v >= 0.5 && step >= 15) g += `<text x="${(x + bw / 2).toFixed(1)}" y="${(H - pB - bh - 3).toFixed(1)}" text-anchor="middle" style="font-size:9px">${fmtN(v, v < 10 ? 1 : 0)}</text>`;
         }
-        if (i % 2 === (nd - 1) % 2) g += `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 3}" text-anchor="middle" style="font-size:9.5px;opacity:.75">${i === nd - 1 ? "Heute" : d.getDate() + "."}</text>`;
+        const rand = i === nd - 1 && step < 28;   /* v1.3.4: „Heute“ stand halb ausserhalb */
+        if ((nd - 1 - i) % jede === 0) g += `<text x="${rand ? W : (x + bw / 2).toFixed(1)}" y="${H - 3}" text-anchor="${rand ? "end" : "middle"}" style="font-size:9.5px;opacity:.75">${i === nd - 1 ? "Heute" : d.getDate() + "."}</text>`;
       });
       bars = `<div class="kl" style="margin-top:10px">Letzte ${nd} Tage (mm)</div><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg>`;
       let k = vals.length - 1; while (k >= 0 && vals[k][1] != null && vals[k][1] < 0.2) k--;
@@ -8854,10 +9066,9 @@ class WxLight extends WxBase {
       sunTxt = `<div class="row"><span class="kl">☀ Aufgang</span><b class="num">${hhmm(r)}</b></div><div class="row"><span class="kl">☀ Untergang</span><b class="num">${hhmm(st)}</b></div>
         <div class="row"><span class="kl">Sonnenhöhe</span><b class="num">${fmtN(s.attributes.elevation, 0)}°</b></div>`;
     }
-    const p = moonP(), ill = Math.round(((1 - Math.cos(2 * Math.PI * p)) / 2) * 100);
-    const dFull = (((0.5 - p) % 1) + 1) % 1 * SYN, dNew = ((1 - p) % 1) * SYN;
-    const fmtD = (d) => new Date(Date.now() + d * 864e5).toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" });
-    const vals = (this._rad || []).filter((r) => r.mean != null);
+    const mo = REG.util.mond(), p = mo.p, ill = Math.round(((1 - Math.cos(2 * Math.PI * p)) / 2) * 100);
+    const fmtD = (d) => d.toLocaleDateString("de-DE", { weekday: "short", day: "numeric", month: "numeric" });
+    const vals = (this._rad || []).filter((r) => r.mean != null && ts(r.start) >= midnight().getTime());
     let spark = "";
     if (vals.length > 2) {
       const W = 300, H = 46, m0 = midnight().getTime(), mx = Math.max(100, ...vals.map((r) => r.mean));
@@ -8882,13 +9093,14 @@ class WxLight extends WxBase {
       <div class="inner box moon">
         <svg viewBox="-36 -36 72 72" width="70" height="70"><circle r="34" fill="#c9d6f5" fill-opacity=".25"/>${moonSVG(p, 26)}</svg>
         <div><b>${moonName(p)}</b><div class="kl">${ill} % beleuchtet</div>
-          <div class="kl" style="margin-top:4px">Vollmond ${fmtD(dFull)} · Neumond ${fmtD(dNew)}</div></div>
+          <div class="kl" style="margin-top:4px">Vollmond ${fmtD(mo.voll)} · Neumond ${fmtD(mo.neu)}</div></div>
       </div>`;
   }
 }
 
 /* ======================= wx-tide: Gezeiten ======================= */
 class WxTide extends WxBase {
+  static get grenzen() { return { back_h: [0, 72, 6], fwd_h: [1, 72, 18] }; }
   static get defaults() {
     const b = "";
     return { name: "Pegelstation", hw_t: "", hw_v: "", nw_t: "", nw_v: "", mhw: "", mnw: "", hw_dev: "", nw_dev: "", from: "", back_h: 6, fwd_h: 18 };
@@ -8924,7 +9136,7 @@ class WxTide extends WxBase {
     };
     const now = Date.now(), t0 = now - c.back_h * 3600e3, t1 = now + c.fwd_h * 3600e3;
     const W = this._width(), H = this._compact() ? 150 : 170, pT = 26, pB = 20;
-    const lo = Math.min(mnw, nwV) - 40, hi = Math.max(mhw, hwV) + 40;
+    const lo = Math.min(mnw, nwV, mhw, hwV) - 40, hi = Math.max(mhw, hwV, mnw, nwV) + 40, cm = (v) => fmtN(v, v % 1 ? 1 : 0);   /* v1.3.4: Komma statt Punkt */
     const X = (t) => ((t - t0) / (t1 - t0)) * W, Y = (v) => pT + (1 - (v - lo) / (hi - lo)) * (H - pT - pB);
     const pts = []; for (let t = t0; t <= t1; t += 15 * 60e3) { const lv = level(t); if (lv != null) pts.push([X(t), Y(lv)]); }
     const cur = level(now);
@@ -8933,7 +9145,7 @@ class WxTide extends WxBase {
     const rising = level(now + 10 * 60e3) > cur;
     let g = `<defs><linearGradient id="gtd" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${C.tide}" stop-opacity=".55"/><stop offset="1" stop-color="${C.tide}" stop-opacity=".08"/></linearGradient>
       <clipPath id="ctd"><path d="${d} L${W},${H} L0,${H} Z"/></clipPath></defs>`;
-    [[mhw, isSet(c.mhw) && num(h, c.mhw) != null], [mnw, isSet(c.mnw) && num(h, c.mnw) != null]].forEach(([v, on], i) => { if (!on) return; g += `<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity=".15" stroke-dasharray="4 4"/><text x="${W - 2}" y="${Y(v) - 3}" text-anchor="end" style="font-size:9px;opacity:.55">Ø ${i ? "NW" : "HW"} ${v}</text>`; });
+    [[mhw, isSet(c.mhw) && num(h, c.mhw) != null], [mnw, isSet(c.mnw) && num(h, c.mnw) != null]].forEach(([v, on], i) => { if (!on) return; g += `<line x1="0" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity=".15" stroke-dasharray="4 4"/><text x="${W - 2}" y="${Y(v) - 3}" text-anchor="end" style="font-size:9px;opacity:.55">Ø ${i ? "NW" : "HW"} ${cm(v)}</text>`; });
     g += `<path d="${d} L${W},${H - pB} L0,${H - pB} Z" fill="url(#gtd)"/>`;
     g += `<g clip-path="url(#ctd)"><path class="wave" d="${Array.from({ length: Math.ceil(W / 40) + 3 }, (_, i) => `M${i * 40 - 40},${Y(cur) + 2} q10,-4 20,0 t20,0`).join(" ")}" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="1.5"/></g>`;
     g += `<path d="${d}" fill="none" stroke="${C.tide}" stroke-width="2.4"/>`;
@@ -8944,22 +9156,23 @@ class WxTide extends WxBase {
     ev.filter((e) => e.t > t0 + 20 * 60e3 && e.t < t1 - 20 * 60e3).forEach((e) => {
       const x = X(e.t), y = Y(e.v);
       g += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="3" fill="${e.hi ? C.tide : "#fff"}" stroke="${C.tide}" stroke-width="1.5"/>`;
-      g += `<text x="${x.toFixed(1)}" y="${(e.hi ? y - 8 : y + 15).toFixed(1)}" text-anchor="middle" style="font-size:10px;font-weight:${e.real ? 700 : 400};opacity:${e.real ? 1 : 0.6}">${e.hi ? "HW" : "NW"} ${hhmm(new Date(e.t))}${e.real ? " · " + e.v : ""}</text>`;
+      const lw = e.real ? 46 : 26;   /* v1.3.4: Beschriftung am Rand nicht abschneiden */
+      g += `<text x="${Math.max(lw, Math.min(W - lw, x)).toFixed(1)}" y="${(e.hi ? y - 8 : y + 15).toFixed(1)}" text-anchor="middle" style="font-size:10px;font-weight:${e.real ? 700 : 400};opacity:${e.real ? 1 : 0.6}">${e.hi ? "HW" : "NW"} ${hhmm(new Date(e.t))}${e.real ? " · " + cm(e.v) : ""}</text>`;
     });
     g += `<line x1="${X(now)}" x2="${X(now)}" y1="${pT - 6}" y2="${H - pB}" style="stroke:var(--ea-akzent,#000080)" stroke-opacity=".5" stroke-dasharray="3 3"/>`;
     g += `<circle class="dot" cx="${X(now)}" cy="${Y(cur)}" r="9" fill="${C.tide}" fill-opacity=".35"/><circle cx="${X(now)}" cy="${Y(cur)}" r="4.5" fill="#fff" style="stroke:var(--ea-akzent,#000080)" stroke-width="2"/>`;
     const nxt = ev.find((e) => e.t > now);
     const tile = (l, v, s) => `<div class="inner tile"><span class="kl">${l}</span><span class="kv num">${v}</span><span class="kl">${s}</span></div>`;
-    const dev = (v) => (v == null ? "" : `${v > 0 ? "+" : ""}${v} cm zum Ø`);
+    const dev = (v) => (v == null ? "" : `${v > 0 ? "+" : ""}${cm(v)} cm zum Ø`);
     const from = Date.parse(str(h, c.from));
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:waves"></ha-icon>Gezeiten${c.name ? " · " + esc(c.name) : ""}</div>
       <div class="state"><b style="color:${C.tide}">${rising ? "↗ Flut – steigend" : "↘ Ebbe – fallend"}</b><span class="kl num">ca. ${fmtN(cur, 0)} cm · ${nxt ? (nxt.hi ? "Hochwasser" : "Niedrigwasser") + " in " + hm((nxt.t - now) / 60e3) + " h" : ""}</span></div>
       <div class="wrap"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg></div>
       <div class="tiles">
-        ${tile("Hochwasser", hhmm(new Date(hwT)), [`${hwV} cm`, isSet(c.hw_dev) ? dev(num(h, c.hw_dev)) || "– zum Ø" : ""].filter(Boolean).join(" · "))}
-        ${tile("Niedrigwasser", hhmm(new Date(nwT)), [`${nwV} cm`, isSet(c.nw_dev) ? dev(num(h, c.nw_dev)) || "– zum Ø" : ""].filter(Boolean).join(" · "))}
-        ${isSet(c.mhw) ? tile("Ø Hochwasser", num(h, c.mhw) == null ? "–" : mhw + " cm", "mittel") : ""}
-        ${isSet(c.mnw) ? tile("Ø Niedrigwasser", num(h, c.mnw) == null ? "–" : mnw + " cm", "mittel") : ""}
+        ${tile("Hochwasser", hhmm(new Date(hwT)), [`${cm(hwV)} cm`, isSet(c.hw_dev) ? dev(num(h, c.hw_dev)) || "– zum Ø" : ""].filter(Boolean).join(" · "))}
+        ${tile("Niedrigwasser", hhmm(new Date(nwT)), [`${cm(nwV)} cm`, isSet(c.nw_dev) ? dev(num(h, c.nw_dev)) || "– zum Ø" : ""].filter(Boolean).join(" · "))}
+        ${isSet(c.mhw) ? tile("Ø Hochwasser", num(h, c.mhw) == null ? "–" : cm(mhw) + " cm", "mittel") : ""}
+        ${isSet(c.mnw) ? tile("Ø Niedrigwasser", num(h, c.mnw) == null ? "–" : cm(mnw) + " cm", "mittel") : ""}
       </div>
       <div class="sub">Fett: BSH-Prognose${isNaN(from) ? "" : " vom " + new Date(from).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} · übrige Punkte aus Mittelwerten (12,42-h-Zyklus) geschätzt</div>`;
   }
@@ -9003,7 +9216,7 @@ class WxClimate extends WxBase {
       ${on.rh ? `<div class="r"><span class="kl">abs. Feuchte</span><b class="num">${fmtN(ah, 1)} g/m³</b></div>` : ""}</div>`;
     let chart = "";
     if (this._hist) {
-      const n = 288, t0 = Date.now() - 24 * 3600e3, bms = 300e3;
+      const n = 288, t0 = seit(24), bms = 300e3;
       const arr = (id) => { const o = new Array(n).fill(null); for (const r of this._hist[id] || []) { const i = Math.round((ts(r.start) - t0) / bms); if (i >= 0 && i < n && r.mean != null) o[i] = r.mean; } return o; };
       /* v1.2.0: Legende klickbar – Außen/Innen einzeln ausblendbar, Skala neu */
       const L = REG.util.leg; L.init(this, c, ["Außen", "Innen"]); const vA = !L.aus(this, 0), vB = !L.aus(this, 1);
@@ -9014,8 +9227,8 @@ class WxClimate extends WxBase {
         let mn = Math.floor(Math.min(...all) - 1), mx = Math.ceil(Math.max(...all) + 1);
         const X = (i) => pL + (i / (n - 1)) * pw, Y = (v) => pT + ((mx - v) / (mx - mn)) * ph;
         let g = "";
-        const stp = mx - mn > 16 ? 5 : mx - mn > 8 ? 2 : 1;
-        for (let v = Math.ceil(mn / stp) * stp; v <= mx; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity=".08"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${v}°</text>`;
+        const stp = REG.util.stufe(mx - mn > 16 ? 5 : mx - mn > 8 ? 2 : 1, mx - mn);
+        for (const v of REG.util.achse(Math.ceil(mn / stp) * stp, mx, stp)) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity=".08"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${v}°</text>`;
         for (let t = Math.ceil(t0 / 3600e3) * 3600e3; t < t0 + 24 * 3600e3; t += 3600e3) { const d = new Date(t); if (d.getHours() % (this._compact() ? 6 : 3)) continue; const i = (t - t0) / bms; g += `<text x="${X(i).toFixed(1)}" y="${H - 4}" text-anchor="middle" style="font-size:10px;opacity:.7">${String(d.getHours()).padStart(2, "0")}:00</text>`; }
         /* Luecken: aufeinanderfolgende Indizes bilden ein Segment, null trennt */
         const line = (a) => lineD(split(a.map((v, i) => (v == null ? null : [X(i), Y(v), i])).filter(Boolean), 2));
@@ -9047,9 +9260,10 @@ const LBL = {
   back_h: "Stunden zurück", fwd_h: "Stunden voraus", out_t: "Außen: Temperatur", out_h: "Außen: Feuchte", out_d: "Außen: Taupunkt",
   in_t: "Innen: Temperatur", in_h: "Innen: Feuchte", in_d: "Innen: Taupunkt",
 };
+/* v1.3.4: alle Textfelder ausser dem Namen erwarten eine Entitaet (leere Vorgabe ergab ein Textfeld) */
 const fieldsOf = (K) => Object.entries(K.defaults).map(([k, v]) => ({
   name: k, label: LBL[k] || k,
-  selector: typeof v === "number" ? { number: { mode: "box", step: "any" } } : /^[a-z_]+\.[a-z0-9_]+$/.test(v) ? { entity: {} } : { text: {} },
+  selector: typeof v === "number" ? { number: { mode: "box", step: "any" } } : k !== "name" || /^[a-z_]+\.[a-z0-9_]+$/.test(v) ? { entity: {} } : { text: {} },
 }));
 const LIST = [
   ["wx-now", WxNow, "Wetter: Jetzt"], ["wx-forecast", WxForecast, "Wetter: Vorhersage"], ["wx-wind", WxWind, "Wetter: Wind"],
@@ -9116,7 +9330,7 @@ function slotNow(plan) {
   return null;
 }
 const series = (c, field) => [{ name: "Filter", id: field === "w" ? c.filter_w : c.filter_e, color: FILTER_COLOR },
-  ...heaters(c).map((x) => ({ name: x.name, id: x[field], color: x.color }))].filter((s) => s.id);
+  ...heaters(c).map((x, i) => ({ name: x.name, id: x[field], color: REG.util.farbe(x.color, i + 1) }))].filter((s) => s.id);
 
 const STYLE = `
   :host { display:block; }
@@ -9180,7 +9394,8 @@ const STYLE = `
 class Base {
   static get defaults() { return { ...DEF, heizer: HEIZER_DEF }; }
   constructor(c, el) {
-    this._config = { ...DEF, ...this.constructor.defaults, ...(c || {}) };
+    const D = { ...DEF, ...this.constructor.defaults };
+    this._config = REG.util.grenzen(REG.util.formen({ ...D, ...(c || {}) }, D), this.constructor.grenzen || {});
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${STYLE}${REG.util.leg ? REG.util.leg.css : ""}</style><div class="glass"><div class="load">Lade…</div></div>`;
@@ -9222,20 +9437,24 @@ class Hero extends Base {
   _html(h, compact) {
     const c = this._config, heat = heaters(c), fw = num(h, c.filter_w) || 0, wMiss = [];
     if (isSet(c.filter_w) && num(h, c.filter_w) == null) wMiss.push("Filter");
-    let tot = fw, heating = 0, armed = 0, heute = 0, heuteOk = false;
-    heat.forEach((x) => { const w = num(h, x.w) || 0; if (isSet(x.w) && num(h, x.w) == null) wMiss.push(x.name); tot += w; if (on(h, x.sw)) armed++; if (w > 1) heating++; const k = num(h, x.heute); if (k != null) { heute += k; heuteOk = true; } });
+    let tot = fw, totOk = num(h, c.filter_w) != null, heating = 0, armed = 0, heute = 0, heuteOk = false;
+    heat.forEach((x) => { const w = num(h, x.w) || 0; if (isSet(x.w) && num(h, x.w) == null) wMiss.push(x.name); if (num(h, x.w) != null) totOk = true; tot += w; if (on(h, x.sw)) armed++; if (w > 1) heating++; const k = num(h, x.heute); if (k != null) { heute += k; heuteOk = true; } });
     const errs = [];
     if (on(h, c.leck)) errs.push("Wasser erkannt!");
     const na = (id) => isSet(id) && [null, "unavailable", "unknown"].includes(st(h, id));   /* nicht erreichbar ist kein "alles ok" */
     if (na(c.leck)) errs.push("Lecksensor nicht erreichbar");
     if (na(c.pumpe)) errs.push("Pumpe nicht erreichbar");
     if (na(c.filter)) errs.push("Filter-Steckdose nicht erreichbar");
+    heat.forEach((x) => { if (na(x.sw)) errs.push(`${esc(x.name)} nicht erreichbar`); });   /* v1.3.4: war "Alles in Ordnung" */
     PUMP_FLAGS.forEach(([s, l]) => { if (isSet(c.pumpe_prefix) && on(h, c.pumpe_prefix + s)) errs.push(`Pumpe: ${l}`); });
     heat.forEach((x) => HEAT_FLAGS.forEach(([s, l]) => { if (isSet(x.prefix) && on(h, x.prefix + s)) errs.push(`${esc(x.name)}: ${l}`); }));
     if (st(h, c.pumpe) === "off") errs.push("Pumpe aus");
     if (st(h, c.filter) === "off") errs.push("Filter-Steckdose aus");
-    const banner = errs.length ? `<div class="banner alarm"><ha-icon icon="mdi:alert"></ha-icon>${errs.join(" · ")}</div>`
-      : `<div class="banner ok"><ha-icon icon="mdi:check-circle"></ha-icon>Alles in Ordnung${compact ? "" : " – Pumpe, Filter und Heizung ohne Störung, kein Wasser am Boden"}</div>`;
+    /* v1.3.4: nur nennen, was auch eingetragen ist */
+    const gut = [isSet(c.pumpe) || isSet(c.pumpe_prefix) ? "Pumpe" : "", isSet(c.filter) ? "Filter" : "", heat.some((x) => isSet(x.sw) || isSet(x.prefix)) ? "Heizung" : ""].filter(Boolean);
+    const gutTxt = [gut.length ? `${gut.length > 1 ? `${gut.slice(0, -1).join(", ")} und ${gut[gut.length - 1]}` : gut[0]} ohne Störung` : "", isSet(c.leck) ? "kein Wasser am Boden" : ""].filter(Boolean).join(", ");
+    const banner = !errs.length && !gutTxt ? "" : errs.length ? `<div class="banner alarm"><ha-icon icon="mdi:alert"></ha-icon>${errs.join(" · ")}</div>`
+      : `<div class="banner ok"><ha-icon icon="mdi:check-circle"></ha-icon>Alles in Ordnung${compact ? "" : ` – ${gutTxt}`}</div>`;
     const plan = h.states[c.pumpe_plan] ? h.states[c.pumpe_plan].attributes.schedule : null;
     const slot = slotNow(plan), modus = st(h, c.pumpe_modus), off = st(h, c.pumpe) === "off";
     const pumpVal = na(c.pumpe) ? "–" : off ? "aus" : slot ? fmt(slot.value) : fmt(num(h, c.pumpe_drehzahl));
@@ -9246,12 +9465,12 @@ class Hero extends Base {
     const tile = (ent, icon, title, val, unit, cmp) => `<div class="tile" data-entity="${esc(ent)}">
       <h4><ha-icon icon="${icon}"></ha-icon>${title}</h4><div class="val">${val}<small>${unit}</small></div><div class="cmp">${cmp}</div></div>`;
     return `<div class="title"><ha-icon icon="mdi:fishbowl-outline"></ha-icon>Aquarium</div>${banner}
-      <div class="big"><span class="v">${W_(tot)}</span><span class="l">Gesamtleistung jetzt${wMiss.length ? ` <span class="bad" title="${esc("ohne Daten: " + wMiss.join(", "))}">· ohne ${wMiss.length === 1 ? esc(wMiss[0]) : wMiss.length + " Geräte"}</span>` : ""}</span></div>
+      <div class="big"><span class="v">${W_(totOk ? tot : null)}</span><span class="l">Gesamtleistung jetzt${wMiss.length ? ` <span class="bad" title="${esc("ohne Daten: " + wMiss.join(", "))}">· ohne ${wMiss.length === 1 ? esc(wMiss[0]) : wMiss.length + " Geräte"}</span>` : ""}</span></div>
       <div class="tiles">
         ${isSet(c.pumpe) || isSet(c.pumpe_plan) || isSet(c.pumpe_drehzahl) ? tile(c.pumpe, "mdi:pump", compact ? "Pumpe" : "Strömungspumpe", pumpVal, off ? "" : "%", pumpCmp) : ""}
-        ${isSet(c.filter) || isSet(c.filter_w) ? tile(isSet(c.filter_w) ? c.filter_w : c.filter, "mdi:air-filter", "Filter", isSet(c.filter_w) ? fmt(fw, 1) : st(h, c.filter) === "on" ? "an" : st(h, c.filter) === "off" ? "aus" : "–", isSet(c.filter_w) ? "W" : "",
+        ${isSet(c.filter) || isSet(c.filter_w) ? tile(isSet(c.filter_w) ? c.filter_w : c.filter, "mdi:air-filter", "Filter", isSet(c.filter_w) ? fmt(num(h, c.filter_w), 1) : st(h, c.filter) === "on" ? "an" : st(h, c.filter) === "off" ? "aus" : "–", isSet(c.filter_w) ? "W" : "",
           !isSet(c.filter) || !isSet(c.filter_w) ? "" : st(h, c.filter) === "on" ? `<span class="good">Steckdose an</span>` : na(c.filter) ? "Steckdose –" : `<span class="bad">Steckdose aus</span>`) : ""}
-        ${heat.length ? tile(dleOf(heat).sw, "mdi:thermometer-water", "Heizung", heating ? `${heating}` : "0", ` von ${armed} heizt`, heuteOk ? `heute ${fmt(heute, 2)} kWh` : "–") : ""}
+        ${heat.length ? tile(dleOf(heat).sw, "mdi:thermometer-water", "Heizung", heat.every((x) => num(h, x.w) == null && (na(x.sw) || !isSet(x.sw))) ? "–" : `${heating}`, ` von ${armed} heizt`, heuteOk ? `heute ${fmt(heute, 2)} kWh` : "–") : ""}
         ${isSet(c.temp) || isSet(c.feuchte) ? tile(isSet(c.temp) ? c.temp : c.feuchte, "mdi:thermometer", compact ? "Klima" : "Sensor am Becken", isSet(c.temp) ? fmt(t, 1) : fmt(f, 0), isSet(c.temp) ? "°C" : "%",
           [isSet(c.temp) && isSet(c.feuchte) ? `${fmt(f, 0)} % rel. Feuchte` : "", isSet(c.sensor_batt) && sBatt != null && sBatt < 25 ? `<span class="bad">Batterie ${fmt(sBatt)} %</span>` : ""].filter(Boolean).join(" · ")) : ""}
         ${isSet(c.leck) ? tile(c.leck, "mdi:water-alert", "Leckage", na(c.leck) ? "–" : on(h, c.leck) ? "Wasser!" : "trocken", "",
@@ -9275,24 +9494,26 @@ class Heat extends Base {
       const flags = HEAT_FLAGS.filter(([s]) => isSet(x.prefix) && on(h, x.prefix + s)).map(([, l]) => l);
       const desc = flags.length ? `<span class="bad">⚠ ${flags.join(", ")}</span>` : x.key === "not" ? "springt ein, wenn alle anderen aus sind"
         : x.key === "dle" ? "Zeitfenster + Akku-Überschuss" : swNa ? "keine Rückmeldung" : o ? "Thermostat regelt selbst" : "abgeschaltet";
-      return `<div class="row" data-entity="${esc(x.sw)}"><ha-icon icon="${esc(x.icon)}" style="color:${heats ? x.color : o ? "var(--ea-akzent,#000080)" : "#888"}"></ha-icon>
+      return `<div class="row" data-entity="${esc(x.sw)}"><ha-icon icon="${esc(x.icon)}" style="color:${heats ? esc(x.color) : o ? "var(--ea-akzent,#000080)" : "#888"}"></ha-icon>
         <div><div class="nm">${esc(x.name)}${pill}</div><div class="ds">${desc}</div></div>
         <div class="pw">${W_(w)}</div><div class="kwh">${k != null ? fmt(k, 2) + " kWh heute" : isSet(x.heute) ? "– kWh heute" : ""}</div></div>`;
     }).join("");
+    const wOk = heat.some((x) => num(h, x.w) != null), kOk = heat.some((x) => num(h, x.heute) != null), dle = heat.find((x) => x.key === "dle" && isSet(x.sw)), not = heat.find((x) => x.key === "not");
+    const dNa = dle && [null, "unavailable", "unknown"].includes(st(h, dle.sw)), akOn = isSet(c.akku);
     const ak = num(h, c.akku), max = Math.max(an * 1.6, ak || 0, 1), hr = new Date().getHours(), fv = Number(c.fenster_von ?? 10), fb = Number(c.fenster_bis ?? 20), inWin = fv < fb ? hr >= fv && hr < fb : hr >= fv || hr < fb, fz = `${fv}–${fb} Uhr`, dleOn = on(h, dleOf(heat).sw);
     const grund = inWin ? `festes Zeitfenster ${fz}` : ak != null && ak >= an ? `Akku ≥ ${fmt(an)} kWh`
-      : dleOn ? "Akku-Überschuss (Hysterese)" : `außerhalb ${fz}, Akku unter ${fmt(an)} kWh`;
+      : !akOn ? `außerhalb ${fz}` : dleOn ? "Akku-Überschuss (Hysterese)" : ak == null ? `außerhalb ${fz}, Akku ohne Daten` : `außerhalb ${fz}, Akku unter ${fmt(an)} kWh`;
     return `<div class="title"><ha-icon icon="mdi:thermometer-water"></ha-icon>Heizung</div>
       <div class="rows">${rows}</div>
-      <div class="big" style="margin-top:10px"><span class="v" style="font-size:22px">${W_(sumW)}</span><span class="l">jetzt · ${fmt(sumK, 2)} kWh heute${wNa ? ` <span class="bad">· ${wNa} ohne Leistungswert</span>` : ""}</span></div>
+      <div class="big" style="margin-top:10px"><span class="v" style="font-size:22px">${W_(wOk ? sumW : null)}</span><span class="l">jetzt · ${fmt(kOk ? sumK : null, 2)} kWh heute${wNa ? ` <span class="bad">· ${wNa} ohne Leistungswert</span>` : ""}</span></div>
       ${isSet(c.akku) ? `<div data-entity="${esc(c.akku)}" style="cursor:pointer">
         <div style="display:flex;justify-content:space-between;font-size:12px"><span>Akku-Restkapazität</span><b>${fmt(ak, 1)} kWh</b></div>
         <div class="gauge"><div style="width:${Math.min(100, ((ak || 0) / max) * 100).toFixed(1)}%"></div>
           <i style="left:${((an / max) * 100).toFixed(1)}%" title="an ab ${an} kWh"></i>
           <i style="left:${((aus / max) * 100).toFixed(1)}%;background:#888" title="aus unter ${aus} kWh"></i></div>
       </div>` : ""}
-      <div class="rule">Durchlauferhitzer ist <b>${dleOn ? "freigegeben" : "gesperrt"}</b> – ${grund}.<br>
-        ${compact ? "" : `Regel: ${fz} immer an, sonst an ab ${fmt(an)} kWh, aus unter ${fmt(aus)} kWh Akku. `}Notstab übernimmt, wenn alle drei aus sind.</div>`;
+      ${dle || not ? `<div class="rule">${!dle ? "" : dNa ? "Durchlauferhitzer nicht erreichbar.<br>" : `Durchlauferhitzer ist <b>${dleOn ? "freigegeben" : "gesperrt"}</b> – ${grund}.<br>`}
+        ${compact || !dle ? "" : akOn ? `Regel: ${fz} immer an, sonst an ab ${fmt(an)} kWh, aus unter ${fmt(aus)} kWh Akku. ` : `Regel: ${fz} an, sonst aus. `}${not ? `Notstab übernimmt, wenn ${heat.length === 4 ? "alle drei" : "alle anderen"} aus sind.` : ""}</div>` : ""}`;
   }
 }
 
@@ -9339,6 +9560,7 @@ class Pump extends Base {
 
 /* ---------- aq-power: Leistung gestapelt (History) ---------- */
 class Power extends Base {
+  static get grenzen() { return { stunden: [1, 744, 24] }; }
   static get defaults() { return { ...super.defaults, stunden: 24 }; }
   _tick() {
     if (!(this._errAt && Date.now() - this._errAt < 60e3) && (!this._data || Date.now() - this._fetched > 5 * 60e3)) this._load();   /* v1.1.2: Fehlerpause auch mit altem Stand */
@@ -9368,7 +9590,7 @@ class Power extends Base {
   }
   _html(h, compact) {
     if (!this._data) return `<div class="load">Lade Verlauf…</div>`;
-    const ser = series(this._config, "w"), [t0, t1] = this._span, N = compact ? 144 : 288, step = (t1 - t0) / N;
+    const ser = series(this._config, "w"), [t0, t1] = this._span, N = Math.max(1, Math.min(compact ? 144 : 288, Math.round((t1 - t0) / 300e3))), step = (t1 - t0) / N;
     /* v1.2.0: Legende klickbar – ausgeblendete Geraete tragen nichts zum Stapel bei */
     const L = REG.util.leg; L.init(this, this._config, ser.map((s) => s.name)); const vis = (k) => !L.aus(this, k);
     /* Stufenfunktion; unavailable/unknown oder kein Wert = null (Luecke) */
@@ -9399,7 +9621,7 @@ class Power extends Base {
     const stp = (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * p10, tmax = Math.ceil((max * 1.05) / stp) * stp;
     const X = (i) => pL + (i / N) * pw, Y = (v) => pT + ph - (v / tmax) * ph;
     let g = "";
-    for (let v = 0; v <= tmax + 1e-9; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.10"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${fmt(v)}</text>`;
+    for (let v = 0; v <= tmax + 1e-9; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.10"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${fmt(v, stp < 1 ? Math.min(3, Math.ceil(-Math.log10(stp) - 1e-9)) : 0)}</text>`;
     /* je Serie ein Band zwischen Unter- und Oberkante; Luecken der Serie unterbrechen das Band */
     for (let k = ser.length - 1; k >= 0; k--) {
       let d = "", i = 0;
@@ -9427,7 +9649,7 @@ class Power extends Base {
     const per = Math.max(1, Math.round(1800e3 / step));
     for (let i = 0; i < N; i += per) {
       const tt = new Date(t0 + i * step), lines = ser.map((s, k) => (vis(k) ? `${esc(s.name)}: ${W_(vals[k][i])}` : "")).filter(Boolean).join("\n");
-      g += `<rect x="${X(i)}" y="${pT}" width="${X(Math.min(N, i + per)) - X(i)}" height="${ph}" fill="transparent"><title>${HHMM(tt.getHours() * 60 + tt.getMinutes())}\n${lines}\nSumme: ${W_(stack[i][ser.length - 1])}</title></rect>`;
+      g += `<rect x="${X(i)}" y="${pT}" width="${X(Math.min(N, i + per)) - X(i)}" height="${ph}" fill="transparent"><title>${HHMM(tt.getHours() * 60 + tt.getMinutes())}\n${lines}\nSumme: ${W_(vals.some((v) => v[i] != null) ? stack[i][ser.length - 1] : null)}</title></rect>`;
     }
     const avg = valsAll.map((v) => { const ok = v.filter((x) => x != null); return ok.length ? ok.reduce((a, b) => a + b, 0) / ok.length : null; });
     const legend = ser.map((s, k) => `<span${L.attr(this, k)}><i style="background:${esc(s.color)};opacity:${k === 0 ? 0.6 : 0.8}"></i>${esc(s.name)} Ø ${W_(avg[k])}</span>`).join("");
@@ -9440,9 +9662,10 @@ class Power extends Base {
 
 /* ---------- aq-week: Energie je Tag (Statistik) ---------- */
 class Week extends Power {
+  static get grenzen() { return { tage: [1, 92, 7] }; }
   static get defaults() { return { ...super.defaults, tage: 7 }; }
   _tick() {
-    if (!(this._errAt && Date.now() - this._errAt < 60e3) && (!this._data || Date.now() - this._fetched > 15 * 60e3)) this._load();   /* v1.1.2: Fehlerpause auch mit altem Stand */
+    if (!(this._errAt && Date.now() - this._errAt < 60e3) && (!this._data || Date.now() - this._fetched > 15 * 60e3 || this._tag !== new Date().toDateString())) this._load();   /* v1.1.2: Fehlerpause auch mit altem Stand */
     else if (Date.now() - this._lastRender > 60e3) this._render();
   }
   async _load() {
@@ -9451,9 +9674,10 @@ class Week extends Power {
     const tage = Number(this._config.tage) || 7, ser = series(this._config, "e");
     try {
       const s = new Date(); s.setHours(0, 0, 0, 0); s.setDate(s.getDate() - (tage - 1));
-      this._start = s.getTime();
-      this._data = await this._hass.callWS({ type: "recorder/statistics_during_period", start_time: s.toISOString(), end_time: new Date().toISOString(),
-        statistic_ids: ser.map((x) => x.id), period: "day", types: ["change"] });
+      const tag = new Date().toDateString();
+      const data = await this._hass.callWS({ type: "recorder/statistics_during_period", start_time: s.toISOString(), end_time: new Date().toISOString(),
+        statistic_ids: ser.map((x) => x.id), period: "day", types: ["change"], units: { energy: "kWh" } });
+      this._data = data; this._start = s.getTime(); this._tag = tag;   /* v1.3.4: Beginn erst mit den neuen Daten umstellen; neuer Tag -> neu laden */
       this._fetched = Date.now();
       this._render();
     } catch (e) { this._errAt = Date.now(); if (this._data) this._render(); else this._box().innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
@@ -9468,7 +9692,7 @@ class Week extends Power {
     const L = REG.util.leg; L.init(this, this._config, ser.map((s) => s.name)); const vis = (k) => !L.aus(this, k);
     const valsAll = ser.map((s) => {
       const m = {};
-      (this._data[s.id] || []).forEach((r) => { if (r.change == null) return; const d = new Date(r.start); m[key(d)] = (m[key(d)] || 0) + Math.max(0, r.change); });
+      (this._data[s.id] || []).forEach((r) => { if (r.change == null) return; const d = new Date((typeof r.start === "number" ? r.start : Date.parse(r.start)) + 12 * 3600e3); m[key(d)] = (m[key(d)] || 0) + Math.max(0, r.change); });
       return days.map((d) => (key(d) in m ? m[key(d)] : null));
     });
     const vals = valsAll.map((v, k) => (vis(k) ? v : v.map(() => null)));
@@ -9477,9 +9701,9 @@ class Week extends Power {
     const W = this._width(), H = compact ? 200 : 240, pL = compact ? 30 : 38, pR = 8, pT = 18, pB = 34, pw = W - pL - pR, ph = H - pT - pB;
     const raw = max / 4, p10 = Math.pow(10, Math.floor(Math.log10(raw))), n = raw / p10;
     const stp = (n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10) * p10, tmax = Math.ceil((max * 1.08) / stp) * stp;
-    const Y = (v) => pT + ph - (v / tmax) * ph, bw = pw / tage, gap = Math.min(14, bw * 0.25);
+    const Y = (v) => pT + ph - (v / tmax) * ph, bw = pw / tage, gap = Math.min(14, bw * 0.25), jede = Math.ceil(26 / bw);   /* v1.3.4: viele Tage -> Beschriftung ausduennen */
     let g = "";
-    for (let v = 0; v <= tmax + 1e-9; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.10"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${fmt(v, stp < 1 ? 1 : 0)}</text>`;
+    for (let v = 0; v <= tmax + 1e-9; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="0.10"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end" style="font-size:10px">${fmt(v, stp < 1 ? Math.min(3, Math.ceil(-Math.log10(stp) - 1e-9)) : 0)}</text>`;
     const dec = max < 2 ? 2 : 1;
     days.forEach((d, i) => {
       const x = pL + i * bw + gap / 2, w = bw - gap, today = i === tage - 1;
@@ -9492,12 +9716,13 @@ class Week extends Power {
       });
       const lines = ser.map((s, k) => (vis(k) ? `${esc(s.name)}: ${vals[k][i] == null ? "keine Daten" : fmt(vals[k][i], 2) + " kWh"}` : "")).filter(Boolean).join("\n");
       g += `<rect x="${x}" y="${pT}" width="${w}" height="${ph}" fill="transparent"><title>${d.toLocaleDateString("de-DE")}${today ? " (läuft)" : ""}\n${lines}\nSumme: ${tot[i] == null ? "–" : fmt(tot[i], 2) + " kWh"}</title></rect>`;
+      if ((tage - 1 - i) % jede) return;
       g += `<text x="${x + w / 2}" y="${(tot[i] == null ? Y(0) : Y(tot[i])) - 4}" text-anchor="middle" style="font-size:${compact ? 9 : 10}px;font-weight:700;opacity:${tot[i] == null ? 0.45 : 1}">${tot[i] == null ? "–" : fmt(tot[i], dec)}</text>`;
       g += `<text x="${x + w / 2}" y="${H - 18}" text-anchor="middle" style="font-size:10px;font-weight:${today ? 700 : 400}">${today ? "heute" : WD[d.getDay()]}</text>`;
       g += `<text x="${x + w / 2}" y="${H - 5}" text-anchor="middle" style="font-size:9px;opacity:.6">${d.getDate()}.${d.getMonth() + 1}.</text>`;
     });
     const full = tot.slice(0, -1).filter((x) => x != null), avg = full.length ? full.reduce((a, b) => a + b, 0) / full.length : null;
-    const sums = valsAll.map((v) => v.reduce((a, b) => a + (b || 0), 0)), all = sums.reduce((a, b) => a + b, 0);
+    const sums = valsAll.map((v) => (v.some((x) => x != null) ? v.reduce((a, b) => a + (b || 0), 0) : null)), all = sums.some((x) => x != null) ? sums.reduce((a, b) => a + (b || 0), 0) : null;
     const missing = tot.filter((x) => x == null).length;
     const legend = ser.map((s, k) => `<span${L.attr(this, k)}><i style="background:${esc(s.color)};opacity:.8"></i>${esc(s.name)} ${fmt(sums[k], 1)} kWh${all > 0 && !compact ? ` (${fmt((sums[k] / all) * 100)} %)` : ""}</span>`).join("");
     return `<div class="title"><ha-icon icon="mdi:chart-bar-stacked"></ha-icon>Energie je Tag</div>
@@ -9532,6 +9757,8 @@ const HL = { sw: "Schalter (Ein/Aus)", w: "Leistung (W)", heute: "Energie heute 
 REG.labels = REG.labels || {};
 for (const t of ["aq-hero", "aq-heat", "aq-power", "aq-week"]) REG.labels[t] = HL;
 for (const [type, K, label, fields] of LIST) { REG.modules[type] = K; REG.editors[type] = { label, fields, blank: () => ({ type }) }; }
+/* v1.3.4: Heizer-Felder mit Entitaets-Auswahl */
+for (const t of ["aq-hero", "aq-heat", "aq-power", "aq-week"]) REG.ent[t] = ["sw", "w", "heute", "e"];
 REG.req = REG.req || {};
 REG.req["aq-pump"] = ["pumpe"];
 REG.ver = (REG.ver || 0) + 1;
@@ -9604,6 +9831,7 @@ const BASE_CSS = `
   .pills { display:flex; flex-wrap:wrap; gap:6px; }
   .pill { display:inline-flex; align-items:center; gap:5px; padding:4px 10px; border-radius:12px; font-size:12px; font-weight:600;
     background: rgba(var(--ea-krgb,255,255,255),0.45); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.45); white-space:nowrap; }
+  .pills .pill, .sum .pill { white-space:normal; max-width:100%; box-sizing:border-box; overflow-wrap:anywhere; }   /* v1.3.4: lange Listen brechen um statt ueber die Karte zu ragen */
   .pill ha-icon { --mdc-icon-size:15px; }
   .pill.ok { color:#1b6b1b; } .pill.warn { color:#a35200; } .pill.bad { color:#a11a1a; background: rgba(255,205,205,0.6); }
   .box { padding:8px 10px; display:flex; flex-direction:column; }
@@ -9622,6 +9850,7 @@ class NetBase extends REG.util.GlassBase {
 /* net-wan                                                                */
 /* ===================================================================== */
 class NetWan extends NetBase {
+  static get grenzen() { return { hours: [1, 744, 24] }; }
   static get defaults() {
     return {
       name: "FRITZ!Box 5530 Fiber", wan: "", ip: "",
@@ -9655,13 +9884,14 @@ class NetWan extends NetBase {
     if (this._dirty) {
       this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:web"></ha-icon>Internet</div>
         <div class="top"${chOn ? "" : ' style="grid-template-columns:1fr"'}><div class="inner st" id="st"></div>${chOn ? `<div class="inner ch"><div id="chart"><div class="load">Lade Verlauf…</div></div></div>` : ""}</div>`;
+      REG.util.guardHTML(this.$("st"));   /* v1.3.4: unveraendertes HTML nicht alle 2 s neu aufbauen */
       this._dirty = false; if (this._res) this._draw();
     }
     const w0 = st(h, c.wan), w = w0 && !["unavailable", "unknown"].includes(w0.state) ? w0 : null, on = w && w.state === "on";
     const d = mbit(h, c.download), u = mbit(h, c.upload);
     const tdS = st(h, c.today_down), tuS = st(h, c.today_up);
     const td = tdS ? toGB(num(h, c.today_down), unit(h, c.today_down)) : null, tu = tuS ? toGB(num(h, c.today_up), unit(h, c.today_up)) : null;
-    const lanV = (c.lan_total || []).map((id) => num(h, id)).filter((v) => v != null), lan = lanV.length ? lanV.reduce((a, v) => a + v, 0) : null;
+    const lanV = [].concat(c.lan_total || []).map((id) => num(h, id)).filter((v) => v != null), lan = lanV.length ? lanV.reduce((a, v) => a + v, 0) : null;
     let dev = "";
     if (c.devices) {
       const tr = Object.keys(h.states).filter((k) => k.startsWith("device_tracker.") && st(h, k).attributes.source_type === "router");
@@ -9672,7 +9902,7 @@ class NetWan extends NetBase {
     const g3n = Math.max(1, [isSet(c.today_down), isSet(c.today_up), !!dev || anySet(c.lan_total)].filter(Boolean).length);
     this.$("st").innerHTML = `
       <div class="net"><div class="globe" style="--c:${on ? C.ok : w ? C.bad : C.off}"><ha-icon icon="${on ? "mdi:web-check" : "mdi:web-off"}"></ha-icon></div>
-        <div class="nt" style="color:${on ? "#1b6b1b" : w ? "#a11a1a" : "var(--ea-text,#555)"}">${on ? "Online" : w ? "Offline" : "–"}<small style="color:var(--ea-text,var(--primary-text-color,#000))">${c.name ? c.name + " · " : ""}seit ${w ? since(w.last_changed) : "–"}</small></div></div>
+        <div class="nt" style="color:${on ? "#1b6b1b" : w ? "#a11a1a" : "var(--ea-text,#555)"}">${on ? "Online" : w ? "Offline" : "–"}<small style="color:var(--ea-text,var(--primary-text-color,#000))">${c.name ? esc(c.name) + " · " : ""}seit ${w ? since(w.last_changed) : "–"}</small></div></div>
       ${isSet(c.ip) ? `<div class="kl num">Externe IP <b>${st(h, c.ip) ? esc(h.states[c.ip].state) : "–"}</b></div>` : ""}
       <div class="rates">
         ${isSet(c.download) ? `<div class="inner rate"><span class="kl">⬇ Download</span><div class="v num" style="color:${C.down}">${fmtRs(d)} <small>Mbit/s</small></div>
@@ -9686,7 +9916,7 @@ class NetWan extends NetBase {
         ${dev || (anySet(c.lan_total) ? `<div class="inner box"><span class="kl">LAN-Last</span><span class="kv num">${fmtRs(lan)}</span><span class="kl" style="font-size:10px">Mbit/s</span></div>` : "")}
       </div>`;
     if (!chOn) { /* keine Raten eingetragen: kein Verlauf */ }
-    else if (!this._at || Date.now() - this._at > 5 * 60e3) {
+    else if (this._alt(5 * 60e3)) {
       this._load(async () => {
         const end = new Date(); this._t0 = new Date(Math.floor((end.getTime() - c.hours * 3600e3) / 300e3) * 300e3);
         this._units = { d: unit(h, c.download), u: unit(h, c.upload) };
@@ -9709,11 +9939,11 @@ class NetWan extends NetBase {
     const W = Math.max(300, (this._w ? this._w * (compact ? 1 : 0.6) : 420) - 40), H = compact ? 170 : 200;
     const pL = 38, pR = 4, pT = 8, pB = 20, pw = W - pL - pR, ph = H - pT - pB;
     const all = [...D, ...U, ...Dm].filter((v) => v != null);
-    const raw = Math.max(1, ...all), stp = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((s) => raw / s <= 5) || 2000, mx = Math.ceil(raw / stp) * stp;
+    const raw = Math.max(1, ...all), stp = REG.util.stufe([1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find((s) => raw / s <= 5) || 2000, raw), mx = Math.ceil(raw / stp) * stp;
     const X = (i) => pL + (i / (n - 1)) * pw, Y = (v) => pT + ph - (v / mx) * ph;
     let g = "";
-    for (let v = 0; v <= mx; v += stp) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${v ? 0.1 : 0.3}"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
-    for (let i = 0; i < n; i++) { const d = new Date(t0 + i * bms); if (d.getMinutes() === 0 && d.getHours() % (compact ? 6 : 4) === 0) g += `<text x="${X(i)}" y="${H - 5}" text-anchor="middle">${String(d.getHours()).padStart(2, "0")}:00</text>`; }
+    for (const v of REG.util.achse(0, mx, stp)) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${v ? 0.1 : 0.3}"/><text x="${pL - 4}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`;
+    for (const z of REG.util.zeitachse(t0, t0 + (n - 1) * bms, pw, compact ? 6 : 4)) g += `<text x="${X((z.t - t0) / bms)}" y="${H - 5}" text-anchor="middle">${z.txt}</text>`;   /* v1.3.4: ueber 24 h ueberlappten die Zeiten, ohne Datum */
     const path = (a) => { let p = "", on = false; a.forEach((v, i) => { if (v == null) { on = false; return; } p += `${on ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)} `; on = true; }); return p; };
     /* Flaeche je zusammenhaengendem Abschnitt - Luecken bleiben leer */
     const area = (a, col, op) => { let d = "", i = 0; while (i < n) { if (a[i] == null) { i++; continue; } let e = i; while (e < n && a[e] != null) e++;
@@ -9726,13 +9956,13 @@ class NetWan extends NetBase {
     const avg = (a) => { const v = a.filter((x) => x != null); return v.length ? v.reduce((s, x) => s + x, 0) / v.length : null; };
     box.innerHTML = `<div class="kl" style="text-align:center;margin-bottom:4px">Durchsatz ${c.hours} h · Mbit/s</div>
       <div class="chartw"><svg viewBox="0 0 ${W} ${H}" width="100%">${g}</svg><div class="tip"></div></div>
-      <div class="legend">${isSet(c.download) ? `<span${L.attr(this, li("Download"))}><i style="background:${C.down}"></i>Download Ø ${fmtRs(avg(D0))} · Spitze ${fmtRs(Math.max(0, ...Dm0.filter((v) => v != null)))}</span>` : ""}${isSet(c.upload) ? `<span${L.attr(this, li("Upload"))}><i style="background:${C.up}"></i>Upload Ø ${fmtRs(avg(U0))}</span>` : ""}</div>`;
+      <div class="legend">${isSet(c.download) ? `<span${L.attr(this, li("Download"))}><i style="background:${C.down}"></i>Download Ø ${fmtRs(avg(D0))} · Spitze ${fmtRs(Dm0.some((v) => v != null) ? Math.max(...Dm0.filter((v) => v != null)) : null)}</span>` : ""}${isSet(c.upload) ? `<span${L.attr(this, li("Upload"))}><i style="background:${C.up}"></i>Upload Ø ${fmtRs(avg(U0))}</span>` : ""}</div>`;
     const svg = box.querySelector("svg"), tip = box.querySelector(".tip"), cx = box.querySelector(".cx"), hit = box.querySelector(".hit");
     const move = (ev) => {
       const r = svg.getBoundingClientRect(), i = Math.max(0, Math.min(n - 1, Math.round(((((ev.clientX - r.left) / r.width) * W - pL) / pw) * (n - 1))));
       cx.setAttribute("x1", X(i)); cx.setAttribute("x2", X(i)); cx.style.display = "";
       if (D[i] == null && U[i] == null) { tip.style.display = "none"; return; }
-      tip.innerHTML = `<b>${hhmm(new Date(t0 + i * bms))}</b>${vD ? `<div><i style="background:${C.down}"></i>⬇ ${fmtR(D[i])} (Spitze ${fmtR(Dm[i])})</div>` : ""}${vU ? `<div><i style="background:${C.up}"></i>⬆ ${fmtR(U[i])}</div>` : ""}`;
+      tip.innerHTML = `<b>${REG.util.zeitTip(t0 + i * bms, (n - 1) * bms)}</b>${vD ? `<div><i style="background:${C.down}"></i>⬇ ${fmtR(D[i])} (Spitze ${fmtR(Dm[i])})</div>` : ""}${vU ? `<div><i style="background:${C.up}"></i>⬆ ${fmtR(U[i])}</div>` : ""}`;
       tip.style.display = "block"; const left = (X(i) / W) * r.width;
       tip.style.left = (left > r.width / 2 ? Math.max(4, left - tip.offsetWidth - 10) : left + 10) + "px"; tip.style.top = "8px";
     };
@@ -9786,15 +10016,20 @@ class NetTopology extends NetBase {
     li::after { content:""; position:absolute; left:0; top:0; bottom:-4px; border-left:2px solid var(--ea-tr2,rgba(0,0,0,.2)); }
     li:last-child::after { display:none; }
     ul.root > li::before, ul.root > li::after { display:none; }
-    .nd { display:grid; grid-template-columns: 26px 1fr auto; align-items:center; gap:8px; padding:5px 8px; border-radius:10px;
+    .topo { container-type:inline-size; }
+    @container (max-width: 400px) {   /* v1.3.4: tiefe Baeume ragten auf dem Handy rechts hinaus */
+      ul { padding-left:8px; } li { padding-left:12px; } li::before { width:10px; }
+      .nd { grid-template-columns: 20px minmax(52px,1fr) auto; gap:6px; } .nd ha-icon { --mdc-icon-size:17px; }
+    }
+    .nd { display:grid; grid-template-columns: 26px minmax(64px,1fr) auto; align-items:center; gap:8px; padding:5px 8px; border-radius:10px;
       background: rgba(var(--ea-krgb,255,255,255),calc(var(--ea-kachel,0.1) + 0.08)); border:1px solid rgba(var(--ea-rrgb,255,255,255),0.25); }
     .nd.sw { background: rgba(var(--ea-krgb,255,255,255),calc(var(--ea-kachel,0.1) + 0.22)); }
     .nd.dn { background: rgba(255,205,205,0.55); }
-    .nd.idle { opacity:.62; }
+    .nd.idle, .nd.na { opacity:.62; }
     .nd ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); }
     .nd .nm { font-size:13px; font-weight:600; line-height:1.15; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .nd .nm small { font-weight:400; opacity:.65; font-size:11px; margin-left:4px; }
-    .nd .r { text-align:right; font-size:12px; white-space:nowrap; }
+    .nd .r { text-align:right; font-size:12px; }   /* v1.3.4: bricht auf schmalen Karten um statt hinauszuragen */
     .nd .r b { font-size:13px; font-variant-numeric: tabular-nums; }
     .chip { display:inline-block; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; margin-left:4px; color:#fff; vertical-align:1px; }
     .flow { position:absolute; left:0; top:-2px; width:2px; height:calc(1.05em + 12px); overflow:hidden; }
@@ -9808,44 +10043,45 @@ class NetTopology extends NetBase {
   _node(n, h, c, stat) {
     const p = n.port ? port(h, n.port) : null;
     let cls = "", lc = "rgba(0,0,0,.25)", right = "", flow = "", bar = "";
-    if (n.status) {
-      const on = st(h, n.status) && h.states[n.status].state === "on";
-      right = `<span class="dot ${on ? "live" : ""}" style="background:${on ? C.ok : C.bad}"></span>`;
-      if (!on) cls = "dn";
+    if (n.status) {   /* v1.3.4: unavailable/unknown/fehlt = grau "keine Daten" statt rot */
+      const s0 = st(h, n.status), na = !s0 || ["unavailable", "unknown"].includes(s0.state), on = !na && s0.state === "on";
+      right = `<span class="dot ${on ? "live" : ""}" style="background:${on ? C.ok : na ? C.off : C.bad}"${na ? ' title="keine Daten"' : ""}></span>`;
+      if (!on && !na) cls = "dn";
     }
     if (n.port) {
       stat.n++;
-      if (!p || p.na) { cls = "dn"; right = `<span class="kl">kein Wert</span>`; stat.bad.push(n.name); }
-      else if (!p.up) { cls = "dn"; lc = C.bad; right = `<b style="color:#a11a1a">Link down</b>`; stat.bad.push(n.name); }
+      if (!p || p.na) { cls = "na"; right = `<span class="kl">kein Wert</span>`; stat.na.push(esc(n.name)); }   /* v1.3.4: ohne Daten ist nicht "down" */
+      else if (!p.up) { cls = "dn"; lc = C.bad; right = `<b style="color:#a11a1a">Link down</b>`; stat.bad.push(esc(n.name)); }
       else {
         const t = p.total || 0, pct = (t / (c.scale || 100)) * 100;
         lc = p.speed >= 1000 ? C.g1 : C.m100;
         if (t < 0.05) cls = "idle";
-        if (p.err) stat.err.push(`${n.name} (${p.err})`);
+        if (p.err) stat.err.push(`${esc(n.name)} (${p.err})`);
         stat.sum += t; stat.up++;
         right = `<b>${fmtRs(t)}</b> <span class="kl">Mbit/s</span><span class="chip" style="background:${lc}">${p.speed >= 1000 ? "1G" : p.speed + "M"}</span>${p.err ? `<span class="chip" style="background:${C.bad}" title="Fehlerhafte Pakete">${p.err}</span>` : ""}`;
         if (t >= 0.05) flow = `<span class="flow" style="--lc:${lc};--sp:${Math.max(0.5, Math.min(3, 2.5 / Math.sqrt(t + 0.1))).toFixed(2)}s"></span>`;
         bar = `<div class="bar"><i style="width:${Math.min(100, Math.max(t > 0.05 ? 2 : 0, pct)).toFixed(1)}%;background:${loadCol(pct)}"></i></div>`;
-        if (p.speed < 1000 && n.switch) stat.slow.push(n.name);
+        if (p.speed < 1000 && n.switch) stat.slow.push(esc(n.name));
       }
     }
     if (c.hide_idle && cls === "idle" && !(n.children || []).length) return "";
     const kids = (n.children || []).map((k) => this._node(k, h, c, stat)).join("");
-    const title = p && p.up ? `title="${n.port_label || ""} · ${p.link} · ⬇ ${fmtRs(p.rx)} / ⬆ ${fmtRs(p.tx)} Mbit/s"` : "";
+    const title = p && p.up ? `title="${esc(n.port_label || "")} · ${p.link} · ⬇ ${fmtRs(p.rx)} / ⬆ ${fmtRs(p.tx)} Mbit/s"` : "";
     return `<li style="--lc:${lc}">${flow}<div class="nd ${n.switch ? "sw" : ""} ${cls}" ${title}><ha-icon icon="${esc(n.icon || "mdi:lan")}"></ha-icon>
-      <span class="nm">${esc(n.name)}${n.port_label ? `<small>${n.port_label}</small>` : ""}${n.sub ? `<small>${esc(n.sub)}</small>` : ""}</span><span class="r">${right}</span>${bar}</div>
+      <span class="nm">${esc(n.name)}${n.port_label ? `<small>${esc(n.port_label)}</small>` : ""}${n.sub ? `<small>${esc(n.sub)}</small>` : ""}</span><span class="r">${right}</span>${bar}</div>
       ${kids ? `<ul>${kids}</ul>` : ""}</li>`;
   }
   update() {
-    const h = this._hass, c = this._config, stat = { n: 0, up: 0, sum: 0, bad: [], err: [], slow: [] };
+    const h = this._hass, c = this._config, stat = { n: 0, up: 0, sum: 0, bad: [], na: [], err: [], slow: [] };
     const tree = this._node(c.tree, h, c, stat);
     const pills = [];
-    pills.push(`<span class="pill ${stat.bad.length ? "bad" : "ok"}"><ha-icon icon="mdi:lan-${stat.bad.length ? "disconnect" : "connect"}"></ha-icon>${stat.up} von ${stat.n} Links aktiv</span>`);
+    pills.push(`<span class="pill ${stat.bad.length ? "bad" : stat.na.length ? "warn" : "ok"}"><ha-icon icon="mdi:lan-${stat.bad.length ? "disconnect" : "connect"}"></ha-icon>${stat.up} von ${stat.n} Links aktiv</span>`);
     if (stat.bad.length) pills.push(`<span class="pill bad"><ha-icon icon="mdi:alert-outline"></ha-icon>down: ${stat.bad.join(", ")}</span>`);
+    if (stat.na.length) pills.push(`<span class="pill warn"><ha-icon icon="mdi:help-network-outline"></ha-icon>keine Daten: ${stat.na.join(", ")}</span>`);
     if (stat.err.length) pills.push(`<span class="pill warn"><ha-icon icon="mdi:alert-circle-outline"></ha-icon>Paketfehler: ${stat.err.join(", ")}</span>`);
     if (stat.slow.length) pills.push(`<span class="pill warn"><ha-icon icon="mdi:speedometer-slow"></ha-icon>nur 100M: ${stat.slow.join(", ")}</span>`);
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:lan"></ha-icon>Netzwerk-Topologie</div>
-      <ul class="root">${tree}</ul>
+      <div class="topo"><ul class="root">${tree}</ul></div>
       <div class="sum">${pills.join("")}</div>
       <div class="sub">Linienfarbe: grün 1 Gbit · gelb 100 Mbit · rot down · Lauflicht = Verkehr · Wert = rx+tx am Switch-Port</div>`;
   }
@@ -9896,40 +10132,46 @@ class NetSwitch extends NetBase {
   update() {
     const h = this._hass, c = this._config, ports = c.ports || [];
     const info = ports.map((p) => ({ ...p, s: port(h, p.entity) }));
+    /* v1.3.4: Portnummer aus "Nr." oder dem Sensornamen (…port_14…) – fehlten Ports in der Liste, stimmten alle Nummern dahinter nicht */
+    const nrs = (() => {
+      const a = ports.map((p, i) => { const v = Number(p.nr) || Number((/port_?(\d{1,2})(?!\d)/i.exec(String(p.entity || "")) || [])[1]) || i + 1; return v > 0 && v <= 64 ? Math.round(v) : i + 1; });
+      return new Set(a).size === a.length && Math.max(0, ...a) <= Math.max(16, a.length * 2) ? a : ports.map((_, i) => i + 1);
+    })();
+    const N = Math.max(info.length, ...nrs), pnr = (i) => `P${String(nrs[i]).padStart(2, "0")}`;
     const n = info.length, cols = this._compact() ? Math.min(n, 8) : Math.min(n, n > 8 ? Math.ceil(n / 2) : n);
     // Zickzack wie am Geraet: oben ungerade, unten gerade Ports, Bloecke zu je 4 Spalten
-    const zz = c.layout === "zigzag" || ((c.layout || "auto") === "auto" && n > 8 && n % 2 === 0);
-    const colsZ = Math.ceil(n / 2), half = Math.ceil(colsZ / 2);
-    const place = (i) => { if (!zz) return ""; const col = Math.floor(i / 2) + 1; return `grid-column:${col + (col > half ? 1 : 0)};grid-row:${(i % 2) + 1}`; };
+    const zz = c.layout === "zigzag" || ((c.layout || "auto") === "auto" && N > 8 && N % 2 === 0);
+    const colsZ = Math.ceil(N / 2), half = Math.ceil(colsZ / 2);
+    const place = (i) => { if (!zz) return ""; const k = nrs[i] - 1, col = Math.floor(k / 2) + 1; return `grid-column:${col + (col > half ? 1 : 0)};grid-row:${(k % 2) + 1}`; };
     const jack = (p, i) => {
       const s = p.s, up = s && s.up, lc = !s ? C.off : !up ? "#333" : s.speed >= 1000 ? "#39d353" : "#ffb300";
       const t = s ? s.total || 0 : 0, act = up && t > 0.05;
-      const tip = `P${String(i + 1).padStart(2, "0")} ${esc(p.name || "frei")} · ${s ? s.link : "kein Sensor"}${up ? ` · ⬇ ${fmtRs(s.rx)} ⬆ ${fmtRs(s.tx)} Mbit/s` : ""}${s && s.err ? ` · ${s.err} Fehler` : ""}`;
-      return `<div class="pt${zz && i % 2 ? " bot" : ""}" style="${place(i)}" title="${tip}"><span class="pn">${i + 1}</span><div class="jack"><span class="led l ${up ? "on" : ""}" style="--lc:${lc}"></span>
-        <span class="led r ${act ? "on act" : ""}" style="--lc:#39d353;--sp:${Math.max(0.15, Math.min(1.2, 1 / Math.sqrt(t + 0.01))).toFixed(2)}s"></span></div>
+      const tip = `${pnr(i)} ${esc(p.name || "frei")} · ${s ? s.link : "kein Sensor"}${up ? ` · ⬇ ${fmtRs(s.rx)} ⬆ ${fmtRs(s.tx)} Mbit/s` : ""}${s && s.err ? ` · ${s.err} Fehler` : ""}`;
+      return `<div class="pt${zz && nrs[i] % 2 === 0 ? " bot" : ""}" style="${place(i)}" title="${tip}"><span class="pn">${nrs[i]}</span><div class="jack"><span class="led l ${up ? "on" : ""}" style="--lc:${lc}"></span>
+        <span class="led r ${act ? "on act" : ""}" style="--lc:#39d353;--sp:${Math.max(0.15, Math.min(1.2, 1 / Math.sqrt(Math.max(0, t) + 0.01))).toFixed(2)}s"></span></div>
         <span class="pv" style="color:${s && s.err ? "#ff8a80" : "#fff"}">${up ? (t >= 0.05 ? fmtRs(t) : "·") : ""}</span></div>`;
     };
     const used = info.map((p, i) => ({ ...p, i })).filter((p) => p.name || (p.s && p.s.up));
     const rows = used.map((p) => {
       const s = p.s, up = s && s.up;
-      return `<div class="it"><span class="no">P${String(p.i + 1).padStart(2, "0")}</span>
+      return `<div class="it"><span class="no">${pnr(p.i)}</span>
         <span class="nm">${esc(p.name || "unbenannt")}<small>${s ? (up ? (s.speed >= 1000 ? "1G" : s.speed + "M") : "down") : "–"}</small></span>
         <span class="v" style="color:${C.down}"><b>${up ? fmtRs(s.rx) : "–"}</b></span><span class="v" style="color:${C.up}"><b>${up ? fmtRs(s.tx) : "–"}</b></span></div>`;
     }).join("");
     const upN = info.filter((p) => p.s && p.s.up).length, sum = info.reduce((a, p) => a + ((p.s && p.s.up && p.s.total) || 0), 0);
     const errs = info.reduce((a, p) => a + ((p.s && p.s.err) || 0), 0);
-    const downNamed = info.filter((p) => p.name && p.s && !p.s.na && !p.s.up).map((p) => p.name);
+    const downNamed = info.filter((p) => p.name && p.s && !p.s.na && !p.s.up).map((p) => esc(p.name));
     const noData = info.filter((p) => p.name && (!p.s || p.s.na)).map((p) => p.name), anyS = info.some((p) => p.s && !p.s.na);
     const top = [...info].filter((p) => p.s && p.s.up).sort((a, b) => (b.s.total || 0) - (a.s.total || 0))[0];
     const inet = c.internet ? st(h, c.internet) : null;
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:switch"></ha-icon>${esc(c.name)}</div>
-      <div class="panel"><div class="ph"><span>${(c.model || "").toUpperCase()}</span><b>${upN}/${n} Link</b></div>
+      <div class="panel"><div class="ph"><span>${esc(String(c.model || "").toUpperCase())}</span><b>${upN}/${n} Link</b></div>
         <div class="rows${zz ? " zz" : ""}" style="--cols:${cols};--half:${half}">${info.map(jack).join("")}</div></div>
       <div class="kp">
         <div class="inner box"><span class="kl">Last gesamt</span><span class="kv num">${fmtRs(sum)}</span><span class="kl" style="font-size:10px">Mbit/s rx+tx</span></div>
-        <div class="inner box"><span class="kl">Top-Port</span><span class="kv" style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${top ? top.name || "P" + (info.indexOf(top) + 1) : "–"}</span><span class="kl num" style="font-size:10px">${top ? fmtRs(top.s.total) + " Mbit/s" : ""}</span></div>
+        <div class="inner box"><span class="kl">Top-Port</span><span class="kv" style="font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${top ? esc(top.name || pnr(info.indexOf(top))) : "–"}</span><span class="kl num" style="font-size:10px">${top ? fmtRs(top.s.total) + " Mbit/s" : ""}</span></div>
         <div class="inner box"><span class="kl">Paketfehler</span><span class="kv num" style="color:${errs ? "#a11a1a" : "#1b6b1b"}">${errs}</span><span class="kl" style="font-size:10px">Zähler seit Switch-Start</span></div>
-        <div class="inner box"><span class="kl">Status</span><span class="kv" style="font-size:14px;color:${downNamed.length ? "#a11a1a" : !anyS || noData.length ? "#a35200" : "#1b6b1b"}">${downNamed.length ? downNamed.length + " belegt, aber down" : !anyS ? "keine Daten" : noData.length ? noData.length + " ohne Daten" : "alles verbunden"}</span><span class="kl" style="font-size:10px">${inet ? "Internetzugang " + (inet.state === "on" ? "erlaubt" : "gesperrt") : ""}</span></div>
+        <div class="inner box"><span class="kl">Status</span><span class="kv" style="font-size:14px;color:${downNamed.length ? "#a11a1a" : !anyS || noData.length ? "#a35200" : "#1b6b1b"}">${downNamed.length ? downNamed.length + " belegt, aber down" : !anyS ? "keine Daten" : noData.length ? noData.length + " ohne Daten" : "alles verbunden"}</span><span class="kl" style="font-size:10px">${inet ? "Internetzugang " + (inet.state === "on" ? "erlaubt" : inet.state === "off" ? "gesperrt" : "–") : ""}</span></div>
       </div>
       ${rows ? `<div class="inner list"><div class="it h"><span></span><span style="text-align:left">Belegung</span><span>⬇ rx</span><span>⬆ tx</span></div>${rows}</div>` : ""}
       ${downNamed.length ? `<div class="pills" style="margin-top:8px;justify-content:center"><span class="pill bad"><ha-icon icon="mdi:lan-disconnect"></ha-icon>${downNamed.join(", ")}</span></div>` : ""}
@@ -9973,10 +10215,11 @@ class NetFritz extends NetBase {
     const h = this._hass, c = this._config, D = c.devices || [];
     const rows = D.map((d) => {
       let ok = null, info = [];
-      if (d.status) { ok = st(h, d.status) && h.states[d.status].state === "on"; info.push(ok ? `online seit ${since(h.states[d.status].last_changed)}` : "WAN getrennt"); }
-      if (d.uptime) { const u = st(h, d.uptime); const valid = u && !["unavailable", "unknown"].includes(u.state); if (ok == null) ok = !!valid; info.push(valid ? `läuft seit ${since(u.state)}` : "keine Betriebszeit"); }
-      if (d.tracker) { const t = st(h, d.tracker); const home = t && t.state === "home"; if (ok == null || !d.uptime) ok = home && (ok !== false);
-        if (t) { const a = t.attributes; info.push(home ? `${a.connection_type || "verbunden"}${a.connected_to ? " → " + a.connected_to : ""}${a.ssid ? " · " + a.ssid : ""}` : "nicht erreichbar"); if (a.ip) info.push(a.ip); } }
+      const naS = (x) => !x || ["unavailable", "unknown"].includes(x.state);   /* v1.3.4: ohne Daten grau statt "Störung" */
+      if (d.status) { const s0 = st(h, d.status); if (!naS(s0)) ok = s0.state === "on"; info.push(naS(s0) ? "Status: keine Daten" : ok ? `online seit ${since(s0.last_changed)}` : "WAN getrennt"); }
+      if (d.uptime) { const u = st(h, d.uptime); const valid = u && !["unavailable", "unknown"].includes(u.state); if (ok == null && u) ok = !!valid; info.push(valid ? `läuft seit ${since(u.state)}` : "keine Betriebszeit"); }
+      if (d.tracker) { const t = st(h, d.tracker); const home = t && t.state === "home"; if (naS(t)) info.push("Tracker: keine Daten"); else if (ok == null || !d.uptime) ok = home && (ok !== false);
+        if (!naS(t)) { const a = t.attributes; info.push(home ? `${a.connection_type || "verbunden"}${a.connected_to ? " → " + a.connected_to : ""}${a.ssid ? " · " + a.ssid : ""}` : "nicht erreichbar"); if (a.ip) info.push(a.ip); } }
       const tmp = d.temp ? num(h, d.temp) : null;
       if (tmp != null) info.push(`CPU ${fmtN(tmp, 0)} °C`);
       if (d.restart) { const r = st(h, d.restart); if (r && !isNaN(Date.parse(r.state))) info.push(`letzter Neustart ${new Date(r.state).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" })} ${hhmm(new Date(r.state))}`); }
@@ -9991,11 +10234,11 @@ class NetFritz extends NetBase {
     let rotHtml = "";
     if (rot.length) {
       const order = [...rot].sort((a, b) => a.t - b.t), next = order[0];
-      const [hh, mm] = String(c.rotation_time || "02:00").split(":").map(Number), nt = new Date(); nt.setHours(hh, mm || 0, 0, 0); if (nt <= new Date()) nt.setDate(nt.getDate() + 1);
+      const [hh, mm] = String(c.rotation_time || "02:00").split(":").map(Number), nt = new Date(); nt.setHours(isNaN(hh) ? 2 : hh, mm || 0, 0, 0); if (nt <= new Date()) nt.setDate(nt.getDate() + 1);
       const day = nt.toDateString() === new Date().toDateString() ? "heute" : "morgen";
       rotHtml = `<div class="inner rot"><ha-icon icon="mdi:restart"></ha-icon><div><div class="kl">Nächster Rotations-Neustart · ${day} ${hhmm(nt)}</div>
         <div class="kv" style="font-size:16px">${esc(next.d.name)} <span class="kl">${esc(next.d.sub || "")}</span></div>
-        <div class="seq">${order.map((x, i) => `<span class="${i === 0 ? "nx" : ""}">${x.d.name.replace(/^Repeater\s*/, "")}</span>`).join("")}</div></div></div>`;
+        <div class="seq">${order.map((x, i) => `<span class="${i === 0 ? "nx" : ""}">${esc(String(x.d.name || "").replace(/^Repeater\s*/, ""))}</span>`).join("")}</div></div></div>`;
     }
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:router-wireless"></ha-icon>FRITZ! Geräte & Mesh</div>${rows}${rotHtml}
       <div class="sub">Rotation: der Repeater mit dem ältesten Neustart ist als Nächster dran</div>`;
@@ -10016,7 +10259,7 @@ const SCHEMA = {
     f("tree", "Baum (YAML: name, icon, port, port_label, sub, switch, status, children)", OBJ)] },
   "net-switch": { fields: [f("name", "Name", TXT), f("model", "Modell", TXT),
     f("layout", "Port-Anordnung", { select: { mode: "dropdown", options: [{ value: "auto", label: "Automatisch" }, { value: "zigzag", label: "Wie am Gerät (oben ungerade, unten gerade)" }, { value: "linear", label: "Fortlaufend" }] } }), f("internet", "Internetzugang-Schalter (optional)", ENT)],
-    lists: [{ key: "ports", title: "Ports (Reihenfolge = Portnummer)", add: "Port hinzufügen", fields: [f("name", "Belegung (leer = frei)", TXT), f("entity", "Bandbreiten-Sensor", ENT)],
+    lists: [{ key: "ports", title: "Ports", add: "Port hinzufügen", fields: [f("name", "Belegung (leer = frei)", TXT), f("entity", "Bandbreiten-Sensor", ENT), f("nr", "Portnummer (leer = aus dem Sensornamen, sonst Reihenfolge)", NUM(1, 64))],
       blank: () => ({ name: "", entity: "" }) }] },
   "net-fritz": { fields: [f("rotation_time", "Uhrzeit Rotations-Neustart (HH:MM)", TXT)],
     lists: [{ key: "devices", title: "Geräte", add: "Gerät hinzufügen", fields: [f("name", "Name", TXT), f("sub", "Ort", TXT), f("icon", "Icon", ICON),
@@ -10035,6 +10278,12 @@ for (const [type, K] of Object.entries(KL)) {
 /* Feldnamen der Listen (Geräte, Ports) für den Auto-Editor des Atlas */
 REG.labels = REG.labels || {};
 for (const [type, S] of Object.entries(SCHEMA)) { const m = {}; for (const L of S.lists || []) for (const x of L.fields) m[x.name] = x.label; REG.labels[type] = { ...(REG.labels[type] || {}), ...m }; }
+/* v1.3.4: Felder, die eine Entitaet erwarten (Entitaets-Auswahl im Editor, auch in Listen) */
+Object.assign(REG.ent, {
+  "net-wan": ["lan_total"],
+  "net-topology": ["port", "status"],
+  "net-switch": ["entity", "internet"],
+  "net-fritz": ["restart", "status", "temp", "tracker", "uptime"] });
 REG.req = REG.req || {};
 Object.assign(REG.req, { "net-wan": ["wan"], "net-topology": ["tree"], "net-switch": ["ports"], "net-fritz": ["devices"] });
 REG.ver = (REG.ver || 0) + 1;
@@ -10047,7 +10296,7 @@ customElements.whenDefined("energie-atlas").then(() => {
 const REG = window.energieAtlas;
 const COMPACT_W = 560;
 const BC = { db: "var(--ea-akzent,#000080)", ha: "#ffa600", rest: "#9e9e9e" };
-const DEF = { entity: "", warn_free_gb: 50, max_alter_db_h: 26, max_alter_ha_h: 50, max_alter_spiegel_h: 40, warn_temp_c: 55, warn_wear: 20 };
+const DEF = { entity: "", warn_free_gb: 50, max_alter_db_h: 26, max_alter_ha_h: 50, max_alter_spiegel_h: 40, max_alter_smart_h: 168, warn_temp_c: 55, warn_wear: 20 };
 const fmt = (v, d = 0) => (v == null || isNaN(v) ? "–" : Number(v).toLocaleString("de-DE", { minimumFractionDigits: d, maximumFractionDigits: d }));
 const { esc } = REG.util;
 const isSet = (v) => (REG.util && REG.util.has ? REG.util.has(v) : v != null && v !== "");
@@ -10058,7 +10307,7 @@ const key = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${d.get
 function dbSets(files) {
   const m = {};
   files.forEach((f) => {
-    const mt = f.f.match(/(\d{4})-(\d{2})-(\d{2})/);
+    const mt = String(f.f || "").match(/(\d{4})-(\d{2})-(\d{2})/);
     const k = mt ? `${mt[1]}-${+mt[2] - 1}-${+mt[3]}` : key(f.t * 1000);
     const s = (m[k] = m[k] || { t: 0, size: 0, dump: false, glob: false, conf: false });
     s.t = Math.max(s.t, f.t * 1000); s.size += f.s;
@@ -10071,7 +10320,7 @@ function haDaysOf(files) {
   files.forEach((f) => { const k = key(f.t * 1000); const s = (m[k] = m[k] || { t: 0, n: 0, size: 0 }); s.t = Math.max(s.t, f.t * 1000); s.n++; s.size += f.s; });
   return Object.values(m).sort((a, b) => b.t - a.t);
 }
-function smartRow(s, name, c, errs) {
+function smartRow(s, name, c, errs, stale) {
   if (!s) return `<div class="smart neutral"><span><ha-icon icon="mdi:heart-pulse"></ha-icon>SMART: noch keine Daten</span></div>`;
   const bad = s.ok === false, sec = (s.realloc || 0) + (s.pending || 0);
   const hot = s.temp != null && s.temp >= c.warn_temp_c, worn = s.wear != null && s.wear <= c.warn_wear;
@@ -10080,13 +10329,16 @@ function smartRow(s, name, c, errs) {
   if (hot) errs.push(`${name}: ${s.temp} °C`);
   if (worn) errs.push(`${name}: SSD-Lebensdauer nur noch ${s.wear} %`);
   const old = s.t ? (Date.now() / 1000 - s.t) / 3600 : null;
+  /* v1.3.4: alte SMART-Werte nicht mehr gruen als "gesund" zeigen */
+  const alt = old != null && old > (Number(c.max_alter_smart_h) || 168), good = alt ? "neutral" : "good", tage = old != null && old >= 48, dauer = old == null ? "" : tage ? `${fmt(old / 24, 0)} Tage` : `${fmt(old, 0)} h`;
+  if (alt && stale) stale.push(`${name} (${dauer})`);
   const it = (icon, txt, cls, tip) => `<span class="${cls || ""}" title="${esc(tip || "")}"><ha-icon icon="${icon}"></ha-icon>${txt}</span>`;
-  return `<div class="smart">${it(bad ? "mdi:heart-broken" : "mdi:heart-pulse", bad ? "SMART FEHLER" : "SMART gesund", bad ? "bad" : "good", "SMART-Gesamtstatus" + (s.model ? " · " + s.model : ""))}
+  return `<div class="smart">${it(bad ? "mdi:heart-broken" : "mdi:heart-pulse", bad ? "SMART FEHLER" : "SMART gesund", bad ? "bad" : good, "SMART-Gesamtstatus" + (s.model ? " · " + s.model : ""))}
     ${it("mdi:timer-outline", `${fmt(s.h)} h`, "", `Betriebsstunden · ${fmt((s.h || 0) / 24, 0)} Tage`)}
     ${s.temp != null ? it("mdi:thermometer", `${s.temp} °C`, hot ? "bad" : "", "Temperatur") : ""}
-    ${it("mdi:grid", sec ? `${s.realloc || 0} / ${s.pending || 0} Sektoren` : "0 defekte Sektoren", sec ? "bad" : "good", "Sektoren umverteilt / schwebend")}
-    ${s.wear != null ? it("mdi:battery-heart-variant", `Lebensdauer ${s.wear} %`, worn ? "bad" : s.wear <= 50 ? "warnc" : "good", "SSD-Restlebensdauer laut Controller (100 % = neu)") : ""}
-    ${old != null && old > 3 ? it("mdi:clock-alert-outline", `SMART vor ${fmt(old, 0)} h`, "neutral", "Letzte SMART-Abfrage (HDD schlief)") : ""}</div>`;
+    ${it("mdi:grid", sec ? `${s.realloc || 0} / ${s.pending || 0} Sektoren` : "0 defekte Sektoren", sec ? "bad" : good, "Sektoren umverteilt / schwebend")}
+    ${s.wear != null ? it("mdi:battery-heart-variant", `Lebensdauer ${s.wear} %`, worn ? "bad" : s.wear <= 50 ? "warnc" : good, "SSD-Restlebensdauer laut Controller (100 % = neu)") : ""}
+    ${old != null && old > 3 ? it("mdi:clock-alert-outline", `SMART vor ${dauer}${tage ? "n" : ""}`, alt ? "warnc" : "neutral", alt ? "Seit der letzten SMART-Abfrage ist zu viel Zeit vergangen – Werte veraltet" : "Letzte SMART-Abfrage (HDD schlief)") : ""}</div>`;
 }
 const STYLE = `
   :host { display:block; }
@@ -10095,8 +10347,9 @@ const STYLE = `
   .title ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); }
   .banner { display:flex; align-items:flex-start; gap:8px; border-radius:10px; padding:8px 12px; margin-bottom:12px; font-size:13px; font-weight:600; }
   .banner.ok { background: rgba(27,122,27,0.10); color:#1b7a1b; }
+  .banner.alt { background: rgba(255,166,0,0.18); color:#8a5a00; }
   .banner.alarm { background: rgba(198,40,40,0.16); color:#a11a1a; }
-  .banner ha-icon { --mdc-icon-size:20px; flex:none; }
+  .banner ha-icon { --mdc-icon-size:20px; flex:none; } .banner > div { min-width:0; overflow-wrap:anywhere; }
   .drives { display:grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap:10px; }
   .drive { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; padding:12px; min-width:0; }
   .dhead { display:flex; align-items:center; gap:8px; }
@@ -10170,7 +10423,8 @@ class Drives {
     if (!st) return `<div class="err">Sensor ${esc(c.entity)} nicht gefunden.</div>`;
     const drives = st.attributes.laufwerke;
     if (!Array.isArray(drives)) return `<div class="err">Keine Daten vom db-server (Sensor: ${esc(st.state)}).</div>`;
-    const errs = [];
+    const errs = [], smartAlt = [];
+    if (!drives.length) errs.push("Der db-server meldet kein Laufwerk");   /* v1.3.4: war "Alle Backups aktuell" */
     const dataAge = st.attributes.ts ? (Date.now() / 1000 - st.attributes.ts) / 3600 : null;
     if (dataAge != null && dataAge > 1) errs.push(`Daten vom db-server ${fmt(dataAge, 0)} h alt`);
     if (dataAge == null || isNaN(dataAge)) errs.push("Datenstand vom db-server unbekannt");
@@ -10228,7 +10482,7 @@ class Drives {
           <div class="meta">Neuestes: <span class="${haOld ? "bad" : "good"}">${age(haNew)}</span>${haF.length ? ` · Ø ${size(haB / haF.length)}` : ""}</div>
           <div class="chips">${haChips || '<span class="neutral" style="font-size:11px">keine</span>'}</div>
         </div>
-        ${smartRow(d.smart, d.name, c, errs)}
+        ${smartRow(d.smart, d.name, c, errs, smartAlt)}
       </div>`;
     }).join("");
     const sy = st.attributes.system;
@@ -10238,13 +10492,13 @@ class Drives {
       <div class="cap"><div style="width:${((sy.used / sy.total) * 100).toFixed(2)}%;background:${BC.db}" title="belegt ${size(sy.used)}"></div></div>
       <div class="legend"><span><i style="background:${BC.db}"></i>belegt <b>${size(sy.used)}</b></span>
         <span><i style="background:var(--ea-tr,rgba(0,0,0,0.08))"></i>von <b>${size(sy.total)}</b> · ${fmt((sy.used / sy.total) * 100, 0)} % belegt</span></div>
-      ${smartRow(sy.smart, sy.name || "System", c, errs)}</div>` : "";
+      ${smartRow(sy.smart, sy.name || "System", c, errs, smartAlt)}</div>` : "";
     const sp = st.attributes.log_spiegel || "";
     if (drives.length > 1 && drives[1].online && sp && !sp.startsWith("Spiegel OK")) errs.push(`Spiegel: ${sp}`);
     const banner = errs.length
       ? `<div class="banner alarm"><ha-icon icon="mdi:alert"></ha-icon><div>${errs.map(esc).join("<br>")}</div></div>`
-      : `<div class="banner ok"><ha-icon icon="mdi:shield-check"></ha-icon><div>Alle Backups aktuell${compact ? "" : " – beide Laufwerke eingehängt, DB-Dump und HA-Backup frisch"}</div></div>`;
-    return `<div class="title"><ha-icon icon="mdi:harddisk"></ha-icon>Backup-Laufwerke</div>${banner}
+      : `<div class="banner ok"><ha-icon icon="mdi:shield-check"></ha-icon><div>Alle Backups aktuell${compact ? "" : ` – ${drives.length === 2 ? "beide" : drives.length === 1 ? "das" : `alle ${drives.length}`} Laufwerk${drives.length === 1 ? "" : "e"} eingehängt, DB-Dump und HA-Backup frisch`}</div></div>`;
+    return `<div class="title"><ha-icon icon="mdi:harddisk"></ha-icon>Backup-Laufwerke</div>${banner}${smartAlt.length ? `<div class="banner alt"><ha-icon icon="mdi:clock-alert-outline"></ha-icon><div>SMART-Werte veraltet: ${esc(smartAlt.join(", "))}</div></div>` : ""}
       <div class="drives">${panels}${sysPanel}</div>
       <div class="sub">${sp && !compact ? esc(sp) + " · " : ""}Stand ${st.attributes.ts ? new Date(st.attributes.ts * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }) : "–"} · Chip = Backup-Tag, Maus drüber zeigt Uhrzeit und Größe</div>`;
   }
@@ -10256,7 +10510,7 @@ REG.editors["backup-drives"] = {
   label: "Server: Backup-Laufwerke", group: "Server", groupIcon: "mdi:server",
   fields: [{ name: "entity", label: "Status-Sensor (JSON vom db-server)", selector: { entity: { domain: "sensor" } } },
     N("warn_free_gb", "Warnen unter … GB frei", 5, 500, 5), N("max_alter_db_h", "DB-Dump höchstens … h alt", 6, 168, 1),
-    N("max_alter_ha_h", "HA-Backup höchstens … h alt", 6, 336, 1), N("max_alter_spiegel_h", "Spiegel (HDD 2) höchstens … h alt", 6, 168, 1),
+    N("max_alter_ha_h", "HA-Backup höchstens … h alt", 6, 336, 1), N("max_alter_spiegel_h", "Spiegel (HDD 2) höchstens … h alt", 6, 168, 1), N("max_alter_smart_h", "SMART-Werte höchstens … h alt", 24, 2160, 1),
     N("warn_temp_c", "SMART: warnen ab … °C", 30, 80, 1), N("warn_wear", "SMART: SSD-Lebensdauer warnen unter … %", 1, 100, 1)],
   blank: () => ({ type: "backup-drives" }),
 };
@@ -10331,7 +10585,7 @@ const getStore = (ent) => (STORES[ent] = STORES[ent] || { ent, items: null, err:
 async function load(s, hass, force) {
   if (s.loading) return s.loading;
   const st = hass.states[s.ent], stamp = st ? st.last_updated : null;
-  if (!force && s.items && stamp === s.stamp && Date.now() - s.at < 60e3) return;
+  if (!force && (s.items || s.err) && stamp === s.stamp && Date.now() - s.at < 60e3) return;   /* v1.3.4: auch nach einem Fehler 1 min Pause (vorher alle 5 s) */
   s.loading = (async () => {
     try {
       if (!st) throw new Error(`${s.ent} nicht gefunden`);
@@ -10382,10 +10636,10 @@ async function unbook(hass, s, e0) {
 const CSS = `
   :host { display:block; }
   .glass { color:var(--ea-text,var(--primary-text-color,#000)); box-sizing:border-box; font-family: var(--ha-font-family-body, var(--paper-font-body1_-_font-family, sans-serif)); }
-  .title { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; padding-bottom:6px; border-bottom:2px solid var(--ea-akzent,rgba(0,0,128,0.55)); }
+  .title { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:2px 8px; margin-bottom:10px; padding-bottom:6px; border-bottom:2px solid var(--ea-akzent,rgba(0,0,128,0.55)); }
   .title .t { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:700; text-transform:uppercase; letter-spacing:.08em; }
   .title ha-icon { --mdc-icon-size:20px; color:var(--ea-akzent,#000080); }
-  .title .meta { font-size:11px; opacity:.6; font-family: ui-monospace, "SF Mono", Consolas, monospace; white-space:nowrap; }
+  .title .meta { font-size:11px; opacity:.6; font-family: ui-monospace, "SF Mono", Consolas, monospace; }
   .inner { background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,0.05)); border:1px solid rgba(var(--ea-rrgb,255,255,255),var(--ea-krand,0.10)); border-radius:12px; }
   .mono, .num { font-family: ui-monospace, "SF Mono", Consolas, "Roboto Mono", monospace; font-variant-numeric: tabular-nums; }
   .num { text-align:right; white-space:nowrap; }
@@ -10409,7 +10663,7 @@ const CSS = `
   .btn.del { color:${COL.out}; border-color:rgba(178,34,34,0.45); }
   .btn.del.arm { background:${COL.out}; color:#fff; }
   .btn[disabled] { opacity:.5; cursor:default; }
-  .seg { display:inline-flex; border:1px solid rgba(0,0,128,0.3); border-radius:8px; overflow:hidden; }
+  .seg { display:inline-flex; flex-wrap:wrap; border:1px solid rgba(0,0,128,0.3); border-radius:8px; overflow:hidden; }
   .seg button { border:0; background:rgba(var(--ea-krgb,255,255,255),0.5); padding:5px 10px; font:inherit; font-size:12px; cursor:pointer; color:var(--ea-text,var(--primary-text-color,#000)); }
   .seg button + button { border-left:1px solid rgba(0,0,128,0.2); }
   .seg button.on { background:var(--ea-akzent,#000080); color:#fff; }
@@ -10431,7 +10685,7 @@ class Base {
   static get css() { return ""; }
   static get throttle() { return 5000; }
   constructor(c, el) {
-    this._config = { ...JSON.parse(JSON.stringify(this.constructor.defaults)), ...(c || {}) };
+    this._config = REG.util.grenzen(REG.util.formen({ ...JSON.parse(JSON.stringify(this.constructor.defaults)), ...(c || {}) }, this.constructor.defaults), this.constructor.grenzen || {});
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${CSS}${this.constructor.css}</style><div class="glass"><div class="load">Lade Akten…</div></div>`;
@@ -10596,6 +10850,7 @@ class Due extends Base {
 
 /* ---------- fin-plan ---------- */
 class Plan extends Base {
+  static get grenzen() { return { months: [1, 60, 12] }; }
   static get defaults() { return { entity: "", months: 12 }; }
   static get css() { return `svg { display:block; } svg text { fill:var(--ea-text,var(--primary-text-color,#000)); font-size:11px; } .lg { display:flex; justify-content:center; gap:14px; font-size:12px; margin-top:6px; } .lg i { display:inline-block; width:11px; height:9px; border-radius:2px; margin-right:5px; }`; }
   render(items) {
@@ -10609,16 +10864,16 @@ class Plan extends Base {
       if (TYP[e.typ].s < 0) O[k] += e.betrag; else I[k] += e.betrag;
     }
     const W = this._width(), cp = this._compact(), H = cp ? 200 : 230, pL = 52, pR = 6, pT = 10, pB = 34, pw = W - pL - pR, ph = H - pT - pB;
-    const mx = Math.max(50, ...O, ...I), unit = mx > 5000 ? 1000 : mx > 2000 ? 500 : mx > 800 ? 200 : mx > 300 ? 100 : 50, top = Math.ceil(mx / unit) * unit;
+    const mx = Math.max(50, ...O, ...I), unit = REG.util.stufe(mx > 5000 ? 1000 : mx > 2000 ? 500 : mx > 800 ? 200 : mx > 300 ? 100 : 50, mx), top = Math.ceil(mx / unit) * unit;
     const Y = (v) => pT + ph - (v / top) * ph, step = pw / cnt, bw = step * 0.36;
     let g = "";
-    for (let v = 0; v <= top + 0.1; v += unit) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${v ? 0.08 : 0.3}"/><text x="${pL - 5}" y="${Y(v) + 4}" text-anchor="end">${fmt(v, 0)}</text>`;
+    for (const v of REG.util.achse(0, top + 0.1, unit)) g += `<line x1="${pL}" x2="${W - pR}" y1="${Y(v)}" y2="${Y(v)}" style="stroke:var(--ea-text,var(--primary-text-color,#000))" stroke-opacity="${v ? 0.08 : 0.3}"/><text x="${pL - 5}" y="${Y(v) + 4}" text-anchor="end">${fmt(v, 0)}</text>`;
     ms.forEach((m, i) => {
       const x = pL + step * i + step * 0.12, sal = I[i] - O[i];
       g += `<rect x="${x.toFixed(1)}" y="${Y(O[i]).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Y(0) - Y(O[i])).toFixed(1)}" rx="2" fill="${COL.out}" fill-opacity=".85"><title>${MON[m.getMonth()]} ${m.getFullYear()} Ausgaben: ${eur(O[i])}</title></rect>`;
       g += `<rect x="${(x + bw + 2).toFixed(1)}" y="${Y(I[i]).toFixed(1)}" width="${bw.toFixed(1)}" height="${(Y(0) - Y(I[i])).toFixed(1)}" rx="2" fill="${COL.inc}" fill-opacity=".85"><title>${MON[m.getMonth()]} ${m.getFullYear()} Einnahmen: ${eur(I[i])}</title></rect>`;
-      g += `<text x="${pL + step * i + step / 2}" y="${H - 18}" text-anchor="middle">${cp && step < 34 ? MON[m.getMonth()].charAt(0) : MON[m.getMonth()]}</text>`;
-      if (!cp || step > 40) g += `<text x="${pL + step * i + step / 2}" y="${H - 4}" text-anchor="middle" style="font-size:10px;fill:${sal >= 0 ? COL.inc : COL.out}">${sal >= 0 ? "+" : "−"}${fmt(Math.abs(sal), 0)}</text>`;
+      g += `<text x="${pL + step * i + step / 2}" y="${H - 18}" text-anchor="middle">${(cp && step < 34) || step < 26 ? MON[m.getMonth()].charAt(0) : MON[m.getMonth()]}</text>`;
+      if (step > (cp ? 40 : 38)) g += `<text x="${pL + step * i + step / 2}" y="${H - 4}" text-anchor="middle" style="font-size:10px;fill:${sal >= 0 ? COL.inc : COL.out}">${sal >= 0 ? "+" : "−"}${fmt(Math.abs(sal), 0)}</text>`;
     });
     const so = O.reduce((a, b) => a + b, 0), si = I.reduce((a, b) => a + b, 0);
     this.box.innerHTML = this.head("mdi:chart-bar", this._config.title || `Zahlungsplan · ${cnt} Monate`, `Saldo ${eur(si - so, true)}`) +
@@ -10673,11 +10928,14 @@ class Journal extends Base {
         `<div class="tools">${seg("typ", [["alle", "Alle"], ["rechnung", "Rechnungen"], ["abo", "Dauerzahlungen"], ["einnahme", "Einnahmen"]])}
         ${seg("st", [["aktiv", "Aktiv"], ["erledigt", "Erledigt"], ["alle", "Alle"]])}<input type="search" placeholder="Suchen: Name, Partner, Az., Kategorie" value="${esc(this._f.q)}"></div>
         <div class="tb"></div><div class="bar"><span class="msg"></span></div>`;
-      this.box.querySelector('input[type="search"]').addEventListener("input", (ev) => { this._f.q = ev.target.value; this._editLock = false; this._table(); });
+      this.box.querySelector('input[type="search"]').addEventListener("input", (ev) => { this._f.q = ev.target.value; this._editLock = false; this._table(true); });
     }
     this._table();
   }
-  _table() {
+  /* merken: Eingaben eines offenen Formulars nach dem Neuaufbau wieder einsetzen (v1.3.4: Suche, Filter und Aktionen an anderen Zeilen verwarfen sie) */
+  _table(merken) {
+    const alt = merken && this._ed ? this.box.querySelector(`.edit[data-uid="${CSS_ESC(this._ed)}"]`) : null;
+    const werte = alt ? [...alt.querySelectorAll("[name]")].map((x) => [x.name, x.type === "checkbox" ? x.checked : x.value]) : [];
     const items = this.store.items || [], f = this._f, q = f.q.toLowerCase(), cp = this._compact();
     const list = items.filter((e) => (f.typ === "alle" || e.typ === f.typ) && (f.st === "alle" || (f.st === "aktiv") === !e.done) &&
       (!q || [e.name, e.partner, e.az, e.kat, e.ref, e.notiz].join(" ").toLowerCase().includes(q)))
@@ -10707,6 +10965,8 @@ class Journal extends Base {
     if (keepEd) return; /* offenes Formular nicht durch Neuladen ueberschreiben */
     tb.innerHTML = list.length ? `<table><thead><tr>${cp ? "" : "<th>Az.</th>"}<th>Vorgang</th>${cp ? "" : "<th>Art</th><th>Turnus</th>"}<th class="num">Betrag</th><th>Fällig</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
       : `<div class="empty">Keine Vorgänge für diese Auswahl.</div>`;
+    const neu = werte.length ? tb.querySelector(`.edit[data-uid="${CSS_ESC(this._ed)}"]`) : null;
+    if (neu) for (const [n, v] of werte) { const x = neu.querySelector(`[name="${n}"]`); if (x) { if (x.type === "checkbox") x.checked = v; else x.value = v; } }
     this.box.querySelector(".title .meta").textContent = `${list.length} von ${items.length} Vorgängen`;
     this._editLock = !!this._ed;
   }
@@ -10714,17 +10974,18 @@ class Journal extends Base {
     if (a.startsWith("f:")) {
       const [, k, v] = a.split(":"); this._f[k] = v;
       this.box.querySelectorAll(`.seg[data-k="${k}"] button`).forEach((b) => b.classList.toggle("on", b.dataset.act === a));
-      this._editLock = false; this._table(); return;
+      this._editLock = false; this._table(true); return;
     }
     const e = this.find(uid); if (!e) return;
     if (a === "edit") { this._ed = this._ed === uid ? null : uid; this._editLock = false; this._table(); return; }
     if (a === "del") {
       if (!btn.classList.contains("arm")) { btn.classList.add("arm"); btn.textContent = "Wirklich löschen?"; setTimeout(() => { if (btn.isConnected) { btn.classList.remove("arm"); btn.textContent = "Löschen"; } }, 4000); return; }
-      this.run(async () => { if (this._ed === uid) this._ed = null; this._editLock = false; await remove(this._hass, this.store, e); this.toast(`${e.az || e.name} gelöscht.`); }, btn);
+      /* v1.3.4: Formular erst nach dem Erfolg schliessen – schlug der Aufruf fehl, waren die Eingaben weg */
+      this.run(async () => { await remove(this._hass, this.store, e); if (this._ed === uid) this._ed = null; this._editLock = false; this._table(true); this.toast(`${e.az || e.name} gelöscht.`); }, btn);
       return;
     }
     if (a === "book" || a === "unbook") {
-      this.run(async () => { this._editLock = false; await (a === "book" ? book : unbook)(this._hass, this.store, e); this.toast(`${e.az || e.name}: ${a === "book" ? "gebucht" : "letzte Buchung zurückgenommen"}.`); }, btn);
+      this.run(async () => { await (a === "book" ? book : unbook)(this._hass, this.store, e); this._editLock = false; this._table(this._ed !== uid); this.toast(`${e.az || e.name}: ${a === "book" ? "gebucht" : "letzte Buchung zurückgenommen"}.`); }, btn);
       return;
     }
     if (a === "save") {
@@ -10732,7 +10993,7 @@ class Journal extends Base {
       const [n, err] = readForm(root, e);
       if (err) { this.toast(err, true); return; }
       if (n.typ !== e.typ && e.az && e.az.slice(0, 2) !== TYP[n.typ].p) n.az = nextAz(this.store, n.typ);
-      this.run(async () => { this._ed = null; this._editLock = false; await save(this._hass, this.store, n, false); this.toast(`${n.az || n.name} gespeichert.`); }, btn);
+      this.run(async () => { await save(this._hass, this.store, n, false); if (this._ed === uid) this._ed = null; this._editLock = false; this._table(true); this.toast(`${n.az || n.name} gespeichert.`); }, btn);
     }
   }
 }
@@ -10855,7 +11116,11 @@ class Base {
   static get css() { return ""; }
   static get throttle() { return 1500; }
   constructor(c, el) {
-    this.c = { ...clone(this.constructor.defaults), ...(c || {}) };
+    this.c = { ...clone(this.constructor.defaults), ...clone(c || {}) };
+    if (REG.util && REG.util.formen) REG.util.formen(this.c, this.constructor.defaults);
+    /* v1.3.4: Farben landen unveraendert im SVG -> Sonderzeichen maskieren; leere Listeneintraege weg */
+    const sauber = (o) => { for (const k of Object.keys(o)) { const v = o[k]; if (typeof v === "string") { if (/color$/.test(k)) o[k] = esc(v); } else if (Array.isArray(v)) { o[k] = v.filter((x) => x != null); o[k].forEach((x) => x && typeof x === "object" && sauber(x)); } else if (v && typeof v === "object") sauber(v); } };
+    sauber(this.c);
     this.el = el;
     this.sr = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.sr.innerHTML = `<style>${CSS}${this.constructor.css}${REG.util.leg ? REG.util.leg.css : ""}</style><div class="w"><div class="ld">Lade…</div></div>`;
@@ -10903,7 +11168,7 @@ class Base {
   _draw() {
     try {
       const cs = getComputedStyle(this.el), gv = (k, d) => (cs.getPropertyValue(k) || "").trim() || d;
-      TR = gv("--ea-tr", "rgba(0,0,0,0.10)"); AK = gv("--ea-akzent", "#000080"); TX = gv("--ea-text", "#000");
+      TR = gv("--ea-tr", "rgba(0,0,0,0.10)"); AK = gv("--ea-akzent", "#000080"); TX = gv("--ea-text", gv("--primary-text-color", "#000"));   /* v1.3.4: im dunklen Design sonst schwarz auf dunkel */
       const html = this.render(this.h);
       if (html != null && html !== this._sig) { this._sig = html; this.box.innerHTML = html; if (this.after) this.after(); }
     } catch (e) { this._sig = null; this.box.innerHTML = `<div class="err">Fehler: ${esc(e.message || e)}</div>`; }
@@ -11635,7 +11900,7 @@ const STYLE = `
   .seg button:disabled { cursor:default; }
   .hint { font-size:11px; opacity:.65; margin:-4px 0 10px; line-height:1.4; }
   .banner { display:flex; align-items:flex-start; gap:8px; border-radius:10px; padding:8px 12px; margin-bottom:10px; font-size:12px; font-weight:600; }
-  .banner ha-icon { --mdc-icon-size:18px; flex:none; }
+  .banner ha-icon { --mdc-icon-size:18px; flex:none; } .banner > div { min-width:0; overflow-wrap:anywhere; }
   .banner.info { background:rgba(0,0,128,0.08); color:#000080; }
   .banner.warn { background:rgba(255,166,0,0.16); color:#8a5a00; }
   .banner.bad { background:rgba(198,40,40,0.14); color:#a11a1a; }

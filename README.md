@@ -113,7 +113,7 @@ Siehe [CHANGELOG.md](CHANGELOG.md).
 
 ## Tests
 
-Laufzeittests mit Node und jsdom: `cd tests && npm ci && ./alle_tests.sh ../energie-atlas.js`. `card_test6.js` prüft die Zeitraumauswertung gegen eine Nachbildung des HA-Recorders (`rec_sim.js`); `tests/recorder/` macht dasselbe gegen einen echten HA-Recorder (pytest-homeassistant-custom-component, SQLite) – Anleitung dort.
+Laufzeittests mit Node und jsdom: `cd tests && npm ci && ./alle_tests.sh ../energie-atlas.js`. `card_test6.js` prüft die Zeitraumauswertung gegen eine Nachbildung des HA-Recorders (`rec_sim.js`); `tests/recorder/` macht dasselbe gegen einen echten HA-Recorder (pytest-homeassistant-custom-component, SQLite) – Anleitung dort. `tests/browser/` prüft die Card in einem echten Browser (Chromium über Playwright): Layout bei verschiedenen Breiten, Zeichenbefehle, eingefrorene Seiten, Aufräumen, Speicher und den Bild-Editor – Anleitung dort.
 
 ## Hinweise
 
