@@ -142,8 +142,11 @@
     return res;
   }
 
+  window.__raster = raster;   // Zeitraster des Recorders (auch für regeln_seite.js)
   window.__mk = (opt = {}) => {
     const art = opt.zust || "normal"; const daten = opt.daten || "normal";
+    /* andere Datenlage: Die Card merkt sich Statistik einige Minuten – sonst käme die Antwort der vorigen Lage */
+    const lage = `${art}|${daten}|${opt.tz || ""}`; if (lage !== window.__lageAlt) { window.__lageAlt = lage; const U = (window.energieAtlas || {}).util; if (U && U.vergiss) U.vergiss(); }
     const st = staaten(art);
     const hazone = opt.tz || Intl.DateTimeFormat().resolvedOptions().timeZone;
     const antwort = (m) => {
@@ -209,7 +212,7 @@
     const ende = performance.now() + max; let still = 0;
     while (performance.now() < ende) {
       await new Promise((r) => setTimeout(r, 4));
-      if (window.__ws.offen === 0) { if (++still >= 4) break; } else still = 0;
+      if (window.__ws.offen === 0) { if (++still >= 14) break;   /* rund 70 ms Ruhe: Die Card sammelt Abfragen 20 ms und zeichnet nach einer Antwort leicht verzögert */ } else still = 0;
     }
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   };

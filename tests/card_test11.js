@@ -3,7 +3,7 @@
 // Das Layout selbst (nichts abgeschnitten bei 300–900 px) prüft tests/browser/ im echten Browser; jsdom rechnet kein Layout.
 const fs = require("fs"); const { JSDOM } = require("jsdom");
 const src = fs.readFileSync(process.argv[2], "utf8");
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => new Promise((r) => setTimeout(r, 25));   // v1.4.0: Statistikabfragen werden 20 ms lang gesammelt
 const ergebnisse = [];
 const ok = (n, b, i) => { ergebnisse.push(!!b); console.log(`${b ? "OK  " : "FEHL"} ${n}${i != null ? " – " + i : ""}`); };
 const ERWARTET = 21;
@@ -92,9 +92,9 @@ function voll(typ, feld, wert) {
       da ? `0xFFFFFFFF W -> ${linien(1000, 4294967295)} Linien` : "Hilfsfunktionen fehlen");
     const jetzt = Date.now(); const reihe = (wert, spitze) => { const z = []; for (let i = 280; i >= 1; i--) { const a = Math.floor((jetzt - i * 300e3) / 300e3) * 300e3; z.push({ start: a, end: a + 300e3, mean: i === 100 && spitze ? spitze : wert(i) }); } return z; };
     for (const [name, spitze, soll] of [["mit Ausreißer (2 MW in einer Zeile)", 2e6, null], ["ohne Ausreißer unverändert", 0, "-500,0,500,1,0k,1,5k,2,0k"]]) {
-      const h4 = { ...hass, callWS: async () => ({ "sensor.a": reihe((i) => 900 + 900 * Math.sin(i / 20), spitze), "sensor.b": reihe(() => 55, 0) }) };
+      const pa = spitze ? "sensor.a" : "sensor.a2", h4 = { ...hass, states: { ...hass.states, "sensor.a2": hass.states["sensor.a"] }, callWS: async () => ({ [pa]: reihe((i) => 900 + 900 * Math.sin(i / 20), spitze), "sensor.b": reihe(() => 55, 0) }) };
       const el = w.document.createElement("energie-atlas"); w.document.body.appendChild(el);
-      el.setConfig({ modules: [{ type: "mst-venus", soc: "sensor.b", power: "sensor.a", hours: 24 }] }); el.hass = h4; for (let i = 0; i < 12; i++) await tick(); await new Promise((r) => setTimeout(r, 100));
+      el.setConfig({ modules: [{ type: "mst-venus", soc: "sensor.b", power: pa, hours: 24 }] }); el.hass = h4; for (let i = 0; i < 12; i++) await tick(); await new Promise((r) => setTimeout(r, 100));
       const r = wurzel(el); const svg = r.querySelector("svg"); const fehler = [...r.querySelectorAll(".err")].map((x) => x.textContent.trim()).join(" | ");
       const n = svg ? svg.querySelectorAll("line").length : -1;
       const achse = svg ? [...svg.querySelectorAll("text")].filter((t) => t.getAttribute("text-anchor") === "end").map((t) => t.textContent).join() : "";

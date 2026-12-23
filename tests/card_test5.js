@@ -4,7 +4,7 @@
 process.env.TZ = process.env.TZ || "Europe/Berlin";
 const fs = require("fs"); const { JSDOM } = require("jsdom");
 const src = fs.readFileSync(process.argv[2], "utf8");
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => new Promise((r) => setTimeout(r, 25));   // v1.4.0: Statistikabfragen werden 20 ms lang gesammelt
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const ergebnisse = [];
 const ok = (n, b, i) => { ergebnisse.push(!!b); console.log(`${b ? "OK  " : "FEHL"} ${n}${i ? " – " + i : ""}`); };
@@ -47,7 +47,7 @@ const text = (el, sel) => { const x = modRoot(el).querySelector(sel); return x ?
       { states: { "sensor.z": { state: "1", attributes: {} } }, callWS: ws, connection: {} });
     await warte(200);
     const a = fr[0] || {}, h = (Date.parse(a.end_time) - Date.parse(a.start_time)) / 3600e3;
-    ok("Graph: letzte 24 h im Tagesraster = 24 h Abfrage", Math.abs(h - 24) < 0.02, `${h.toFixed(2)} h`);
+    ok("Graph: letzte 24 h im Tagesraster = 24 h Abfrage", h >= 23.99 && h <= 24.2, `${h.toFixed(2)} h`);
   }
   // 3) Graph "gestern": nach Mitternacht neuer Zeitraum (vorher blieb der alte Tag stehen)
   {

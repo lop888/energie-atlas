@@ -8,7 +8,7 @@
 process.env.TZ = process.env.TZ || "Europe/Berlin";
 const fs = require("fs"); const { JSDOM } = require("jsdom");
 const src = fs.readFileSync(process.argv[2], "utf8");
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => new Promise((r) => setTimeout(r, 25));   // v1.4.0: Statistikabfragen werden 20 ms lang gesammelt
 const ergebnisse = [];
 const ok = (n, b, i) => { ergebnisse.push(!!b); console.log(`${b ? "OK  " : "FEHL"} ${n}${i != null ? " – " + i : ""}`); };
 const ERWARTET = 4;

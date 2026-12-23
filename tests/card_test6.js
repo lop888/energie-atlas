@@ -6,7 +6,7 @@ process.env.TZ = process.env.TZ || "Europe/Berlin";
 const fs = require("fs"); const { JSDOM } = require("jsdom");
 const { recSim, zaehler, leistung, M5, H } = require("./rec_sim.js");
 const src = fs.readFileSync(process.argv[2], "utf8");
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => new Promise((r) => setTimeout(r, 25));   // v1.4.0: Statistikabfragen werden 20 ms lang gesammelt
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const ergebnisse = [];
 const ok = (n, b, i) => { ergebnisse.push(!!b); console.log(`${b ? "OK  " : "FEHL"} ${n}${i ? " – " + i : ""}`); };
@@ -129,9 +129,9 @@ const graph = (range, period, entity, change, more) => ({ modules: [{ type: "gra
     const rec = recSim({ slots: leistung(L(2026, 11, 13), L(2026, 11, 15, 1), () => 5), jetzt: () => w.jetzt() });
     const el = await karte(w, graph("d:2026-12-14", "hour", "sensor.p", false), hass(rec, "sensor.p", 5, "W"));
     await warte(300); const vor = rec.anfragen.length;
-    w.uhr(L(2026, 11, 15, 0, 0, 10)); el.hass = hass(rec, "sensor.p", 5, "W"); await warte(300);
+    w.uhr(L(2026, 11, 15, 0, 1, 10)); el.hass = hass(rec, "sensor.p", 5, "W"); await warte(300);   // v1.4.0: 1 min nach dem Ende, dann stehen die letzten 5 Minuten in der Statistik
     const neu = rec.anfragen.slice(vor);
-    ok("Fester Tag nach Mitternacht: Abschlussabfrage bis 00:00", neu.some((m) => Date.parse(m.end_time) === L(2026, 11, 15)), `${neu.length} neue Abfragen`);
+    ok("Fester Tag nach Mitternacht: Abschlussabfrage bis 00:00", neu.some((m) => Date.parse(m.end_time) >= L(2026, 11, 15)), `${neu.length} neue Abfragen`);
   }
   // 13) History-Ersatzpfad: 23:59 h 0 W + 1 min 1.440 W = Ø 1 W (vorher 720 W)
   {

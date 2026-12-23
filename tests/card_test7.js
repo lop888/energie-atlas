@@ -4,7 +4,7 @@ process.env.TZ = process.env.TZ || "Europe/Berlin";
 const fs = require("fs"); const { JSDOM } = require("jsdom");
 const { recSim, leistung, H } = require("./rec_sim.js");
 const src = fs.readFileSync(process.argv[2], "utf8");
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => new Promise((r) => setTimeout(r, 25));   // v1.4.0: Statistikabfragen werden 20 ms lang gesammelt
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const ergebnisse = [];
 const ok = (n, b, i) => { ergebnisse.push(!!b); console.log(`${b ? "OK  " : "FEHL"} ${n}${i != null ? " – " + i : ""}`); };
@@ -36,7 +36,7 @@ function zStunden(von, bis, kwh, luecke) { const m = new Map(); let s = 0; for (
     const slots = new Map([...leistung(now - 2 * 864e5, now, () => 100)].map(([t, v]) => [t, v]));
     const rec = recSim({ slots, jetzt: () => w.jetzt() });
     const recB = recSim({ slots: leistung(now - 2 * 864e5, now, () => 1000), jetzt: () => w.jetzt() });
-    const ws = async (m) => (m.statistic_ids && m.statistic_ids[0] === "sensor.b" ? recB.callWS(m) : rec.callWS(m));
+    const ws = async (m) => { if (!m.statistic_ids) return rec.callWS(m); const o = {}; for (const id of m.statistic_ids) Object.assign(o, await (id === "sensor.b" ? recB : rec).callWS({ ...m, statistic_ids: [id] })); return o; };   // v1.4.0: beide Linien kommen in einer Abfrage
     const h = { states: { "sensor.a": { state: "100", attributes: { unit_of_measurement: "W" } }, "sensor.b": { state: "1000", attributes: { unit_of_measurement: "W" } } }, callWS: ws, connection: {} };
     const cfg = { modules: [{ type: "graph", name: "Test", hours: 24, show_scale: true, decimals: 0, series: [{ entity: "sensor.a", name: "A" }, { entity: "sensor.b", name: "B" }] }] };
     const el = await karte(w, cfg, h), r = modRoot(el);

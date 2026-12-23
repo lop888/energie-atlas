@@ -1,4 +1,4 @@
-# Prüfung im echten Browser (1.3.5, 23.12.2026)
+# Prüfung im echten Browser (1.4.0, 23.12.2026)
 
 Die Card läuft hier in Chromium – als JavaScript-Modul geladen wie in Home Assistant, mit einem nachgebildeten
 Home Assistant (`seite.js`: Zustände, Statistik in der Zeitzone von HA, Verlauf, Wettervorhersage, Abos, Dienste).
@@ -14,6 +14,7 @@ Voraussetzung: Node und Playwright mit Chromium (`npm i playwright && npx playwr
     node auswerten.js a.json b.json                                           # Zusammenfassung nach Befundart
     node browser_pruefung.js ../../energie-atlas.js ergebnis.json kurz        # Auswahl, ca. 8 min
     ./zeitlauf.sh ../../energie-atlas.js zeit                                 # kurz: Zeitumstellung, Jahreswechsel, Schalttag, Mitternacht, Monatsende, fremde Zeitzonen
+    node regeln.js ../../energie-atlas.js regeln.json && node regeln_auswerten.js regeln.json   # Rechenregeln in jedem Modul, ca. 2 min
     node editor.js ../../energie-atlas.js editor.json                         # Bild-Editor: jedes Feld ändern und zurückstellen
     node aufraeumen.js ../../energie-atlas.js aufraeumen.json                 # nach dem Entfernen 35 min vorspulen: keine Abfrage mehr
     node leck.js ../../energie-atlas.js leck.json 30 "" 15                    # je Modul 30 Cards anlegen/entfernen: bleibt eine im Speicher?
@@ -25,6 +26,31 @@ Voraussetzung: Node und Playwright mit Chromium (`npm i playwright && npx playwr
 
 Einschränken: `NUR='^mst-'` (Fälle nach Namen), `KOMBI=normal/ausreisser,text/normal` (Zustand/Daten-Paare),
 `VON=300 BIS=400` (Fallnummern, zum Fortsetzen). Zwischenstand steht in `<ausgabe>.stand` und `<ausgabe>.teil`.
+
+## regeln.js
+
+Hält sich jedes Modul an die Rechenregeln (README der Card, Kommentar am Anfang des Kerns)? `beispiele.json` enthält zu jedem Modul
+eine ausgefüllte Beispiel-Konfiguration und erfundene Zustände dazu. Jedes Modul wird in elf Lagen gezeichnet:
+
+| Lage | Was Home Assistant liefert |
+| --- | --- |
+| `normal` | alles da |
+| `ausfall`, `unbekannt`, `fehlt` | alle Sensoren `unavailable`, `unknown` oder nicht vorhanden |
+| `null`, `version` | alle Werte 0 bzw. „0.1.22“ |
+| `einheiten` | dieselben Werte in kW/MWh statt W/kWh (und umgekehrt), Statistik und Verlauf ebenso |
+| `sprung` | jeder Zähler springt vor drei Tagen um rund 5.000 zurück |
+| `luecke` | drei Tage ohne Statistik; wie bei Home Assistant steckt ihr Verbrauch im Tag danach |
+| `fehler` | jede Abfrage scheitert |
+| `einzeln` | je Durchgang ist genau ein Sensor nicht erreichbar |
+
+`regeln_auswerten.js` meldet je Regel die Module, die dagegen verstoßen (Exitcode 1), und nennt die wenigen bewussten Ausnahmen mit Grund.
+Die Uhr steht (nur `clock.runFor` stellt sie weiter), zwei Läufe liefern deshalb dasselbe.
+
+Ein neues Modul gehört mit einer Beispiel-Konfiguration in `beispiele.json`; fehlende Zustände dort ergänzen.
+
+Aussehen: `AUSSEHEN=1 BREITE=366 node regeln.js …` hält zusätzlich fest, wo Text über das Modul hinausragt, abgeschnitten ist oder auf
+anderem Text liegt (`erg.<Modul>.<Lage>.bild`), mit `HANDY=1` auch in einem entsprechend schmalen Fenster. `BILDER=ordner` legt
+Bildschirmfotos ab.
 
 ## browser_pruefung.js
 
@@ -48,14 +74,11 @@ Zeichnet jedes Modul und die `dot-gauge-card` mit
 | `breite` | Inhalt ragt über die Card hinaus (300–900 px) |
 | `nach_entfernen` | Abfrage, nachdem die Card entfernt wurde |
 
-Bekannt und kein Fehler der Card (Stand 1.3.5):
+Bekannt und kein Fehler der Card (Stand 1.4.0):
 
-- `modulfehler` bei `voll2` und `schrott`: Dort steht ein Verzeichnis oder Unsinn, wo eine Liste erwartet wird. Das
-  Modul meldet es (mit einem technischen Text), der Rest der Card läuft weiter.
-- `text` „NaN“ bei `heiz-kurve/schrott`: Unsinn in Zahlenfeldern.
-- `seite` bei `unmoeglich`: `NaN` in Zeichenbefehlen bei Daten, die Home Assistant nie sendet; ebenso bei
-  `heiz-kurve/schrott`.
-- `breite` unter 340 px (sehr kleine Handys) bei rund zehn Modulen.
+- `seite` bei `unmoeglich`: `NaN` in Zeichenbefehlen bei Daten, die Home Assistant nie sendet.
+- `breite` bei Karten unter 340 px und rund zehn Modulen mit sehr langen Werten; `energie-hero` auch bei 900 px, wenn der Speicher
+  im Test „3.000 %“ meldet.
 
 ## editor.js
 

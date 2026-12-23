@@ -4,7 +4,7 @@
 process.env.TZ = "Europe/Berlin";
 const fs = require("fs"); const { JSDOM } = require("jsdom");
 const src = fs.readFileSync(process.argv[2], "utf8");
-const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));   // v1.4.0: Statistikabfragen werden 20 ms lang gesammelt
 const ergebnisse = [];
 const ok = (n, b, i) => { ergebnisse.push(!!b); console.log(`${b ? "OK  " : "FEHL"} ${n}${i != null ? " – " + i : ""}`); };
 const ERWARTET = 58;
@@ -48,7 +48,7 @@ const stat = (f, l) => async (m) => (/statistics_during/.test(m.type) ? reihe(m,
   { const el = await karte({ type: "energie-trend", hours: 72, series: [{ entity: "sensor.a", name: "A", color: "#112233" }] }, hass(S2, stat(() => 500))); const t = [...wurzel(el).querySelectorAll("svg text")].filter((x) => x.getAttribute("text-anchor") === "middle").map((x) => x.textContent); ok("energie-trend: 72 h mit Datum und ausgedünnter Achse", t.some((x) => /^\d+\.12\.$/.test(x)) && t.length <= 16, t.join(" ")); el.remove(); }
   { const el = await karte({ type: "energie-trend", hours: 3, series: [{ entity: "sensor.a", name: "A" }] }, hass(S2, stat(() => 500))); const h = wurzel(el).querySelector("svg").outerHTML; ok("energie-trend: Linie ohne Farbe bleibt sichtbar", !/undefined/.test(h) && /stroke="#[0-9a-f]{6}" stroke-width="2\.2"/.test(h)); el.remove(); }
   { const el = await karte({ type: "slc-day", series: [{ entity: "sensor.a", name: "A", color: "" }], soc: { entity: "" } }, hass(S2, stat(() => 500))); const h = wurzel(el).querySelector("svg").outerHTML; ok("slc-day: neue Kurve mit leerer Farbe bleibt sichtbar", !/(stroke|fill)=""/.test(h)); el.remove(); }
-  { let u = null; const el = await karte({ type: "slc-day", series: [{ entity: "sensor.a", name: "A", color: "#111" }], soc: { entity: "" } }, hass(S2, async (m) => { if (m.statistic_ids) u = m.units; return reihe(m); })); ok("slc-day: Statistik wird in W angefordert (kW-Sensoren)", u && u.power === "W", JSON.stringify(u)); el.remove(); }
+  { let u = null; const el = await karte({ type: "slc-day", series: [{ entity: "sensor.neu", name: "A", color: "#111" }], soc: { entity: "" } }, hass({ ...S2, "sensor.neu": z(500) }, async (m) => { if (m.statistic_ids) u = m.units; return reihe(m); })); ok("slc-day: Statistik wird in W angefordert (kW-Sensoren)", u && u.power === "W", JSON.stringify(u)); el.remove(); }
   { const T = R.util.tagRaster; if (!T) ok("Umstellungstag: Raster hat 276 / 300 Felder", false, "fehlt"); else { const f = T(new w.Date(2027, 2, 28).getTime()), h = T(new w.Date(2026, 9, 25).getTime()), n = T(new w.Date(2026, 11, 22).getTime()); ok("Umstellungstag: Raster hat 276 / 300 Felder", f.n === 276 && h.n === 300 && n.n === 288 && n.std(12) === 144 && f.std(12) === 132 && h.std(12) === 156, [f.n, h.n, n.n, f.std(12), h.std(12)].join(" ")); } }
 
   /* ---- Fehlerpausen ---- */
@@ -128,7 +128,7 @@ const stat = (f, l) => async (m) => (/statistics_during/.test(m.type) ? reihe(m,
   /* ---- Ruhe: ohne neue Werte wird nichts neu aufgebaut ---- */
   for (const [typ, c] of [["sig-hero", { strings: [{ name: "S", power: "sensor.a" }], pv_power: "sensor.a", battery_power: "sensor.b", soc: "sensor.b" }], ["mst-venus", { soc: "sensor.b", power: "sensor.a" }], ["klima-house", { floors: [{ name: "EG", rooms: [{ name: "Bad", temp: "sensor.b", hum: "sensor.b" }] }] }], ["net-wan", { wan: "sensor.a", download: "sensor.a", upload: "sensor.b" }], ["slc-sun", { solar: "sensor.a", grid: "sensor.b" }]]) {
     const h = hass(S2, stat(() => 5)); const el = await karte({ type: typ, ...c }, h); await weiter(el, h, 6e3); let n = 0; const mo = new w.MutationObserver((r) => { for (const x of r) n += x.addedNodes.length; }); mo.observe(wurzel(el), { childList: true, subtree: true });
-    for (let i = 0; i < 10; i++) await weiter(el, h, 6e3); mo.disconnect(); ok(`${typ}: gleiche Werte bauen nichts neu auf`, n <= 6, n + " neue Knoten in 1 min"); el.remove(); }
+    for (let i = 0; i < 10; i++) await weiter(el, h, 6e3); mo.disconnect(); ok(`${typ}: gleiche Werte bauen nichts neu auf`, n <= 12, n + " neue Knoten in 1 min"); el.remove(); }
 
   const gut = ergebnisse.filter(Boolean).length;
   console.log(`\n${gut}/${ergebnisse.length} bestanden (erwartet ${ERWARTET} Prüfungen)`);

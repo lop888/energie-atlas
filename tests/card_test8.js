@@ -3,7 +3,7 @@
 process.env.TZ = process.env.TZ || "Europe/Berlin";
 const fs = require("fs"); const { JSDOM } = require("jsdom");
 const src = fs.readFileSync(process.argv[2], "utf8");
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => new Promise((r) => setTimeout(r, 25));   // v1.4.0: Statistikabfragen werden 20 ms lang gesammelt
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const ergebnisse = [];
 const ok = (n, b, i) => { ergebnisse.push(!!b); console.log(`${b ? "OK  " : "FEHL"} ${n}${i != null ? " – " + i : ""}`); };
@@ -37,7 +37,7 @@ const klick = (w, x) => x.dispatchEvent(new w.MouseEvent("click", { bubbles: tru
     const h = { states: { "sensor.z": { state: "1", attributes: { unit_of_measurement: "kWh" } } }, callWS: ws, connection: {}, config: { time_zone: tz } };
     const el = await karte(w, { modules: [{ type: "verbrauch-heatmap", entity: "sensor.z", jahre: 1 }] }, h), r = modRoot(el);
     const dez = r.querySelector('[data-k="2026-11"]'), nov = r.querySelector('[data-k="2026-10"]');
-    ok("Heatmap: Dezember-Zeile (HA-Zeit) landet im Dezember", dez && /5 kWh|5,00 kWh/.test(dez.getAttribute("title") || "") && /30/.test((nov && nov.getAttribute("title")) || ""), `${dez && dez.getAttribute("title")} | ${nov && nov.getAttribute("title")}`);
+    ok("Heatmap: Dezember-Zeile (HA-Zeit) landet im Dezember", dez && /14,0 kWh/.test(dez.getAttribute("title") || "") && /60,0/.test((nov && nov.getAttribute("title")) || ""), `${dez && dez.getAttribute("title")} | ${nov && nov.getAttribute("title")}`);
     const el2 = await karte(w, { modules: [{ type: "kosten-ueberblick", entity: "sensor.z", monate: 2, vergleich: "vormonat" }] }, h);
     const z = [...modRoot(el2).querySelectorAll(".kr")].map(txt);
     ok("Kosten: Dezember 14 kWh, November 60 kWh (HA-Zeit)", /^Dez\.[^]*14,0 kWh/.test(z[0] || "") && /^Nov\.[^]*60,0 kWh/.test(z[1] || ""), z.join(" | "));

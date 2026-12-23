@@ -107,19 +107,33 @@ Neben den Basis-Modulen bringt die Datei rund 80 fertige Themen-Module mit. Im E
 
 Manche Themen-Module sind auf bestimmte Integrationen zugeschnitten (z. B. Sigenergy, Marstek, FRITZ!, Ecowitt, BSH-Gezeiten, Vitodens-Therme) und zeigen ohne passende Entitäten nur „–“. Heizungs-Schema, Netzwerk-Topologie und Finanzen sind als Vorlage gedacht. Die Langzeitspeicher-Module brauchen die Integration [Langzeitspeicher](https://github.com/lop888/langzeitspeicher) (PostgreSQL/TimescaleDB als LTSS-Ersatz); sie finden deren Sensoren selbst.
 
+## Rechenregeln
+
+Gelten seit 1.4.0 in allen Modulen gleich. Sie stehen einmal im Kern der Card und werden für jedes Modul automatisch geprüft (`tests/browser/regeln.js`).
+
+| Regel | Bedeutung |
+|---|---|
+| Zahl | Nur echte Zahlen zählen. Eine Version „0.1.22“, eine Uhrzeit oder ein Datum ist keine. |
+| Ausfall | Fehlt ein Sensor oder ist er nicht erreichbar, steht „–“ oder „nicht erreichbar“ da – nie 0, „aus“ oder „down“. |
+| Null | Eine 0 steht nur da, wenn 0 gemessen wurde. |
+| Einheit | Gerechnet wird in W und kWh, egal ob der Sensor W, kW, Wh, kWh oder MWh liefert. Kacheln, Tabelle, Gauges und Graph zeigen die Einheit des Sensors. |
+| Rücksprung | Springt ein Zähler zurück (Tausch, Korrektur, Import), zählt das nicht als Verbrauch, und die Card sagt es dazu. |
+| Lücke | Fehlende Daten bleiben sichtbar. Einer Summe, der etwas fehlt, sieht man das an („ohne Filter“, „2 Tage ohne Daten“). |
+| Tag | Kalendertag in Ortszeit, auch bei der Zeitumstellung (23 oder 25 Stunden). |
+
 ## Änderungen
 
 Siehe [CHANGELOG.md](CHANGELOG.md).
 
 ## Tests
 
-Laufzeittests mit Node und jsdom: `cd tests && npm ci && ./alle_tests.sh ../energie-atlas.js`. `card_test6.js` prüft die Zeitraumauswertung gegen eine Nachbildung des HA-Recorders (`rec_sim.js`); `tests/recorder/` macht dasselbe gegen einen echten HA-Recorder (pytest-homeassistant-custom-component, SQLite) – Anleitung dort. `tests/browser/` prüft die Card in einem echten Browser (Chromium über Playwright): Layout bei verschiedenen Breiten, Zeichenbefehle, eingefrorene Seiten, Aufräumen, Speicher und den Bild-Editor – Anleitung dort.
+Laufzeittests mit Node und jsdom: `cd tests && npm ci && ./alle_tests.sh ../energie-atlas.js`. `card_test6.js` prüft die Zeitraumauswertung gegen eine Nachbildung des HA-Recorders (`rec_sim.js`); `card_test15.js` rechnet erfundene Zähler mit Datenlücken und Rücksprüngen gegen eine unabhängige Rechnung; `tests/recorder/` macht dasselbe gegen einen echten HA-Recorder (pytest-homeassistant-custom-component, SQLite) – Anleitung dort. `tests/browser/` prüft die Card in einem echten Browser (Chromium über Playwright): Layout bei verschiedenen Breiten, Zeichenbefehle, eingefrorene Seiten, Aufräumen, Speicher, den Bild-Editor und die Rechenregeln oben – Anleitung dort.
 
 ## Hinweise
 
 - Die **Tempo-Punkte**-Gauge (`dot-gauge-card`) ist im Paket enthalten.
 - Die **externe Datenquelle** (Graph-Linien mit `quelle: extern`) ist optional und nur nötig, wenn Verlaufsdaten aus einer eigenen Datenbank über einen Dienst kommen sollen. Ohne Eintrag nutzt die Card immer die Home-Assistant-Historie.
-- Erweiterbar: eigene Modul-Pakete können sich über `window.energieAtlas.modules` registrieren.
+- Erweiterbar: eigene Modul-Pakete können sich über `window.energieAtlas.modules` registrieren. Die Rechenfunktionen des Kerns stehen ihnen unter `window.energieAtlas.util` offen (z. B. `num`, `pw`, `kwh`, `statistik`, `verbrauch`, `monatswerte`); ihre Zusagen stehen als Tests in `tests/card_test14.js`.
 
 ## Herkunft
 

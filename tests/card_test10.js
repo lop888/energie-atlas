@@ -3,7 +3,7 @@
 process.env.TZ = process.env.TZ || "Europe/Berlin";
 const fs = require("fs"); const { JSDOM } = require("jsdom");
 const src = fs.readFileSync(process.argv[2], "utf8");
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => new Promise((r) => setTimeout(r, 25));   // v1.4.0: Statistikabfragen werden 20 ms lang gesammelt
 const warte = (ms) => new Promise((r) => setTimeout(r, ms));
 const ergebnisse = [];
 const ok = (n, b, i) => { ergebnisse.push(!!b); console.log(`${b ? "OK  " : "FEHL"} ${n}${i != null ? " – " + i : ""}`); };
@@ -33,7 +33,7 @@ const erste = (el) => txt(modRoot(el).querySelector(".kr .kp"));
     const w = fenster(new Date(2026, 2, 31, 12).getTime());
     const el = await karte(w, { modules: [{ type: "kosten-ueberblick", entity: "sensor.z", monate: 2, vergleich: "vormonat" }] }, hass(tage(new Date(2026, 0, 1), new Date(2026, 2, 31), 1)));
     const t = erste(el);
-    ok("Vormonat am 31.03.: gleicher Tagesverbrauch = 0 %", /[↑↓] 0 %/.test(t), t);
+    ok("Vormonat am 31.03.: gleicher Tagesverbrauch = 0 %", /±0 %/.test(t), t);
     ok("Vormonat am 31.03.: Hinweis nennt die verglichenen Tage", /Tag 1–28/.test(t), t);
   }
   /* 2) Echte Veränderung bleibt sichtbar: März doppelter Tagesverbrauch -> +100 % */
@@ -47,13 +47,13 @@ const erste = (el) => txt(modRoot(el).querySelector(".kr .kp"));
   {
     const w = fenster(new Date(2026, 2, 15, 12).getTime());
     const el = await karte(w, { modules: [{ type: "kosten-ueberblick", entity: "sensor.z", monate: 2, vergleich: "vormonat" }] }, hass(tage(new Date(2026, 0, 1), new Date(2026, 2, 15), 1)));
-    ok("Vormonat am 15.03.: wie bisher bis gestern, 0 %", /[↑↓] 0 %/.test(erste(el)) && /bis gestern/.test(erste(el)), erste(el));
+    ok("Vormonat am 15.03.: wie bisher bis gestern, 0 %", /±0 %/.test(erste(el)) && /bis gestern/.test(erste(el)), erste(el));
   }
   /* 4) Vorjahr im Schaltjahr: 29.02.2028 gegen Februar 2027 (28 Tage) – 28 volle Tage auf beiden Seiten */
   {
     const w = fenster(new Date(2028, 1, 29, 12).getTime());
     const el = await karte(w, { modules: [{ type: "kosten-ueberblick", entity: "sensor.z", monate: 1, vergleich: "vorjahr" }] }, hass(tage(new Date(2027, 0, 1), new Date(2028, 1, 29), 1)));
-    ok("Vorjahr am 29.02. im Schaltjahr: 0 %", /[↑↓] 0 %/.test(erste(el)), erste(el));
+    ok("Vorjahr am 29.02. im Schaltjahr: 0 %", /±0 %/.test(erste(el)), erste(el));
   }
   const gut = ergebnisse.filter(Boolean).length;
   console.log(`\n${gut}/${ergebnisse.length} bestanden (erwartet ${ERWARTET} Prüfungen)`);

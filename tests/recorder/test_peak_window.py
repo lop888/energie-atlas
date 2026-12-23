@@ -12,7 +12,7 @@ from homeassistant.helpers.recorder import session_scope
 from pytest_homeassistant_custom_component.components.recorder.common import async_recorder_block_till_done
 from sqlalchemy.engine import make_url
 
-from test_recorder_window import (Q, ID, T, HOUR, INPUT_SHA, BUNDLE, local, stamp, sha256, version,
+from test_recorder_window import (Q, ID, T, HOUR, INPUT_SHA, BUNDLE, local, stamp, fenster, sha256, version,
                                   exchange, from_card, fixture_annotations, persistent_database, hass_config_dir)
 
 STEP = timedelta(minutes=5)
@@ -63,7 +63,7 @@ async def test_peak(recorder_mock, hass, hass_ws_client, recorder_db_url, minute
         hour = await from_card(ws, B, 'last:24h', 'hour')
         control = await exchange(ws, dict(type=T, start_time=stamp(A), end_time=stamp(B),
                                          statistic_ids=[ID], period='5minute', types=['change']))
-        assert all(x['request']['start_time'] == stamp(A) and x['request']['end_time'] == stamp(B) for x in [day,hour,control])
+        assert all(fenster(x['request'], A, B) for x in [day,hour,control])
         # Soll 1.1.7: Spitze nur, wenn sie im Fenster liegt – im Tages- wie im Stundenraster
         assert day['graph']['buckets'] == [expected, 0] and day['graph']['header_number'] == f'{expected},0'
         assert hour['graph']['header_number'] == f'{expected},0'

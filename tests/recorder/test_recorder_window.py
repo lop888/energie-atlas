@@ -36,6 +36,12 @@ def local(s):
 def stamp(s):
     return local(s).astimezone(UTC).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
+def fenster(req, a, b):
+    """1.4.0: a request that runs to "now" ends at the next 5-minute mark, so modules asking in the same moment share it.
+    The recorder returns the same rows for it; everything else is requested exactly."""
+    ende = datetime.fromisoformat(req['end_time'].replace('Z', '+00:00')) - datetime.fromisoformat(stamp(b).replace('Z', '+00:00'))
+    return req['start_time'] == stamp(a) and timedelta(0) <= ende <= timedelta(minutes=5)
+
 @pytest.fixture(autouse=True)
 def fixture_annotations(monkeypatch):
     # Python 3.14.2 unittest.mock.autospec evaluates annotations on the upstream
@@ -144,7 +150,7 @@ async def test_recorder_window(recorder_mock, hass, hass_ws_client, recorder_db_
     events = {}
     async def graph(key, now, spec, per, a, b, expected_rows, bins, truth):
         entry = await from_card(ws, now, spec, per)
-        assert entry['request']['start_time'] == stamp(a) and entry['request']['end_time'] == stamp(b)
+        assert fenster(entry['request'], a, b), entry['request']
         assert entry['graph']['buckets'] == bins, entry['graph']
         assert float(entry['graph']['header_number'].replace('.', '').replace(',', '.')) == sum(x for x in bins if x is not None)
         entry['expected_exact_kWh_at_uniform_1_kW'] = truth

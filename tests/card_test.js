@@ -10,7 +10,7 @@ function neuesFenster() {
   w.eval(src);
   return w;
 }
-const tick = () => new Promise((r) => setTimeout(r, 0));
+const tick = () => new Promise((r) => setTimeout(r, 25));   // v1.4.0: Statistikabfragen werden 20 ms lang gesammelt
 const ergebnisse = [];
 const pruefe = (name, ok, info) => { ergebnisse.push({ name, ok, info }); console.log(`${ok ? "OK  " : "FEHL"} ${name}${info ? " – " + info : ""}`); };
 

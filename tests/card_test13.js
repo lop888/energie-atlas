@@ -3,7 +3,7 @@
 // Die Uhr ist virtuell (vor(ms)); Start ist der 23.12.2026, 17:00 Uhr.
 const fs = require("fs"); const { JSDOM } = require("jsdom");
 const src = fs.readFileSync(process.argv[2], "utf8");
-const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms));
+const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));   // v1.4.0: Statistikabfragen werden 20 ms lang gesammelt
 const ergebnisse = [];
 const ok = (n, b, i) => { ergebnisse.push(!!b); console.log(`${b ? "OK  " : "FEHL"} ${n}${i != null ? " – " + i : ""}`); };
 const dom = new JSDOM(`<!doctype html><body></body>`, { runScripts: "outside-only", pretendToBeVisual: true });
@@ -64,8 +64,8 @@ const ERWARTET = 45;
   const monate = (werte) => async (m) => { const o = {}; for (const id of m.statistic_ids || []) o[id] = m.period === "month" ? werte.map((c, i) => { const s = new w.Date(2026, 11 - werte.length + i, 1).getTime(); return { start: s, end: new w.Date(2026, 12 - werte.length + i, 1).getTime(), change: c, sum: 0, state: 0 }; }) : []; return o; };
   const gr = (el) => { const r = wurzel(el), sv = r.querySelector("svg") || r; return { t: text(el), sk: [...r.querySelectorAll(".sc, .scl, .sk")].map((x) => x.textContent), q: [...r.querySelectorAll(".qi")].map((x) => x.title).join(" | ") }; };
   { const el = await karte({ type: "graph", range: "last:12mo", show_scale: true, period: "month", style: "bar", series: [{ entity: "sensor.z", name: "Z", change: true }] }, hass({ "sensor.z": z(1000, "kWh", { state_class: "total_increasing" }) }, monate([100, 200, -19007, 150, 120, 90])));
-    const D = el._mods[0].m.data, v = D.series[0].v.filter((x) => x != null); ok("Graph: Rücksprung eines Zählers (total_increasing) ist eine Lücke", !v.some((x) => x < 0) && v.includes(200) && v.includes(150), v.join(" ")); ok("Graph: … mit sichtbarem Hinweis", /Rücksprung \(-19\.007\)/.test(el._mods[0].m.qnote.map((x) => x.t).join())); el.remove(); }
-  { const el = await karte({ type: "graph", range: "last:12mo", period: "month", style: "bar", series: [{ entity: "sensor.z", name: "Z", change: true }] }, hass({ "sensor.z": z(1000, "€", { state_class: "total" }) }, monate([100, 200, -500, 150])));
+    const D = el._mods[0].m.data, v = D.series[0].v.filter((x) => x != null); ok("Graph: Rücksprung eines Zählers (total_increasing) ist eine Lücke", !v.some((x) => x < 0) && v.includes(200) && v.includes(150), v.join(" ")); ok("Graph: … mit sichtbarem Hinweis", /Zähler-Rücksprung am \d\d\.\d\d\. um 19\.007 kWh/.test(el._mods[0].m.qnote.map((x) => x.t).join())); el.remove(); }
+  { const el = await karte({ type: "graph", range: "last:12mo", period: "month", style: "bar", series: [{ entity: "sensor.zt", name: "Z", change: true }] }, hass({ "sensor.zt": z(1000, "€", { state_class: "total" }) }, monate([100, 200, -500, 150])));
     ok("Graph: „total“ (z. B. Kontostand) darf negativ sein", el._mods[0].m.data.series[0].v.includes(-500)); el.remove(); }
   { const el = await karte({ type: "graph", hours: 24, show_scale: true, style: "line", series: [{ entity: "sensor.a", name: "A" }] }, hass({ "sensor.a": z(5) }, stat((id, i) => 3 + (i % 40)))); const t = [...wurzel(el).querySelectorAll("*")].filter((x) => !x.children.length).map((x) => x.textContent.trim()).filter((x) => /^-\d/.test(x)); ok("Graph: lauter positive Werte – Skala beginnt nicht unter 0", !t.length, t.join(" ") || "ok"); el.remove(); }
 

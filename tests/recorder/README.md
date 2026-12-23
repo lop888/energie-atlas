@@ -5,7 +5,12 @@ unverändert in jsdom und stellt ihre Abfragen über den lokalen Test-WebSocket.
 einem laufenden HA.
 
     cd tests && npm ci
-    cd recorder && EA_BUNDLE=../../energie-atlas.js python3 -m pytest -q --basetemp=.scratch test_recorder_window.py test_peak_window.py
+    cd recorder && EA_BUNDLE=../../energie-atlas.js python3 -m pytest -q --basetemp=.scratch test_recorder_window.py test_peak_window.py test_zaehler_kern.py
 
 1.1.7: 5/5 (HA 2026.2, Python 3.13). 1.1.6: 0/5 (720 statt 24 kWh, 43 statt 24, Spitze vor 19:30 mitgezählt).
 Soll bei „letzte 24 h“ ohne 5-min-Statistik: nur die vollen Stunden 20:00–19:00 (Ränder bleiben Lücke).
+
+`test_zaehler_kern.py` (1.4.0) importiert erfundene Zähler mit Datenlücken, Rücksprüngen und beiden Zeitumstellungen in den Recorder und
+vergleicht `monatswerte` und `verbrauch` des Kerns mit einer unabhängigen Rechnung aus den Stundenwerten (`ZAEHLER=12` für mehr).
+
+1.4.0 (23.12.2026, HA 2026.2.3, Python 3.13): 5/5, dazu 24 Zähler mit 648 Vergleichen ohne Abweichung.

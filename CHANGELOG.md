@@ -2,6 +2,80 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.4.0] – 2026-12-23
+
+**Ein gemeinsamer Kern für alle Module.** Zahlen lesen und schreiben, Einheiten, Ausfälle, Statistikabfragen und Zählerverbrauch
+hatte bisher jedes Paket selbst; derselbe Fehler war an bis zu 16 Stellen zu beheben, und derselbe Zähler zeigte je nach Modul
+verschiedene Werte. Jetzt steht das einmal im Kern, mit sieben festen [Rechenregeln](README.md#rechenregeln) und einem Test, der jedes
+Modul daran misst: 1.3.5 verstieß 482-mal dagegen, 1.4.0 nicht mehr. Vorhandene Konfigurationen laufen unverändert weiter.
+
+### Geändert
+- **Nicht erreichbare Sensoren** heißen in allen Modulen „nicht erreichbar“, „unbekannt“ oder „–“. Vorher standen je nach Modul
+  „unavailable“, 0, „Ruhe“ oder „down“ da, z. B. bei Netzwerk: Switch, FRITZ! Geräte, Sigenergy, Marstek, Aquarium und Wetter.
+- **Rücksprung eines Zählers** (Tausch, Korrektur, Import) zählt nirgends mehr als Verbrauch und wird überall mit Datum und Menge
+  genannt. Vorher zeigte ein Zähler mit einem Rücksprung im Monat in der Kachel ein Minus, im Monatsdiagramm und in der Heatmap
+  nichts und nur im Kostenüberblick den richtigen Wert. Ein Monat mit Rücksprung zählt jetzt seine übrigen Tage, statt ganz
+  auszufallen.
+- **Summen, denen etwas fehlt**, sagen das dazu: „ohne Filter“, „2 ohne Daten“, „bis 17.12. ohne Daten, im Wert danach enthalten“.
+  Ein Tag, in dem der Verbrauch einer Lücke steckt, gilt nicht mehr als „bester Tag“ und zählt nicht in Durchschnitte.
+- **Einheiten:** Leistung in W, kW oder MW und Energie in Wh, kWh oder MWh werden in allen Themen-Modulen gleich umgerechnet,
+  ebenso Datenraten und -mengen (Netzwerk) und Volumen (Wasser & Gas).
+- **Gerundete Veränderungen** heißen „±0 %“ statt mal „▲ 0 %“, mal „−0 %“.
+
+### Behoben
+- **Tabelle auf dem Handy** zeigte Werte ohne Einheit; bei automatischer Einheit stand „610“ (Wh) neben „5,22“ (kWh). Die Einheit steht
+  jetzt im Spaltenkopf oder, wenn sie in einer Spalte wechselt, unter dem Wert. Passt eine Zahl nicht in ihre Spalte, wird sie nicht
+  mehr abgeschnitten („1.5…“): Die Spalten richten sich nach dem Inhalt, notfalls rollt die Tabelle seitlich.
+- **Klima: Etagen** auf dem Handy: „Schimmel!“ lag auf dem Batteriewert. **Gauges** (Balken) quetschten den Namen in schmalen Kacheln auf
+  Buchstabenbreite. **Verbrauchs-Heatmap:** Zusätze zum gewählten Monat ragten aus der Karte. **Marstek B2500:** In schmalen Spalten lag
+  der Plus-Knopf des Timers außerhalb der Karte. **Wechselrichter: Vergleich:** Spalten stehen auch bei großen Werten untereinander.
+- **Gescheiterte Abfragen** sind überall sichtbar: Beim Aquarium verdeckte „Lade…“ die Fehlermeldung, beim Wetter fehlte einfach das
+  Diagramm („Verlauf nicht geladen: …“), Kacheln zeigen ein Warnzeichen mit Grund.
+- **Marstek und Speicherpark:** Fehlt einer der Eingänge, wird kein Akkuwert mehr aus dem Rest gerechnet.
+- **Verträge:** Netto zählt nur Monate, zu denen Bezug und Einspeisung da sind. Monate ohne Daten stehen als „–“ da, nicht als 0.
+- **Finanzen:** Eine nicht erreichbare Liste hieß „alles fristgerecht“. Vorgänge ohne Betrag zeigen „–“ statt „0,00 €“.
+- **Graph:** Ein gerade abgelaufener Zeitraum („gestern“ kurz nach Mitternacht) wird eine Minute später noch einmal geladen; die letzten
+  Minuten fehlten sonst bis zum Neuladen.
+- **Tempo-Gauge:** Eine Version oder Uhrzeit gilt nicht mehr als Messwert.
+- **Externe Datenquelle:** Fehlt im Kartenkopf der Dienst, steht das im Hinweis, nicht nur „extern nicht erreichbar“.
+
+### Schneller
+- Was mehrere Module im selben Moment brauchen, wird einmal abgefragt; öffnet man ein Board wieder, bevor es neue 5-Minuten-Werte gibt,
+  kommt alles aus dem Speicher. Beim Öffnen von 29 echten Ansichten sind es zusammen 109 statt 247 Abfragen, die aufwendigste kommt
+  auf 15 statt 51.
+- Die Card rechnet beim Aufbau und im laufenden Betrieb rund 40 % weniger (JavaScript-Zeit, gemessen mit 152 echten Karten).
+
+### Für eigene Modul-Pakete
+- Die Rechenfunktionen stehen unter `window.energieAtlas.util` offen: `zahl`, `num`, `pw` (W), `kwh`, `fehlt`, `ztext`, `fmtN`, `vz`,
+  `statistik`, `historie`, `verbrauch`, `monatswerte`, `staende`, `sauber`, `hinweise` u. a. Was sie zusagen, steht als Test in
+  `tests/card_test14.js`. Alles, was Pakete bisher nutzten, gibt es weiter.
+- Der Bild-Editor ist ein eigener Abschnitt der Datei (`energie-atlas-editor`) und darf getrennt geladen werden.
+
+### Geprüft (23.12.2026)
+- Rechenregeln: 92 Beispiele in elf Lagen (Ausfall, Einheiten, Rücksprung, Lücke, gescheiterte Abfragen, einzelne Sensoren weg …) ohne
+  Verstoß; Aussehen derselben Beispiele von 360 bis 1.100 Pixel Breite.
+- Mitgelieferte Tests (16 Dateien, 298 Prüfungen); statische Prüfung (ESLint) ohne undefinierte Namen.
+- Zählerrechnung mit 2.100 zufällig erfundenen Zählern (Datenlücken, Rücksprünge, bis zu 26 Monate) gegen eine unabhängige Rechnung aus den
+  Stundenwerten: 47.000 Vergleiche ohne Abweichung.
+- Gegen einen echten Home-Assistant-Recorder (2026.2): Zeiträume des Graphen 5/5, Zählerrechnung mit 24 erfundenen Zählern (648 Vergleiche)
+  ohne Abweichung.
+- Im echten Browser: 724 Konfigurationen in 17 Datenlagen, 12.308 Läufe – keine eingefrorene Seite, keine Fehlermeldung, keine Abfrage
+  nach dem Entfernen. Dazu 15.392 Läufe zu Zeitumstellung, Jahreswechsel, Schalttag, Monatsende, Mitternacht und in fremden Zeitzonen.
+- 152 Karten aus dem Betrieb bei drei Breiten und zu fünf Zeitpunkten: 0 Fehler; Texte und Bilder alt gegen neu nur dort verschieden, wo
+  sich etwas ändern soll. Alt gegen neu auch über alle Module (397 Konfigurationen, 1.588 Läufe).
+- Bild-Editor: 719 Konfigurationen, rund 25.000 Feldänderungen und 7.200 Knopfdrücke ohne Befund. Aufräumen (86 Module) und Speicher
+  ohne Befund.
+
+### Beobachtet, nicht geändert
+- Fehlen Tage über einen Monatswechsel hinweg, zählt ihr Verbrauch zum Monat danach – so liefert es Home Assistant. Gekennzeichnet wird
+  das bisher nur, wenn ein ganzer Monat fehlt.
+- Zählerstände über `pyscript.ltss_series` sind weiter auf 0,1 gerundet, wenn der Dienst nichts Genaueres liefert.
+
+### Tests
+- Neu `tests/card_test14.js` (71 Prüfungen: Zusagen des Kerns; ein Zähler mit Rücksprung zeigt in sechs Modulen denselben Wert) und
+  `tests/card_test15.js` (Zufallstest der Zählerrechnung), dazu `tests/recorder/test_zaehler_kern.py` gegen den echten Recorder.
+- Neu `tests/browser/regeln.js` mit `beispiele.json` (92 ausgefüllte Beispiele mit erfundenen Werten) und `regeln_auswerten.js`.
+
 ## [1.3.5] – 2026-12-23
 
 Prüfung mit echten Werten: 152 Karten aus dem Betrieb nachgestellt, die angezeigten Zahlen gegen die Rohdaten gerechnet und alles
