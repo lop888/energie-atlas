@@ -2,6 +2,60 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.3.5] – 2026-12-23
+
+Prüfung mit echten Werten: 152 Karten aus dem Betrieb nachgestellt, die angezeigten Zahlen gegen die Rohdaten gerechnet und alles
+bei 366, 752 und 1384 Pixel Breite angesehen.
+
+### Behoben
+- **Kacheln: Text mit führender Ziffer** wurde zur Zahl: Aus der Version „0.1.22“ wurde „0,1“, aus einem Datum die Jahreszahl.
+  Solche Werte bleiben jetzt Text, Wahr/falsch-Attribute heißen „ja/nein“ statt „true/false“ (Kacheln und Allrounder).
+- **Graph: Rücksprung eines Zählers** (`total_increasing`, z. B. nach einem Zählertausch) zog als riesiger Minuswert die ganze
+  Skala auf. Er ist jetzt eine Lücke mit Hinweis unter dem Graphen. Bei lauter positiven Werten beginnt die Achse nicht mehr
+  unter 0.
+- **Sigenergy: neue Zustände der Integration** (`on_grid`, `running`, `max_self_consumption` …) standen englisch da, und das Netz
+  war orange statt grün. „Unknown Alarm“ – die Integration kann die Meldung nicht deuten – ist ein gelber Hinweis statt eines
+  roten Alarms. Ruht der Akku, heißt der Strom aus dem Netz „Eigenbedarf“ statt „AC-Laden“.
+- **Wechselrichter: Übersicht** zählte nach Sonnenuntergang den Eigenverbrauch als „aktiv“ (3 von 6 bei 0 W).
+- **Hochrechnungen am Anfang des Abrechnungsjahrs** (Vertrag: Saldo, Abrechnungsjahre, Strom Jahr: Kennzahlen) sind als „noch
+  unsicher“ gekennzeichnet, solange im Vorjahr bis zu diesem Tag unter 15 % der Menge anfielen; unter 1 % steht „–“. Gerechnet
+  wird wie bisher.
+- **Verbrauchs-Heatmap:** Nach einer Datenlücke enthält der nächste Monat auch den fehlenden Verbrauch. Er ist jetzt gestrichelt
+  umrandet, der Tooltip nennt den fehlenden Monat, und er verzerrt die Farbskala nicht mehr.
+- **Zähler: Jahreskurven:** In Schaltjahren lag der Stand zum Monatsende einen Tag zu früh.
+- **Aquarium: Pumpe und Status:** „ab …“ nennt die nächste echte Änderung statt „ab 19:38 → 100 %“, wenn schon 100 % laufen. Ein
+  Abschnitt „Stopp“ zeigt 0 %, und bei ausgeschaltetem Zeitplan steht die eingestellte Drehzahl da.
+- **Wetter: Jetzt** zeigte in klaren Nächten „clear-night“. **Wetter: Vorhersage** zeigt bei Diensten ohne Regenwahrscheinlichkeit
+  die Regenmenge; vorher fehlten die Balken trotz Regen.
+- **Netzwerk: Topologie:** Paketfehler gelten erst ab 1.000 Stück oder 0,01 % der Pakete als Warnung – 2 Fehler unter Milliarden waren
+  schon rot. Die übrigen stehen grau daneben.
+- **Zahlen:** kein „-0“ mehr, Achsen „1k 1,5k 2k 2,5k“ statt „1k 2k 2k 3k“, bei Erzeugern ohne Tagessensor kein einzelnes „kWh“.
+- **Editor:** Beim Verschieben oder Entfernen eines Moduls bleibt das geöffnete offen; vorher klappte ein anderes auf.
+- **Handy und Tablet:** Lange Werte in Kacheln werden kleiner statt abgeschnitten, Namen in Kacheln, Gauges, Wechselrichter-Modulen
+  und Topologie dürfen zwei Zeilen haben (vorher zweimal derselbe abgeschnittene Name). Heizkurve und Anlagen-Schema haben eine lesbare
+  Schrift (vorher 5 bis 7 Pixel hoch). Klima: Haus stellt den Garten auf Tablets hochkant unter das Haus.
+
+### Schneller
+- **Zählerstände aus einer externen Datenbank** (`dienst`) werden gemeinsam genutzt: Fünf Wechselrichter-Module fragten dieselben
+  Zähler einzeln ab. Beim Öffnen eines echten Boards sind es 28 statt 77 Abfragen, danach alle 5 Minuten 7. Die Werte sind
+  dieselben, ein Fehler wird nicht gespeichert.
+
+### Geprüft (23.12.2026)
+- Mitgelieferte Tests (14 Dateien, 227 Prüfungen), statische Prüfung (ESLint) ohne undefinierte Namen oder doppelte Schlüssel.
+- 152 Karten aus dem Betrieb bei drei Breiten: 0 Fehler, Texte alt gegen neu nur dort verschieden, wo eine Korrektur wirken soll;
+  218 Kacheln mit einer unabhängigen Rechnung verglichen.
+- Im echten Browser: 481 Konfigurationen mit 4 Datenlagen, 1.924 Läufe – keine eingefrorene Seite, keine Fehlermeldung, keine
+  Abfrage nach dem Entfernen. Alt gegen neu bei stehender Uhr (397 Konfigurationen, 1.588 Läufe): gleich, außer wo eine
+  Korrektur sichtbar wirken soll.
+- Bild-Editor: 719 Konfigurationen, rund 25.000 Feldänderungen und 7.200 Knopfdrücke ohne Befund. Aufräumen (86 Module) und
+  Speicher (9 geänderte Module) ohne Befund.
+
+### Beobachtet, nicht geändert
+- Zählerstände über `pyscript.ltss_series` sind auf 0,1 gerundet; kleine Tageswerte (unter etwa 1 kWh) sind entsprechend grob.
+
+### Tests
+- Neu `tests/card_test13.js` (45 Prüfungen), gegen 1.3.4: 9/45.
+
 ## [1.3.4] – 2026-12-22
 
 Durchsicht des gesamten Codes in vier Runden, dazu ein Grenzwerttest, der jedes Feld jedes Moduls mit leeren, falschen und

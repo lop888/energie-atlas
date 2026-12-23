@@ -1,4 +1,4 @@
-# Prüfung im echten Browser (1.3.4, 22.12.2026)
+# Prüfung im echten Browser (1.3.5, 23.12.2026)
 
 Die Card läuft hier in Chromium – als JavaScript-Modul geladen wie in Home Assistant, mit einem nachgebildeten
 Home Assistant (`seite.js`: Zustände, Statistik in der Zeitzone von HA, Verlauf, Wettervorhersage, Abos, Dienste).
@@ -48,7 +48,7 @@ Zeichnet jedes Modul und die `dot-gauge-card` mit
 | `breite` | Inhalt ragt über die Card hinaus (300–900 px) |
 | `nach_entfernen` | Abfrage, nachdem die Card entfernt wurde |
 
-Bekannt und kein Fehler der Card (Stand 1.3.4):
+Bekannt und kein Fehler der Card (Stand 1.3.5):
 
 - `modulfehler` bei `voll2` und `schrott`: Dort steht ein Verzeichnis oder Unsinn, wo eine Liste erwartet wird. Das
   Modul meldet es (mit einem technischen Text), der Rest der Card läuft weiter.
