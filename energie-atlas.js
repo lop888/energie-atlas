@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.4.0 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.4.1 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -465,10 +465,13 @@ const monatswerte = async (h, ids, y, m, einheiten) => {
   const n = kalender(Date.now(), h), q1 = y * 12 + m, q0 = Math.max(q1, (n.y - 1) * 12 + n.m), an = (q, tage) => new Date(Math.floor(q / 12), q % 12, 1 + tage).getTime(), out = {};
   const mon = (r) => { const d = kalender(r.start, h); return d.y * 12 + d.m; };
   const [T, M] = await Promise.all([statistik(h, { ids, von: an(q0, -2), raster: "day", einheiten }), q1 < q0 ? statistik(h, { ids, von: an(q1, -2), bis: an(q0, 2), raster: "month", einheiten }) : {}]);
+  /* v1.4.1: Tage der Monate mit Ruecksprung in einem Rutsch (vorher eine Abfrage nach der anderen) */
+  const MS = {}, RT = new Map(); for (const id of ids) MS[id] = sauber(M[id]);
+  await Promise.all(ids.flatMap((id) => MS[id].filter((r) => { const q = mon(r); return r.rueck != null && q >= q1 && q < q0; }).map(async (r) => RT.set(r, (await statistik(h, { ids: [id], von: r.start, bis: r.end - 1, raster: "day", einheiten }))[id]))));
   for (const id of ids) {
     const je = new Map(), lege = (r, q) => { const o = je.get(q) || { v: null, rueck: 0 }; je.set(q, o); if (r.rueck != null) o.rueck += r.rueck; else if (r.change != null) o.v = (o.v || 0) + r.change; };
-    for (const r of sauber(M[id])) { const q = mon(r); if (q < q1 || q >= q0) continue;
-      if (r.rueck == null) lege(r, q); else for (const t of sauber((await statistik(h, { ids: [id], von: r.start, bis: r.end - 1, raster: "day", einheiten }))[id])) lege(t, q); }
+    for (const r of MS[id]) { const q = mon(r); if (q < q1 || q >= q0) continue;
+      if (r.rueck == null) lege(r, q); else for (const t of sauber(RT.get(r))) lege(t, q); }
     for (const r of sauber(T[id])) { const q = mon(r); if (q >= q0) lege(r, q); }
     const o = (out[id] = {}); let vor = null;
     for (const q of [...je.keys()].sort((x, z) => x - z)) { const x = je.get(q); if (vor != null && q - vor > 1) x.auch = vor + 1; vor = q; o[`${Math.floor(q / 12)}-${q % 12}`] = x; }
@@ -508,6 +511,7 @@ const OVR_BODY = `{ background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,
 /* v0.16: nur wenn Text- oder Akzentfarbe gesetzt ist – Schrift, SVG-Beschriftung ohne eigene Farbe, Titel-Icons */
 const OVR_B_CSS = `.w, .glass { color: var(--ea-text,var(--primary-text-color,#000)) !important; } .w svg text:not([fill]), .glass svg text:not([fill]) { fill: var(--ea-text,var(--primary-text-color,#000)); } .title ha-icon { color: var(--ea-akzent,#000080) !important; }`;
 const _sheets = {};
+const RUHT_CSS = ":host(.ea-ruht) *, :host(.ea-ruht) *::before, :host(.ea-ruht) *::after { animation-play-state: paused !important; }";
 function adoptCss(sr, key, css) {
   if (!sr) return; const f = sr.__ea || (sr.__ea = {}); if (f[key]) return; f[key] = true;
   try { if (!_sheets[key]) { _sheets[key] = new CSSStyleSheet(); _sheets[key].replaceSync(css); } sr.adoptedStyleSheets = [...sr.adoptedStyleSheets, _sheets[key]]; }
@@ -1403,7 +1407,7 @@ class MatrixMod {
   }
   set hass(h) {
     this.h = h;
-    if (!this._ro && window.ResizeObserver) { let b = 0; this._ro = new ResizeObserver((e) => { const w = Math.round(e[0].contentRect.width); if (w && Math.abs(w - b) > 4) { b = w; this._passt(); } }); this._ro.observe(this.el); }
+    if (!this._ro && window.ResizeObserver) { let b = 0; this._ro = new ResizeObserver((e) => { const w = Math.round(e[0].contentRect.width); if (w && Math.abs(w - b) > 4) { b = w; this._breit = true; this._passt(); } }); this._ro.observe(this.el); }
     const now = Date.now(); if (this._lt && now - this._lt < 1500) { nachholen(this, 1500 - (now - this._lt)); return; } this._lt = now;
     const c = this.c, cols = c.columns || [], rows = c.rows || [], n = cols.length, nr = rows.length;
     const hlLast = c.highlight_last !== false && n > 1, hlRow = !!c.highlight_last_row && nr > 1;
@@ -1423,7 +1427,7 @@ class MatrixMod {
     const head = cols.map((col, i) => `<th class="${hlLast && i === n - 1 ? "hl" : ""}">${col.icon ? `<ha-icon icon="${esc(col.icon)}"></ha-icon>` : ""}${esc(col.name)}${hatE ? `<span class="hu">${(einh[i].length === 1 && esc(einh[i][0])) || "&nbsp;"}</span>` : ""}</th>`).join("");
     this.el.innerHTML = `${c.name ? `<div class="mx-t">${esc(c.name)}</div>` : ""}<div class="mxw"><table style="${c.label_width ? `--rlw:${esc(c.label_width)}` : ""}">
       <thead><tr><th class="rl"></th>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
-    this._passt();
+    if (this._breit || !this._ro) this._passt();   /* v1.4.1: beim ersten Mal prueft der ResizeObserver, ohne eigenes Layout */
   }
 }
 
@@ -1510,6 +1514,14 @@ const grenzen = (c, G) => { for (const [k, [a, b, d]] of Object.entries(G)) { co
 const guardText = (root) => { const d = Object.getOwnPropertyDescriptor(Node.prototype, "textContent"); if (!root || !d || !d.set) return;
   root.querySelectorAll("[id]").forEach((el) => { if (el.__eaT) return; el.__eaT = true;
     Object.defineProperty(el, "textContent", { configurable: true, get() { return d.get.call(this); }, set(v) { v = v == null ? "" : String(v); if (d.get.call(this) !== v) d.set.call(this, v); } }); }); };
+/* v1.4.1: Erstes Zeichnen, sobald der ResizeObserver die Breite meldet (noch im selben Bild). Vorher fragte jedes Modul beim Aufbau selbst nach
+   seiner Breite – der Browser rechnete das Layout dafuer je Modul einmal durch – und zeichnete kurz darauf ein zweites Mal.
+   Meldet er nichts (Ansicht verdeckt, Breite 0), wird nach 150 ms wie frueher gezeichnet. true = noch warten. */
+const breiteAbwarten = (m, zeichne) => {
+  if (m._w || m._bAlt || !m._ro || !m.el.isConnected) return false;
+  if (!m._bT) m._bT = setTimeout(() => { m._bAlt = true; if (!m._w && !m._gone && m.el.isConnected) zeichne(); }, 150);
+  return true;
+};
 class GlassBase {
   static get baseCss() { return ""; }
   static get css() { return ""; }
@@ -1536,7 +1548,8 @@ class GlassBase {
   set hass(h) {
     if (!this.el.isConnected && this._seen) { if (this._ro) this._ro.disconnect(); return; }
     if (this.el.isConnected) this._seen = true;
-    this._hass = h; const thr = this.constructor.throttle || 2000, age = this._last ? Date.now() - this._last : Infinity;
+    this._hass = h; if (breiteAbwarten(this, () => this._update(true))) return;
+    const thr = this.constructor.throttle || 2000, age = this._last ? Date.now() - this._last : Infinity;
     if (age > thr) { clearTimeout(this._trail); this._trail = null; this._update(false); }
     else if (!this._trail) this._trail = setTimeout(() => { this._trail = null; if (this.el.isConnected && !this._gone) this._update(false); }, thr - age + 20);
   }
@@ -1622,7 +1635,7 @@ const socColor = (p) => (p == null ? "#888" : p >= 60 ? "#2e9d3a" : p >= 30 ? "#
 /* v1.4.0: Bausteine der Editor-Felder (vorher je Paket eigene) */
 const feld = { ENT: { entity: {} }, ENTS: { entity: { multiple: true } }, TXT: { text: {} }, ICON: { icon: {} }, COLOR: { text: { type: "color" } }, BOOL: { boolean: {} }, OBJ: { object: {} }, ANY: { number: { mode: "box", step: "any" } },
   NUM: (min, max, step = 1) => ({ number: { min, max, step, mode: "box" } }), SEL: (o) => ({ select: { mode: "dropdown", options: o.map(([value, label]) => ({ value, label })) } }), f: (name, label, selector) => ({ name, label, selector }) };
-REG.util = { esc, nf, fmt, pct, rgbOf, resolveRange, rangeOpts, parseSeg, guardHTML, guardText, GlassBase, has, leg: LEG, stufe, achse, formen, grenzen, farbe, zeitachse, zeitTip, tagRaster,
+REG.util = { breiteAbwarten, esc, nf, fmt, pct, rgbOf, resolveRange, rangeOpts, parseSeg, guardHTML, guardText, GlassBase, has, leg: LEG, stufe, achse, formen, grenzen, farbe, zeitachse, zeitTip, tagRaster,
   ZAHL, zahl, st, fehlt, num, unit, ztext, pw, kwh, fW, fKwh, F_W, F_KWH, fmtN, vz, fmtW, fmtKwh, ts, hhmm, midnight, kalender, tagKurz, hm, eur, decOf, MON, statistik, historie, sauber, rueckText, lueckText, hinweise, hinwZeile, vergiss, ohne, tage, staende, monatswerte, verbrauch, dbWerte, dbVerbrauch, dbHinweis, spannen, steigt, hinw, qIcon, anySet, isSet: has, socColor, feld };
 /* v1.3.4: Felder, die eine Entitaet erwarten, je Modul (REG.ent[type]). Ohne Vorgabewert liess sich das nicht erkennen: Der Editor zeigte ein
    Textfeld statt der Entitaets-Auswahl. "name:4" = Liste Heute / 7 Tage / 14 Tage / Monat. */
@@ -1683,6 +1696,7 @@ class EnergieAtlas extends HTMLElement {
   /* v1.1.1: Board verlassen = alle Module aufraeumen (Abos, Timer, Animationen, Observer); beim Zurueckkehren frisch aufbauen */
   disconnectedCallback() { this._dispose(); this._gone = true; }
   _dispose() {
+    if (this._io) { this._io.disconnect(); this._io = null; }
     for (const x of this._mods || []) {
       const m = x.m;
       try { if (m.onDisconnect) m.onDisconnect(); } catch (e) { /* egal */ }
@@ -1713,6 +1727,12 @@ class EnergieAtlas extends HTMLElement {
     const txKd = !!(rgbOf(c.textfarbe) || rgbOf(c.akzent_farbe));
     for (const x of this._mods) { const me = x.el.classList.contains("mod") ? x.el : x.el.parentElement; if (!x.el.shadowRoot) continue;
       if (cardKd || farbKd || (me && me._kd)) adoptGlas(x.el.shadowRoot, x.t); if (txKd) adoptCss(x.el.shadowRoot, "text", OVR_B_CSS); }
+    /* v1.4.1: Was nicht im Bild ist, bewegt sich nicht (Fluss-Punkte, Pumpen, Wellen kosten sonst in jedem Bild Rechenzeit) */
+    if (this._io) { this._io.disconnect(); this._io = null; }
+    if (window.IntersectionObserver && this._mods.length) {
+      this._io = new IntersectionObserver((L) => { for (const e of L) e.target.classList.toggle("ea-ruht", !e.isIntersecting); }, { rootMargin: "150px" });
+      for (const x of this._mods) { if (x.el.shadowRoot) adoptCss(x.el.shadowRoot, "ruht", RUHT_CSS); this._io.observe(x.el); }
+    }
     this._regV = REG.ver || 0;
     if (this._hass) this.hass = this._hass;
   }
@@ -2171,7 +2191,9 @@ function watch(el, m) {
 }
 
 /* Editor: Felder an alle Themen-Module anhaengen (auch an spaeter geladene Pakete) */
+let nEd = -1;
 function addFields() {
+  const k = Object.keys(REG.editors || {}).length; if (k === nEd) return; nEd = k;   /* v1.4.1: lief bei jedem Kartenaufbau ueber alle Module */
   for (const [t, e] of Object.entries(REG.editors || {})) {
     if (CORE.has(t) || !e || !Array.isArray(e.fields) || e.__anz) continue;
     e.fields = [...e.fields.filter((f) => !KEYS.includes(f.name) && !LKEYS.includes(f.name)), ...F, ...LF];
@@ -3111,7 +3133,7 @@ class Wr extends Base {
     let last = performance.now();
     const tick = (t) => {
       this._raf = null;
-      if (!this.el.isConnected || document.hidden || !this._fl || !this._fl.some((f) => f.v)) return;   // ruht (auch wenn alle stehen), naechstes update() startet neu
+      if (!this.el.isConnected || document.hidden || this.el.classList.contains("ea-ruht") || !this._fl || !this._fl.some((f) => f.v)) return;   // ruht (auch wenn alle stehen), naechstes update() startet neu
       const dt = Math.min(0.25, (t - last) / 1000); last = t;
       for (const f of this._fl) {
         // volle Geschwindigkeit: einmal quer in 1,2 s
@@ -4441,12 +4463,12 @@ class SlcStorage extends SlcBase {
     .cell::before { content:""; position:absolute; top:-7px; left:14px; width:14px; height:5px; border-radius:2px 2px 0 0; background: var(--ea-text,rgba(0,0,0,0.55)); }
     .liq { position:absolute; left:3px; right:3px; bottom:3px; border-radius:5px; transition: height .8s, background .8s; overflow:hidden; }
     .liq::after { content:""; position:absolute; inset:0; background: linear-gradient(90deg, rgba(255,255,255,0.35), rgba(255,255,255,0) 45%, rgba(255,255,255,0.18)); }
-    .liq.chg::before { content:""; position:absolute; left:0; right:0; height:40%; background: linear-gradient(0deg, rgba(255,255,255,0), rgba(255,255,255,0.45), rgba(255,255,255,0));
+    .liq.chg::before { content:""; position:absolute; inset:0; background: linear-gradient(0deg, rgba(255,255,255,0), rgba(255,255,255,0.45), rgba(255,255,255,0)) no-repeat top/100% 40%;
       animation: slcrise 2.2s linear infinite; }
-    .liq.dis::before { content:""; position:absolute; left:0; right:0; height:40%; background: linear-gradient(0deg, rgba(255,255,255,0), rgba(255,255,255,0.4), rgba(255,255,255,0));
+    .liq.dis::before { content:""; position:absolute; inset:0; background: linear-gradient(0deg, rgba(255,255,255,0), rgba(255,255,255,0.4), rgba(255,255,255,0)) no-repeat top/100% 40%;
       animation: slcfall 2.2s linear infinite; }
-    @keyframes slcrise { from { top:100% } to { top:-40% } }
-    @keyframes slcfall { from { top:-40% } to { top:100% } }
+    @keyframes slcrise { from { transform:translateY(100%) } to { transform:translateY(-40%) } }   /* v1.4.1: transform statt top - kein Layout je Bild */
+    @keyframes slcfall { from { transform:translateY(-40%) } to { transform:translateY(100%) } }
     .pct { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:800; color:#000; text-shadow: 0 0 4px rgba(255,255,255,0.9); }
     .bn { font-size:15px; font-weight:700; display:flex; align-items:center; gap:6px; }
     .bn ha-icon { --mdc-icon-size:18px; color:var(--ea-akzent,#000080); }
@@ -5926,12 +5948,12 @@ class SigBattery extends SigBase {
     .bcell::before { content:""; position:absolute; top:-10px; left:23px; width:20px; height:7px; border-radius:3px 3px 0 0; background: var(--ea-text,rgba(0,0,0,0.6)); }
     .liq { position:absolute; left:4px; right:4px; bottom:4px; border-radius:7px; transition: height .8s, background .8s; overflow:hidden; }
     .liq::after { content:""; position:absolute; inset:0; background: linear-gradient(90deg, rgba(255,255,255,0.35), rgba(255,255,255,0) 45%, rgba(255,255,255,0.18)); }
-    .liq.chg::before, .liq.dis::before { content:""; position:absolute; left:0; right:0; height:40%;
-      background: linear-gradient(0deg, rgba(255,255,255,0), rgba(255,255,255,0.45), rgba(255,255,255,0)); }
+    .liq.chg::before, .liq.dis::before { content:""; position:absolute; inset:0;
+      background: linear-gradient(0deg, rgba(255,255,255,0), rgba(255,255,255,0.45), rgba(255,255,255,0)) no-repeat top/100% 40%; }
     .liq.chg::before { animation: sigrise 2.2s linear infinite; }
     .liq.dis::before { animation: sigfall 2.2s linear infinite; }
-    @keyframes sigrise { from { top:100% } to { top:-40% } }
-    @keyframes sigfall { from { top:-40% } to { top:100% } }
+    @keyframes sigrise { from { transform:translateY(100%) } to { transform:translateY(-40%) } }
+    @keyframes sigfall { from { transform:translateY(-40%) } to { transform:translateY(100%) } }
     .pct { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:800; text-shadow: 0 0 5px rgba(255,255,255,0.95); }
     .bp { font-size:28px; font-weight:800; line-height:1.1; }
     .bs { font-size:13px; opacity:.8; margin:2px 0 8px; }
@@ -6675,9 +6697,9 @@ class MstVenus extends MstBase {
     .lim { position:absolute; left:-6px; right:-6px; height:0; border-top:2px dashed var(--ea-text,rgba(0,0,0,0.55)); }
     .liq { position:absolute; left:4px; right:4px; bottom:4px; border-radius:7px; transition: height .8s, background .8s; overflow:hidden; }
     .liq::after { content:""; position:absolute; inset:0; background: linear-gradient(90deg, rgba(255,255,255,0.35), rgba(255,255,255,0) 45%, rgba(255,255,255,0.18)); }
-    .liq.chg::before, .liq.dis::before { content:""; position:absolute; left:0; right:0; height:40%; background: linear-gradient(0deg, rgba(255,255,255,0), rgba(255,255,255,0.45), rgba(255,255,255,0)); }
+    .liq.chg::before, .liq.dis::before { content:""; position:absolute; inset:0; background: linear-gradient(0deg, rgba(255,255,255,0), rgba(255,255,255,0.45), rgba(255,255,255,0)) no-repeat top/100% 40%; }
     .liq.chg::before { animation: mrise 2.2s linear infinite; } .liq.dis::before { animation: mfall 2.2s linear infinite; }
-    @keyframes mrise { from { top:100% } to { top:-40% } } @keyframes mfall { from { top:-40% } to { top:100% } }
+    @keyframes mrise { from { transform:translateY(100%) } to { transform:translateY(-40%) } } @keyframes mfall { from { transform:translateY(-40%) } to { transform:translateY(100%) } }
     .pct { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:800; text-shadow: 0 0 5px rgba(255,255,255,0.95); }
     .bp { font-size:28px; font-weight:800; line-height:1.1; }
     .bs { font-size:13px; opacity:.8; margin:2px 0 6px; }
@@ -7690,7 +7712,7 @@ const SSTYLE = `
   .fl.on { opacity:1; animation: mv 1.1s linear infinite; }
   @keyframes mv { to { stroke-dashoffset:-18; } }
   .flame { fill:#bdbdbd; }
-  .flame.on { fill:#ff7043; animation: fz 0.9s ease-in-out infinite alternate; transform-box: fill-box; transform-origin: center bottom; }
+  .flame.on { fill:#ff7043; animation: fz 0.9s ease-in-out infinite alternate; transform-origin: 12.6px 34px; }
   @keyframes fz { to { transform: scale(1.08, 0.9); } }
   .pmp circle { fill:#fff; stroke:rgba(0,0,0,0.5); stroke-width:1.5; }
   .pmp path { fill:#9e9e9e; } .pmp.on path { fill:#1b7a1b; }
@@ -7707,7 +7729,7 @@ const SSTYLE = `
   .disp { fill:#263238; }
   .dtxt { font-size:16px; font-weight:700; fill:#fff; font-family: monospace; letter-spacing:1px; }
   .wh { fill:#fff; stroke:rgba(0,0,0,0.45); stroke-width:1.5; } .sp { stroke:rgba(0,0,0,0.55); stroke-width:3; stroke-linecap:round; } .hub { fill:#616161; }
-  .wheel { transform-box: fill-box; transform-origin: center; }
+  .wheel { transform-origin: 0 0; }
   .wheel.on { animation: rot 2s linear infinite; }
   @keyframes rot { to { transform: rotate(360deg); } }
   .gp { fill:none; stroke:#bdbdbd; stroke-width:6; stroke-linecap:round; stroke-linejoin:round; transition: stroke 1s; } .gp.on { stroke:#fbc02d; }
@@ -8106,8 +8128,9 @@ class KlHouse extends KlBase {
     .tile .fl2 { position:absolute; top:4px; right:4px; display:flex; gap:2px; }
     .tile .fl2 ha-icon { --mdc-icon-size:14px; }
     .tile.na { filter: grayscale(1); opacity:.6; }
-    .tile.bad { animation: tpulse 2.4s infinite; }
-    @keyframes tpulse { 0%,100% { box-shadow: inset 0 0 0 1px rgba(192,57,43,.5) } 50% { box-shadow: inset 0 0 0 2px rgba(192,57,43,.95), 0 0 10px rgba(192,57,43,.35) } }
+    .tile.bad { box-shadow: inset 0 0 0 1px rgba(192,57,43,.5), 0 0 8px rgba(192,57,43,.2); }   /* v1.4.1: Puls ueber Deckkraft statt box-shadow */
+    .tile.bad::after { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; box-shadow: inset 0 0 0 2px rgba(192,57,43,.95); animation: tpulse 2.4s infinite; }
+    @keyframes tpulse { 0%,100% { opacity:0 } 50% { opacity:1 } }
     .yard { border-radius:12px; overflow:hidden; border:1px solid rgba(255,255,255,.35);
       background: linear-gradient(180deg, rgba(120,180,240,.30), rgba(160,210,250,.14) 60%, rgba(76,140,60,.25)); }
     .yard .yh { display:flex; align-items:center; gap:10px; padding:10px 12px 4px; }
@@ -9368,7 +9391,7 @@ class Base {
     if (this._seen && !this._gone) { this._gone = true; if (this._ro) this._ro.disconnect(); }
     return !this._seen;
   }
-  set hass(h) { if (!this._alive()) return; this._hass = h; this._tick(); }
+  set hass(h) { if (!this._alive()) return; this._hass = h; if (REG.util.breiteAbwarten(this, () => this._render())) return; this._tick(); }
   _tick() { if (Date.now() - this._lastRender > 2000) this._render(); }
   _compact() { return (this._w || this.el.clientWidth || 800) < COMPACT_W; }
   _width() { return Math.max(300, Math.min(1400, this._w || this.el.clientWidth || 640)); }
@@ -9783,8 +9806,8 @@ const BASE_CSS = `
   .box { padding:8px 10px; display:flex; flex-direction:column; }
   .box .kv { font-size:16px; }
   .dot { display:inline-block; width:9px; height:9px; border-radius:50%; flex:none; }
-  .dot.live { box-shadow: 0 0 0 0 currentColor; animation: npulse 2s infinite; }
-  @keyframes npulse { 0% { box-shadow: 0 0 0 0 rgba(46,157,58,.6) } 70% { box-shadow: 0 0 0 7px rgba(46,157,58,0) } 100% { box-shadow: 0 0 0 0 rgba(46,157,58,0) } }
+  .dot.live { position:relative; } .dot.live::after { content:""; position:absolute; inset:0; border-radius:50%; background:rgba(46,157,58,.6); animation: npulse 2s infinite; }   /* v1.4.1: Ring ueber transform statt box-shadow */
+  @keyframes npulse { 0% { transform:scale(1); opacity:1 } 70%,100% { transform:scale(2.55); opacity:0 } }
 `;
 
 class NetBase extends REG.util.GlassBase {
@@ -9978,8 +10001,8 @@ class NetTopology extends NetBase {
     .nd .r b { font-size:13px; font-variant-numeric: tabular-nums; }
     .chip { display:inline-block; font-size:10px; font-weight:700; padding:1px 6px; border-radius:8px; margin-left:4px; color:#fff; vertical-align:1px; }
     .flow { position:absolute; left:0; top:-2px; width:2px; height:calc(1.05em + 12px); overflow:hidden; }
-    .flow::before { content:""; position:absolute; left:0; width:2px; height:8px; border-radius:2px; background: var(--lc); animation: nflow var(--sp,2s) linear infinite; }
-    @keyframes nflow { from { top:-8px } to { top:100% } }
+    .flow::before { content:""; position:absolute; inset:0; background: linear-gradient(var(--lc),var(--lc)) no-repeat top/2px 8px; animation: nflow var(--sp,2s) linear infinite; }
+    @keyframes nflow { from { transform:translateY(-8px) } to { transform:translateY(100%) } }
     .bar { grid-column: 2 / 4; height:3px; border-radius:2px; background: var(--ea-tr,rgba(0,0,0,0.08)); overflow:hidden; margin-top:-2px; }
     .bar i { display:block; height:100%; border-radius:2px; }
     .sum { display:flex; justify-content:center; gap:8px; flex-wrap:wrap; margin-top:10px; }
@@ -10349,7 +10372,7 @@ class Drives {
     if (!this.el.isConnected && this._seen) { if (this._ro) this._ro.disconnect(); return; }
     if (this.el.isConnected) this._seen = true;
     const st = h.states[this._config.entity], sig = st ? st.last_updated : "none";
-    this._hass = h;
+    this._hass = h; if (REG.util.breiteAbwarten(this, () => this._render())) return;
     if (sig !== this._sig || Date.now() - (this._last || 0) > 60000) { this._sig = sig; this._render(); }
   }
   _render() {
@@ -11096,7 +11119,7 @@ class Base {
     const now = Date.now();
     /* nur neu rechnen, wenn sich eine eigene Entitaet geaendert hat (HA tauscht das State-Objekt bei jeder Aenderung) - spaetestens jede Minute trotzdem */
     if (this.h && this._last && now - this._last < 60e3 && this._ids.every((id) => !h.states || h.states[id] === this.h.states[id])) { this.h = h; return; }
-    this.h = h;
+    this.h = h; if (REG.util.breiteAbwarten(this, () => this._draw())) return;
     const T = this.constructor.throttle;
     if (this._last && now - this._last < T) {
       if (!this._tm) this._tm = setTimeout(() => { this._tm = null; if (!this._gone && !document.hidden) { this._last = Date.now(); this._draw(); } }, T - (now - this._last) + 20);
@@ -11500,7 +11523,7 @@ class Hydronic extends Base {
     return `
     .hy { padding:6px; position:relative; }
     .hy svg { display:block; width:100%; }
-    .imp { transform-box: fill-box; transform-origin: center; animation: spin 1.1s linear infinite; }
+    .imp { animation: spin 1.1s linear infinite; }
     `;
   }
   render(h) {
@@ -11537,7 +11560,7 @@ class Hydronic extends Base {
     } else mid = pipe(x0, x1, ySup, sC, true) + pipe(x1, x0, yRet, rC, false);
     const pr = clamp(W / 30, 9, 13), pX = hasBuf ? (x1 + xb) / 2 : (x0 + x1) / 2 + (x1 - x0) * 0.22;
     const pump = `<g${c.pump_entity ? ` data-ent="${esc(c.pump_entity)}" class="ent"` : ""}><circle cx="${pX}" cy="${yRet}" r="${pr}" style="fill:rgb(var(--ea-krgb,255,255,255))" stroke="${rC}" stroke-width="2"/>
-      <g class="${run ? "imp" : ""}">${[0, 120, 240].map((a) => { const p = pt(pX, yRet, pr - 3, a); return `<path d="M${pX},${yRet} Q${P2(pt(pX, yRet, pr - 4, a - 35))} ${P2(p)}" stroke="${rC}" stroke-width="2.4" fill="none" stroke-linecap="round"/>`; }).join("")}</g>
+      <g class="${run ? "imp" : ""}" style="transform-origin:${P2([pX, yRet]).replace(",", "px ")}px">${[0, 120, 240].map((a) => { const p = pt(pX, yRet, pr - 3, a); return `<path d="M${pX},${yRet} Q${P2(pt(pX, yRet, pr - 4, a - 35))} ${P2(p)}" stroke="${rC}" stroke-width="2.4" fill="none" stroke-linecap="round"/>`; }).join("")}</g>
       <text x="${pX}" y="${yRet + pr + 13}" text-anchor="middle" style="font-size:10px;opacity:.7">Pumpe ${c.pump_entity ? (pumpBad ? "?" : run ? "läuft" : "aus") : ""}</text></g>`;
     const sX = hasBuf ? (x0 + xa) / 2 : (x0 + x1) / 2, rX = hasBuf ? (x0 + xa) / 2 : (x0 + x1) / 2 - (x1 - x0) * 0.18;
     const spread = !hasBuf && (c.supply_temp || c.return_temp) ? `<text x="${(x0 + x1) / 2}" y="${(ySup + yRet) / 2 + 4}" text-anchor="middle" class="num" style="font-size:11px;opacity:.65">Spreizung ${tS != null && tR != null ? fmt(tS - tR, 1) : "–"} K</text>` : "";

@@ -2,6 +2,26 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.4.1] – 2026-12-26
+
+**Schnellerer Aufbau, weniger Dauerlast.** An Werten, Texten und Diagrammen ändert sich nichts, vorhandene Konfigurationen laufen unverändert.
+
+### Schneller
+- **Öffnen einer Ansicht:** Viele Module zeichneten sich beim Aufbau zweimal und ließen den Browser dafür jeweils das Layout durchrechnen. Jetzt
+  zeichnen sie einmal, sobald ihre Breite feststeht. Zwölf nachgestellte Boards mit 71 Karten: bis zum ersten Bild rund 30 % weniger Rechenzeit,
+  88 statt rund 240 Layout-Berechnungen (gebremste CPU, etwa wie ein Handy).
+- **Animationen:** Akku-Füllung (Solar, Sigenergy, Marstek), Lauflicht und Statuspunkte (Netzwerk) und der Alarm-Rahmen (Klima) beschäftigten den
+  Browser in jedem Bild. Sie laufen jetzt fast ohne Rechenzeit.
+- **Was nicht im Bild ist, ruht:** Animationen halten an, solange ihr Modul außerhalb des sichtbaren Bereichs liegt.
+- Heatmap und Kostenüberblick laden Monate mit Zähler-Rücksprung gleichzeitig statt nacheinander.
+
+### Geprüft (26.12.2026)
+- Mitgelieferte Tests (17 Dateien), neu `tests/card_test16.js` (8 Prüfungen).
+- Rechenregeln: 92 Beispiele in elf Lagen ohne Verstoß. Im echten Browser 724 Konfigurationen in 17 Datenlagen, 12.308 Läufe: keine eingefrorene
+  Seite, kein Absturz, keine Abfrage nach dem Entfernen. Bild-Editor: 719 Konfigurationen ohne Befund.
+- In einem echten Home Assistant: 27 Ansichten je zweimal geöffnet, keine Fehlermeldung, kein leeres Modul.
+- Alt gegen neu über 397 Konfigurationen (1.588 Läufe): Texte gleich, Diagramme gleich bis auf den Drehpunkt der Pumpe im Heizkreis.
+
 ## [1.4.0] – 2026-12-23
 
 **Ein gemeinsamer Kern für alle Module.** Zahlen lesen und schreiben, Einheiten, Ausfälle, Statistikabfragen und Zählerverbrauch

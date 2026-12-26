@@ -10,7 +10,7 @@ const dom = new JSDOM(`<!doctype html><body></body>`, { runScripts: "outside-onl
 const w = dom.window;
 w.eval(`{ const D = Date; let off = ${Date.parse("2026-12-23T17:00:00+01:00")} - D.now(); window.__vor = (ms) => { off += ms; }; window.__stell = (t) => { off = t - D.now(); }; const N = () => D.now() + off;
   window.Date = class extends D { constructor(...a) { if (a.length) super(...a); else super(N()); } static now() { return N(); } }; Date = window.Date; }`);
-w.ResizeObserver = class { observe() {} disconnect() {} }; w.CSSStyleSheet.prototype.replaceSync = w.CSSStyleSheet.prototype.replaceSync || function () {};
+w.ResizeObserver = class { constructor(f) { this.f = f; } observe() { w.setTimeout(() => this.f && this.f([{ contentRect: { width: 800 } }]), 0); } disconnect() { this.f = null; } };   /* wie im Browser: meldet die Breite einmal von selbst */ w.CSSStyleSheet.prototype.replaceSync = w.CSSStyleSheet.prototype.replaceSync || function () {};
 w.eval(`customElements.define("ha-form", class extends HTMLElement {}); customElements.define("ha-entity-picker", class extends HTMLElement {}); window.loadCardHelpers = async () => ({ createCardElement: async () => ({ constructor: {} }) });`);
 w.eval(src);
 const jetzt = () => w.Date.now(), vor = (ms) => w.__vor(ms);
