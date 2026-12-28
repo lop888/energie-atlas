@@ -6,7 +6,7 @@ const FREI = /^(tiles|matrix|gauges|graph)(\/|$)|^(allround-kacheln|sankey|flow-
 const ERLAUBT = {
   null: { "klima-house": /Räume|^0\/\d+$/, "klima-floors": /^0\/\d+$/, "klima-air": /^0 Räume$/, "heiz-kurve": /Sonderfälle \(0\)|Standardwerte|Kurve Neigung/, "wr-compare": /^0 % · –/ },   // Anzahl der Sensoren mit Wert; Abdeckung in %
   einheit: { "verbrauch-heatmap": /€|kWh|MWh/, "kosten-ueberblick": /./ },   // der Preis gilt je Einheit des Zählers
-  einzeln: { "sig-hero": ["pv_power"], "mst-fleet": ["energy", "capacity"], "mst-b2500": ["energy"], "heiz-schema": ["spreizung"], "aq-hero": ["pumpe_plan"], "aq-pump": ["pumpe_plan"], "wr-overview": ["total_power"] },   // Ersatzwert aus anderen Sensoren
+  einzeln: { "sig-hero": ["pv_power"], "mst-fleet": ["energy"], "mst-b2500": ["energy"], "heiz-schema": ["spreizung"], "aq-hero": ["pumpe_plan"], "aq-pump": ["pumpe_plan"], "wr-overview": ["total_power"] },   // Ersatzwert aus anderen Sensoren
 };
 const T = (r) => r.t.map((x) => x[0]), Z = /[-+−]?\d[\d.]*(?:,\d+)?/g, f = (s) => parseFloat(s.replace(/\./g, "").replace(",", ".").replace("−", "-").replace("+", ""));
 const HIN = /ohne|fehl|gescheitert|keine Daten|nicht (erreichbar|geladen|lesbar|abrufbar|berechenbar)|unvollst|–|keine Rückm|kein Wert|n\. v\.|getrennt|unbekannt|zu wenig|enthalten|Rücksprung|Lücke|Aktualisierung/i;
@@ -50,7 +50,7 @@ for (const [m, r] of Object.entries(erg)) {
   if (r.einzeln) {
     const B = r.einzeln.basis, N = T(B), feld = r.einzeln.feld || {};
     for (const [id, x] of Object.entries(r.einzeln.ohne)) {
-      if ((ERLAUBT.einzeln[m] || []).includes(feld[id])) continue;
+      if ((ERLAUBT.einzeln[m.split("/")[0]] || []).includes(feld[id])) continue;   // „modul/variante“ wie „modul“
       const D = diff(N, T(x), 0.02).filter(([a, b]) => /\d/.test(a) && /\d/.test(b) && !/–/.test(b) && !/≈|Uhr|^\d\d:\d\d$|in \d+ h|%\/\d+ min/.test(a)), neu = [...T(x).filter((t) => !N.includes(t)), ...x.tip.filter((t) => !B.tip.includes(t))];
       if (D.length && !neu.some((t) => HIN.test(t))) merke("6 Teilsumme ohne Hinweis", m, `ohne ${feld[id] || id}: ${D.slice(0, 2).map((y) => y.join(" -> ")).join(" ¦ ")}`);
     }

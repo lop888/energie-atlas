@@ -152,6 +152,10 @@
     const antwort = (m) => {
       const t = m && m.type;
       if (t === "recorder/statistics_during_period") return statistik(m, daten, hazone);
+      if (t === "recorder/statistic_during_period") {   // ein Mittelwert über alle Stunden mit Daten
+        const v = (statistik({ ...m.fixed_period, statistic_ids: [m.statistic_id], period: "hour" }, daten, hazone)[m.statistic_id] || []).map((r) => r.mean).filter((x) => x != null);
+        return daten === "unmoeglich" ? { mean: "abc" } : { mean: v.length ? v.reduce((a, x) => a + x, 0) / v.length : null };
+      }
       if (t === "history/history_during_period") return verlauf(m, daten, art);
       if (t === "todo/item/list") return { items: daten === "leer" ? [] : [{ uid: "1", summary: art === "html" ? XSS : "Milch", status: "needs_action", due: "2026-12-31", description: art === "html" ? XSS : "x" },
         { uid: "2", summary: "Brot", status: "completed" }, { uid: "3", summary: daten === "kaputt" ? null : "Abschlag 50 €", status: "needs_action", due: daten === "kaputt" ? "quatsch" : "2027-01-15" }] };

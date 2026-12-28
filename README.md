@@ -16,7 +16,7 @@ Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin frei kombinierbar
 - **Batterien** – alle Akkus (`device_class: battery`) automatisch, gefiltert nach Bereich, sortiert nach Ladestand
 - **Aussehen** – Deckkraft von Karte, Kacheln und Rahmen, Unschärfe, Milchglas-Effekt, Hintergrund- und Kachelfarbe, Textfarbe für dunkle Designs
 - **Ehrliche Daten** – Lücken bleiben sichtbar und werden nicht weginterpoliert; ist ein Sensor nicht erreichbar, zeigt die Card „–“ oder einen Hinweis statt 0, „aus“ oder „alles in Ordnung“
-- **Genaue Zeiträume** – Summen und Mittelwerte zählen nur Statistikzeilen, die ganz im gewählten Zeitraum liegen; die Ränder werden feiner nachgefragt (Tag → Stunde → 5 min). Wo es keine feinen Daten mehr gibt, bleibt der Rand eine Lücke mit Hinweis – nichts wird hochgerechnet. Mittelwerte sind nach Dauer gewichtet (Sommerzeit-Tage mit 23/25 h)
+- **Genaue Zeiträume** – Summen und Mittelwerte zählen nur Statistikzeilen, die ganz im gewählten Zeitraum liegen; die Ränder werden feiner nachgefragt (Tag → Stunde → 5 min). Wo es keine feinen Daten mehr gibt, bleibt der Rand eine Lücke mit Hinweis – nichts wird hochgerechnet. Mittelwerte zählen nach der Zeit, zu der es Daten gibt (28 Tage Februar, Sommerzeit-Tage mit 23/25 h, halbe Tage halb) – in jedem Raster derselbe Wert
 - **Optionale Felder** – Pflichtfelder sind im Editor mit * markiert; leere optionale Felder blenden das zugehörige Element aus
 - **Vorlagen** – Sigenergy- und Marstek-Module sind mit den Entitätsnamen der jeweiligen Integrationen vorbelegt; alle anderen Module starten leer
 - **Verträge** – die Vertragskarten lesen ihre Helfer (Abrechnungsbeginn, Preise, Abschläge …) aus `helfer:` im YAML
@@ -118,7 +118,7 @@ Gelten seit 1.4.0 in allen Modulen gleich. Sie stehen einmal im Kern der Card un
 | Null | Eine 0 steht nur da, wenn 0 gemessen wurde. |
 | Einheit | Gerechnet wird in W und kWh, egal ob der Sensor W, kW, Wh, kWh oder MWh liefert. Kacheln, Tabelle, Gauges und Graph zeigen die Einheit des Sensors. |
 | Rücksprung | Springt ein Zähler zurück (Tausch, Korrektur, Import), zählt das nicht als Verbrauch, und die Card sagt es dazu. |
-| Lücke | Fehlende Daten bleiben sichtbar. Einer Summe, der etwas fehlt, sieht man das an („ohne Filter“, „2 Tage ohne Daten“). |
+| Lücke | Fehlende Daten bleiben sichtbar. Einer Summe, der etwas fehlt, sieht man das an („ohne Filter“, „2 Tage ohne Daten“). Ein Mittelwert zählt nur die Zeit mit Daten, und ein Anteil (z. B. Ladestand aller Speicher) nimmt Zähler und Nenner aus denselben Geräten – sonst steht „–“ da. |
 | Tag | Kalendertag in Ortszeit, auch bei der Zeitumstellung (23 oder 25 Stunden). |
 
 ## Änderungen
@@ -127,13 +127,13 @@ Siehe [CHANGELOG.md](CHANGELOG.md).
 
 ## Tests
 
-Laufzeittests mit Node und jsdom: `cd tests && npm ci && ./alle_tests.sh ../energie-atlas.js`. `card_test6.js` prüft die Zeitraumauswertung gegen eine Nachbildung des HA-Recorders (`rec_sim.js`); `card_test15.js` rechnet erfundene Zähler mit Datenlücken und Rücksprüngen gegen eine unabhängige Rechnung; `tests/recorder/` macht dasselbe gegen einen echten HA-Recorder (pytest-homeassistant-custom-component, SQLite) – Anleitung dort. `tests/browser/` prüft die Card in einem echten Browser (Chromium über Playwright): Layout bei verschiedenen Breiten, Zeichenbefehle, eingefrorene Seiten, Aufräumen, Speicher, den Bild-Editor und die Rechenregeln oben – Anleitung dort.
+Laufzeittests mit Node und jsdom: `cd tests && npm ci && ./alle_tests.sh ../energie-atlas.js`. `card_test6.js` prüft die Zeitraumauswertung gegen eine Nachbildung des HA-Recorders (`rec_sim.js`); `card_test15.js` rechnet erfundene Zähler mit Datenlücken und Rücksprüngen gegen eine unabhängige Rechnung; `card_test17.js` hält die fünf Befunde des Prüfberichts zu 1.4.1 mit ihren Randfällen fest; `card_test18.js` prüft, dass derselbe Zähler in allen Modulen denselben Wert zeigt, und die Bausteine des Kerns; `card_test19.js` zeigt die Karten des Langzeitspeichers mit fehlenden und kaputten Daten; `tests/recorder/` prüft Zähler und Mittelwerte gegen einen echten HA-Recorder (pytest-homeassistant-custom-component, SQLite) – Anleitung dort. `tests/browser/` prüft die Card in einem echten Browser (Chromium über Playwright): Layout bei verschiedenen Breiten, Zeichenbefehle, eingefrorene Seiten, Aufräumen, Speicher, den Bild-Editor und die Rechenregeln oben – Anleitung dort.
 
 ## Hinweise
 
 - Die **Tempo-Punkte**-Gauge (`dot-gauge-card`) ist im Paket enthalten.
-- Die **externe Datenquelle** (Graph-Linien mit `quelle: extern`) ist optional und nur nötig, wenn Verlaufsdaten aus einer eigenen Datenbank über einen Dienst kommen sollen. Ohne Eintrag nutzt die Card immer die Home-Assistant-Historie.
-- Erweiterbar: eigene Modul-Pakete können sich über `window.energieAtlas.modules` registrieren. Die Rechenfunktionen des Kerns stehen ihnen unter `window.energieAtlas.util` offen (z. B. `num`, `pw`, `kwh`, `statistik`, `verbrauch`, `monatswerte`); ihre Zusagen stehen als Tests in `tests/card_test14.js`.
+- Die **externe Datenquelle** (Graph-Linien mit `quelle: extern`) ist optional und nur nötig, wenn Verlaufsdaten aus einer eigenen Datenbank über einen Dienst kommen sollen. Ohne Eintrag nutzt die Card immer die Home-Assistant-Historie. Der Dienst nennt zu seinen Werten keine Dauer: Im Mittelwert (Ø) zählt jeder so lange, wie sein Abschnitt (Stunde, Tag, Monat) im gewählten Zeitraum dauert; ein Abschnitt ohne Wert zählt nicht.
+- Erweiterbar: eigene Modul-Pakete melden sich mit `window.energieAtlas.melde(typ, Klasse, { label, group, fields }, { req, ent })` an (der alte Weg über `modules` und `editors` geht weiter). Grundklassen, Stil-Bausteine, Diagramme und Rechenfunktionen des Kerns stehen ihnen unter `window.energieAtlas.util` offen (z. B. `GlassBase`, `DatenMod`, `stil`, `dia`, `num`, `pw`, `kwh`, `statistik`, `verbrauch`, `mittelwert`, `monatswerte`); ihre Zusagen stehen als Tests in `tests/card_test14.js` und `tests/card_test18.js`.
 
 ## Herkunft
 

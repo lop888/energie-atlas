@@ -1,4 +1,4 @@
-# Prüfung im echten Browser (1.4.0, 23.12.2026)
+# Prüfung im echten Browser (1.5.0, 28.12.2026)
 
 Die Card läuft hier in Chromium – als JavaScript-Modul geladen wie in Home Assistant, mit einem nachgebildeten
 Home Assistant (`seite.js`: Zustände, Statistik in der Zeitzone von HA, Verlauf, Wettervorhersage, Abos, Dienste).
@@ -15,11 +15,16 @@ Voraussetzung: Node und Playwright mit Chromium (`npm i playwright && npx playwr
     node browser_pruefung.js ../../energie-atlas.js ergebnis.json kurz        # Auswahl, ca. 8 min
     ./zeitlauf.sh ../../energie-atlas.js zeit                                 # kurz: Zeitumstellung, Jahreswechsel, Schalttag, Mitternacht, Monatsende, fremde Zeitzonen
     node regeln.js ../../energie-atlas.js regeln.json && node regeln_auswerten.js regeln.json   # Rechenregeln in jedem Modul, ca. 2 min
+    node review.cjs ../..                                                     # Prüfbericht zu 1.4.1: fünf Befunde und ihre Abnahme, ca. 20 s
     node editor.js ../../energie-atlas.js editor.json                         # Bild-Editor: jedes Feld ändern und zurückstellen
     node aufraeumen.js ../../energie-atlas.js aufraeumen.json                 # nach dem Entfernen 35 min vorspulen: keine Abfrage mehr
     node leck.js ../../energie-atlas.js leck.json 30 "" 15                    # je Modul 30 Cards anlegen/entfernen: bleibt eine im Speicher?
     node leck2.js ../../energie-atlas.js '{"type":"tiles","tiles":[{"entity":"sensor.p1","range":"today"}]}' 12
     node vergleich.js alt/energie-atlas.js ../../energie-atlas.js vergleich.json   # zwei Fassungen bei stehender Uhr: Text und Diagramme gleich?
+    node streng.js alt/energie-atlas.js ../../energie-atlas.js streng.json          # Umbau ohne sichtbare Änderung? jedes Element, jeder berechnete Stil, jede Abfrage
+    node editor_streng.js alt/energie-atlas.js ../../energie-atlas.js editor.json   # dasselbe für den Bild-Editor: Formulare, Feldänderungen, Knöpfe
+    node messen.js alt/energie-atlas.js ../../energie-atlas.js messen.json          # Aufbau, Dauerlast, Speicher, Abfragen vorher/nachher, ca. 4 min
+    node dunkel.js ../../energie-atlas.js dunkel.json                               # Lesbarkeit im dunklen und hellen Design (Kontrast)
     node haenger.js ../../energie-atlas.js '{"type":"mst-venus"}' normal ausreisser     # wo hängt die Seite? (hält den Browser an, zeigt den Aufrufstapel)
     node xssfeld.js ../../energie-atlas.js net-wan/html                       # welches Konfigurationsfeld wird als HTML eingebaut?
     node bild.js ../../energie-atlas.js bild.png 360 '{"type":"kosten-ueberblick","entity":"sensor.p1","preis":0.3}'
@@ -51,6 +56,23 @@ Ein neues Modul gehört mit einer Beispiel-Konfiguration in `beispiele.json`; fe
 Aussehen: `AUSSEHEN=1 BREITE=366 node regeln.js …` hält zusätzlich fest, wo Text über das Modul hinausragt, abgeschnitten ist oder auf
 anderem Text liegt (`erg.<Modul>.<Lage>.bild`), mit `HANDY=1` auch in einem entsprechend schmalen Fenster. `BILDER=ordner` legt
 Bildschirmfotos ab.
+
+## streng.js
+
+Für Umbauten, bei denen sich nichts ändern soll (seit 1.5.0). Beide Fassungen laufen nebeneinander bei stehender Uhr mit `beispiele.json`; verglichen werden
+Aufbau, Attribute, berechnete Stile (auch `::before`, `::after`) und Lage jedes Elements, gemerkte Einstellungen, Dienstaufrufe und Abfragen.
+`BEDIENUNG=1` fährt Fadenkreuze ab, klickt Legenden und Knöpfe und füllt Eingaben, `ZEIT=1` spult 32 Minuten vor, entfernt die Karte und holt sie
+zurück. Zwei Läufe derselben Fassung sind gleich. Gewollte Änderungen nennt `ERLAUBT=datei.json`.
+
+    BEDIENUNG=1 ZEIT=1 BREITEN=900,366 node streng.js alt/energie-atlas.js ../../energie-atlas.js streng.json                       # ca. 25 min
+    LAGEN=ausfall,unbekannt,fehlt,einheiten,null,version,sprung,luecke,fehler BREITEN=480 node streng.js alt/energie-atlas.js ../../energie-atlas.js lagen.json
+
+## review.cjs
+
+Teil 1 sind die sieben Prüfungen des Prüfberichts zu 1.4.1, unverändert übernommen; Teil 2 die Abnahme von 1.4.2 mit den dort genannten
+Zusatzfällen (wiederholtes Scrollen, Nullleistung, Entfernen der Card, sichtbares Modul neben einem ruhenden …). Aus dem Projektstamm auch
+ohne Angabe: `node tests/browser/review.cjs`. 1.4.1 fällt bei 12 von 14 durch, zwei sind Kontrollen. Mehr Randfälle ohne Browser stehen in
+`tests/card_test17.js`.
 
 ## browser_pruefung.js
 

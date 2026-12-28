@@ -41,7 +41,16 @@ function recSim(opt) {
     return [...g.entries()].map(([k, a]) => zus(k, kN(k), a));
   }
   const anfragen = [];
+  // recorder/statistic_during_period (1.4.2): Mittel über alle vorhandenen Stunden, angebrochene Ränder aus den 5-min-Werten; fehlende Zeit zählt nicht
+  function mittel(m) {
+    const a = Date.parse(m.fixed_period.start_time), b = Math.min(Date.parse(m.fixed_period.end_time), opt.jetzt()), h0 = Math.ceil(a / H) * H, h1 = Math.floor(b / H) * H;
+    const kz = kurz(), x = (b - a < H ? kz.filter((r) => r.start >= a && r.start < b)
+      : [...kz.filter((r) => (r.start >= a && r.start < h0) || (r.start >= h1 && r.start < b)), ...stunden().filter((r) => r.start >= h0 && r.start < h1)]).filter((r) => r.mean != null);
+    const d = x.reduce((s, r) => s + r.end - r.start, 0);
+    return { mean: d ? x.reduce((s, r) => s + r.mean * (r.end - r.start), 0) / d : null };
+  }
   async function callWS(m) {
+    if (m.type === "recorder/statistic_during_period") { anfragen.push(m); return mittel(m); }
     if (m.type !== "recorder/statistics_during_period") return {};
     anfragen.push(m);
     let s = Date.parse(m.start_time), e = Date.parse(m.end_time), rows;

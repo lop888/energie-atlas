@@ -2,6 +2,167 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.5.1] – 2026-12-28
+
+**Langzeitspeicher: „Keine Ausfälle“ steht nur noch da, wenn es stimmt.** Zwei Befunde aus einer unabhängigen Nachprüfung der Integration, nachgestellt und an der
+Ursache behoben. Geändert sind nur die Module Ausfälle, Index-Gedächtnis und Profile, alles andere ist Zeile für Zeile wie in 1.5.0.
+
+### Behoben
+- **Ausfälle:** „Keine Ausfälle in den letzten 30 Tagen“ stand auch neben „3 Ausfälle“, wenn die Rangliste fehlte oder nicht lesbar war. Jetzt steht dort, was
+  fehlt. „Keine“ heißt es nur noch, wenn die Liste lesbar und leer ist, der Zähler 0 sagt und keine andere Zahl dagegenspricht. Fehlende Zahlen
+  zeigen „–“ statt 0 (Regel „Null“), und ein kaputter Eintrag in der Liste hält die übrigen nicht mehr auf.
+- **Ausfälle, Index-Gedächtnis:** Umbenannte Sensoren erscheinen gleich unter ihrem neuen Namen. Vorher blieb der alte stehen, bis der Sensor der Liste einen
+  neuen Stand hatte.
+- **Profile:** Ein ungültiges Profil aus dem Altbestand (Langzeitspeicher zeigt es ab 0.1.66 mit dem Grund an) lässt sich auf der Karte richtigstellen: Statt
+  einer unbrauchbaren Prio schlägt sie eine freie vor, und eine unbrauchbare Mindestdauer muss man neu eingeben. Vorher wurde aus „10 s“ still eine
+  0 („Fehler gar nicht weitergeben“) und aus „true“ eine 1.
+
+### Geprüft (28.12.2026)
+- Mitgelieferte Tests: 4.072 von 4.072 Einzelprüfungen (20 Dateien, 83 neu). An 1.5.0 scheitern von den neuen 57.
+- Alt gegen neu mit heilen Daten: die acht Langzeitspeicher-Module in zwei Breiten mit Bedienung und Zeitlauf, in neun Störlagen und im dunklen Design,
+  50.767 Elemente mit allen berechneten Stilen – kein Unterschied.
+- Rechenregeln in elf Lagen ohne Verstoß, Belastungslauf 1.088 Läufe ohne Befund, statische Prüfung (ESLint) ohne Fehler.
+
+### Tests
+- Neu `tests/card_test19.js` (83 Prüfungen): fehlende, leere und kaputte Rangliste, fehlende Zahlen, Umbenennen, Richtigstellen ungültiger Profile, dazu die
+  sechs Proben der Nachprüfung.
+
+## [1.5.0] – 2026-12-28
+
+**Kernkonsolidierung: Was mehrere Module gleich machen, steht nur noch einmal da.** 1.4.0 hatte das Rechnen in den Kern geholt, jetzt folgen Gerüst,
+Diagramme, Aussehen, Einheiten, Zeit, Anmeldung und Bild-Editor. Vorhandene Konfigurationen laufen unverändert, Werte und Aussehen bleiben gleich –
+bis auf die Punkte unter „Behoben“ und „Verbessert“.
+
+### Behoben
+- **Dunkles Design ohne eingestellte Textfarbe:** Schwarze Schrift auf dunklem Grund stand in den Langzeitspeicher-Modulen, in Sankey und Heizkreis, in der
+  zweiten Zeile der Batterien, am Zeiger des Tacho-Gauges, an den Markierungen der Verbrauchs-Heatmap und bei den Paketfehlern des Switches. Alles folgt
+  jetzt der Textfarbe des Designs.
+- **Allrounder:** Die Einheit „mW“ galt als „MW“. Bei „Fläche gestapelt“ scheiterte die Abfrage, wenn die Einheit von Hand klein geschrieben war („kw“).
+- **Bild-Editor:** Der Stern für Pflichtfelder richtete sich bei Modulen mit Listen nach dem zuvor geöffneten Modul.
+- **Heizkurve:** Der Verlauf wurde alle 15 Minuten auch in einem verdeckten Browser-Tab neu geladen.
+- **Ablesung eintragen (Wasser, Gas):** Das Titel-Symbol folgt der eingestellten Akzentfarbe.
+
+### Verbessert
+- **Wischen auf dem Handy:** In den Tagesdiagrammen von Solar, Wechselrichter, Sigenergy, Marstek, Wetter und Netzwerk fährt waagerechtes Wischen jetzt die Werte
+  ab, senkrechtes scrollt die Seite. Vorher brach der Browser die Anzeige nach der ersten Berührung ab.
+- **Werte eintragen:** Lehnt Home Assistant eine Eingabe ab, steht der Grund in der Zeile, und der getippte Wert bleibt stehen.
+- **Bild-Editor:** Backup-Laufwerke zeigen ihre Vorgaben, Allrounder-Module heißen in der Liste wie ihr Titel, geleerte Einträge stehen als „(noch leer)“ da.
+- **Speicher:** Verlässt man eine Ansicht, hält kein wartender Timer sie mehr fest. Vorher blieben acht Diagramm-Module bis zu einer Minute im Speicher.
+- **Strom, Wasser & Gas, Aquarium** holen das letzte Update nach, wenn Home Assistant danach ruhig ist.
+
+### Umbau
+- **Gerüst:** Rahmen, Breitenmessung, Klick, Laden und Fehlerhinweis hatten 13 eigene Fassungen neben der Grundklasse. Jetzt sind es drei aufeinander
+  aufbauende Grundklassen im Kern.
+- **Diagramme:** Acht Fadenkreuze mit Tooltip, sieben Fassungen für „Statistik auf ein Raster legen“, dazu Gitter, Zeitachsen, Nachtschatten und Linien mit
+  Lücken gibt es je einmal.
+- **Aussehen:** Titel, Kennwerte, Legende, Pillen, Balken, Energiefluss, Akku-Zelle und Tabellen kommen aus Stil-Bausteinen. Die Textfarbe steht an
+  einer Stelle statt an 100.
+- **Rechnen:** Zählerstand zwischen zwei Ablesungen, Volumen, Wind, Druck, Datenrate, Datum, Dauer, Durchschnitt und die Texte und Restzeiten der Speicher
+  rechnet nur noch der Kern. Der Graph holt Rohwerte über dieselbe Abfrage wie alle anderen.
+- **Eingabe:** Die Listen zum Eintragen von Werten (Strom, Wasser, Gas) sind eine Klasse in einem eigenen Abschnitt.
+- **Bild-Editor:** Listen, Gruppen, Überschrift und Fußzeile sind fest eingebaut. Vorher hängten sich vier Pakete nachträglich hinein.
+- **Aufgeräumt:** alte Editor-Beschreibungen, zwei überflüssige Timer, die Abschnitte `anzeige` und `gruppen`. Nicht zusammengelegt ist, was nur ein Modul
+  braucht, und die `dot-gauge-card`, die auch allein läuft.
+
+### Für eigene Modul-Pakete
+- Alles, was Pakete bisher nutzten, gibt es weiter: 73 öffentliche Funktionen sind unverändert, 6 innen neu gebaut (gleicher Aufruf, gleiches
+  Ergebnis), keine ist weggefallen. Module melden sich auf dem alten Weg an (`modules`, `editors`, `ver`) oder in einem Aufruf: `energieAtlas.melde(typ, Klasse,
+  { label, group, fields }, { req, ent, labels })`. Ohne `fields` entstehen die Editor-Felder aus den Vorgaben.
+- Neu im Kern: Grundklassen `Geruest`, `GlassBase`, `DatenMod` (feste Abfrage, alter Stand bleibt bei einem Fehler stehen), Stil-Bausteine `stil("grund", "werte", …)`,
+  Diagramme `dia.*`, Speicher `speicher.*`, `einheit` und `umrechnen`, `m3`, `kmh`, `hpa`, `mbit`, `gb`, `standBei` und `zuwachs`, `tagZeit`, `dauer`, `uhr`, `schnitt`,
+  `mehrInfo`, `klickZiel`. Textfarbe in eigenem Stil: `var(--ea-schrift)`.
+- Überschriften und Fußzeilen gelten auch für Pakete, die erst später geladen werden.
+
+### Vorher und nachher
+| | 1.4.2 | 1.5.0 |
+|---|---|---|
+| Dateigröße | 1.016 KB | 936 KB (−8 %) |
+| gepackt, wie der Browser sie lädt | 299 KB | 283 KB (−5 %) |
+| kopierte Code-Blöcke / Zeilen darin | 58 / 413 | 5 / 29 |
+| doppelte Stil-Regeln | 122 | 61 |
+| eigene Gerüste, Größen-Beobachter, Dauer-Timer im Code | 17, 11, 2 | 4, 2, 0 |
+| Abfragen beim Öffnen von elf Boards mit 155 Karten | 84 | 84 |
+| Speicher mit 96 Karten | 5,1 MB | 5,0 MB |
+| Aufbau und laufender Betrieb | | gleich schnell (Unterschiede kleiner als die Messschwankung von rund 5 %) |
+
+### Geprüft (28.12.2026)
+- **Umbau alt gegen neu:** 96 Beispiele in zwei Breiten mit Bedienung und 32 Minuten Zeitlauf, neun Störlagen (Ausfall, Einheiten, Rücksprung, Lücke …) und
+  alle 724 Testkonfigurationen einzeln: 3.116 Aufnahmen, 395.576 Elemente mit allen berechneten Stilen. Übrig blieben die Punkte unter
+  „Behoben“ und „Verbessert“ und Unterschiede ohne Wirkung (Abfragebeginn um Sekundenbruchteile versetzt, Rundung in der 13. Stelle).
+- 155 Karten aus dem Betrieb in zwei Breiten: Werte, Texte und Bilder gleich, ebenso viele Abfragen (84).
+- Modul-Pakete aus 1.4.1 laufen unverändert auf dem neuen Kern: gleiches Bild bei denselben 155 Karten.
+- **Bild-Editor alt gegen neu:** 970 Konfigurationen, 224.258 Feldänderungen, 20.514 Knopfdrücke – dieselbe gemeldete Konfiguration.
+- Modultypen, Vorgaben, Editor-Felder, Pflichtfelder und Startvorlagen unverändert.
+- Mitgelieferte Tests: 3.989 von 3.989 Einzelprüfungen (19 Dateien, 105 neu). Gegen einen echten Home-Assistant-Recorder (2026.2.3): 10 von 10. Prüfbericht zu
+  1.4.1 (EA01–EA05): 14 von 14.
+- Rechenregeln: 96 Beispiele in elf Lagen ohne Verstoß. Aufräumen und Speicher: 86 Module ohne bleibende Card.
+- Im echten Browser: 724 Konfigurationen in 17 Datenlagen, 12.308 Läufe – keine eingefrorene Seite, kein Absturz, keine Abfrage nach dem Entfernen. Dazu
+  15.392 Läufe zu Zeitumstellung, Jahreswechsel, Schalttag, Mitternacht, Monatsende und in fremden Zeitzonen.
+- Bild-Editor für sich: 719 Konfigurationen, rund 25.000 Feldänderungen und 7.200 Knopfdrücke ohne Befund. Statische Prüfung (ESLint) ohne Fehler.
+
+### Beobachtet, nicht geändert
+- Die Standard-Akzentfarbe (Dunkelblau) ist auf dunklem Grund schlecht zu lesen. Eine eigene Akzentfarbe im Kartenkopf behebt das.
+- Scheitert das Nachladen, zeigen Strom, Wasser & Gas und Aquarium den alten Stand mit Hinweis, die übrigen Diagramme nur die Fehlermeldung.
+
+### Tests
+- Neu `tests/card_test18.js` (105 Prüfungen): Derselbe Zähler zeigt in Kachel, Tabelle, Graph, Heatmap, Kostenüberblick, Jahres- und Vertragsmodulen für
+  Monat, Quartal, Jahr und gestern denselben Wert wie eine unabhängige Rechnung, auch über Zeitumstellung und Schalttag; dazu die neuen Bausteine des
+  Kerns, die Anmeldung eigener Pakete auf altem und neuem Weg und die Zusage, dass kein öffentlicher Name wegfällt.
+- Neu für künftige Umbauten in `tests/browser/`: `streng.js` (alt gegen neu: jedes Element, jeder berechnete Stil, Bedienung, Abfragen), `editor_streng.js`
+  (dasselbe für den Bild-Editor), `messen.js` (Tempo, Speicher, Abfragen vorher/nachher) und `dunkel.js` (Lesbarkeit im dunklen Design).
+- `beispiele.json`: Langzeitspeicher und Batterien haben jetzt erfundene Daten; vorher wurden diese Module nur leer gezeichnet.
+
+## [1.4.2] – 2026-12-28
+
+**Zwei Rechenfehler und drei Anzeigefehler.** Die fünf Befunde eines Prüfberichts zu 1.4.1 (EA01–EA05) sind nachgestellt und an der Ursache behoben.
+Vorhandene Konfigurationen laufen unverändert. Ø-Werte können sich ändern, wo Abschnitte ungleich lang sind oder Daten fehlen.
+
+### Behoben
+- **Graph: Ø im Kopf** (EA01) zählte jeden Punkt gleich: Im Monatsraster wog der Februar so viel wie der Januar, der 23-Stunden-Tag der Zeitumstellung
+  so viel wie jeder andere (100,00 statt 92,05 W). Jetzt zählt jeder Wert so lange, wie es zu ihm Daten gibt. Tages- und Monatswerte von Home
+  Assistant verraten nicht, wie viele Stunden ihnen fehlen – ein Sensor, den es erst ab dem 15. gibt, liefert einen ganzen Monat. Bei
+  abgeschlossenen Zeiträumen rechnet deshalb Home Assistant den Mittelwert selbst (eine kleine Abfrage). Stunden-, Tages- und Monatsraster zeigen
+  damit denselben Ø, das **Gauge** mit Mittelwert über mehr als drei Tage auch.
+- **Marstek: Speicherpark** (EA02): Fehlte einem Speicher die Kapazität, zählte seine Energie mit, seine Kapazität nicht: „8,00 von 5,00 kWh“, „160 %
+  Gesamt-SoC“, „voll in 0:00 h“. Gesamtkapazität, Gesamt-SoC und Balken sind dann jetzt „–“, und da steht, bei wem sie fehlt. Das gilt auch für eine
+  Kapazität von 0 und einen nicht erreichbaren Sensor. Fehlte umgekehrt die Energie eines Speichers, stand „4,00 von 10,0 kWh“ neben „80 %“; Text,
+  Balken und Prozent nehmen jetzt dieselben Speicher. Die Restzeit rechnet nur mit Speichern, deren Leistung bekannt ist. Echte Werte über 100 %
+  werden weiter gezeigt, nicht gekappt.
+- **Strom: Wechselrichter + Zähler** (EA03): Der Laufstrich blieb nach dem Zurückscrollen oder Wiedereinblenden stehen, bis der nächste Messwert kam.
+- **Kacheln** (EA04): Rot blinkende Kacheln blinkten außerhalb des Bildes weiter. Sie ruhen jetzt wie alle anderen Animationen.
+- **Zeiträume genau um Mitternacht** (EA05): „Gestern“, „letzte Woche“, „letzter Monat“, „letztes Jahr“ und feste Tage, Monate und Jahre galten im Moment ihres
+  Endes noch als laufend, der Graph zeigte den Live-Wert statt Ø. Endet ein fester Zeitraum, während man zuschaut, wechselt der Kopf sofort auf Ø, nicht
+  erst eine Minute später.
+- **Kachel, Tabelle und Gauge „gestern“** (beim Nachstellen von EA05 gefunden): Über Mitternacht geöffnet, fehlten bis 1 Uhr die letzten fünf Minuten des Tages. Wie der
+  Graph laden sie jetzt eine Minute nach dem Ende noch einmal.
+- **Marstek:** `capacity_kwh: "5"` (Zahl in Anführungszeichen) wurde bei zwei Speichern zu 55 kWh aneinandergehängt.
+
+### Für eigene Modul-Pakete
+- `util.mittelwert(hass, id, von, bis)`: Mittelwert nach der Zeit mit Daten, derselbe wie in Graph und Gauge.
+- `onSichtbar()`: Die Card ruft es auf, wenn ein Modul wieder ins Bild kommt. Nötig nur für Zeichenschleifen in JavaScript; CSS-Animationen laufen von
+  selbst weiter.
+- Externe Datenquelle: Der Dienst nennt zu seinen Werten keine Dauer. Im Ø zählt jeder so lange, wie sein Abschnitt dauert; Abschnitte ohne Wert zählen nicht.
+
+### Geprüft (28.12.2026)
+- Mitgelieferte Tests: 3.884 von 3.884 Einzelprüfungen (18 Dateien, 71 neu).
+- Prüfbericht zu 1.4.1: alle sieben Prüfungen bestehen im echten Browser, dazu sieben Prüfungen zur Abnahme. 1.4.1 fällt bei 12 der 14 durch.
+- Rechenregeln: 95 Beispiele in elf Lagen ohne Verstoß. Aufräumen: 86 Fälle ohne Befund.
+- Gegen einen echten Home-Assistant-Recorder (2026.2.3): 10 von 10, darin 108 angezeigte Mittelwerte ohne Abweichung.
+- Alt gegen neu über 397 Konfigurationen (1.588 Läufe): Diagramme gleich; Texte verschieden nur beim Ø im Graphen und beim Speicherpark.
+- Belastungslauf im echten Browser: 724 Konfigurationen in 17 Datenlagen, 12.308 Läufe – keine eingefrorene Seite, kein Absturz, keine
+  Abfrage nach dem Entfernen.
+- Besondere Zeitpunkte: 15.392 Läufe zu beiden Zeitumstellungen, Jahreswechsel, Schalttag, Mitternacht, Monatsende und in zwei fremden Zeitzonen
+  ohne Befund.
+- Bild-Editor: 719 Konfigurationen, rund 25.000 Feldänderungen und 7.200 Knopfdrücke ohne Befund.
+- Speicher: 86 Module, keine entfernte Card bleibt dauerhaft im Speicher. Acht Diagramm-Module geben sie verzögert frei: Ein wartender Timer hält sie bis
+  zu einer Minute, bei Farbverläufen räumt der Browser erst nach einer Weile auf.
+
+### Tests
+- Neu `tests/card_test17.js` (71 Prüfungen, 47 davon schlagen auf 1.4.1 an) und `tests/browser/review.cjs` (die sieben Prüfungen des Berichts unverändert, dazu
+  sieben zur Abnahme). Gegenprobe: 19 absichtlich eingebaute Falschkorrekturen, alle erkannt.
+- Neu `tests/recorder/test_mittel.py`: angezeigte Mittelwerte gegen einen echten Recorder.
+- `beispiele.json` mit drei weiteren Beispielen (Ø je Tag, Ø im Gauge, Speicherpark ohne Kapazität).
+
 ## [1.4.1] – 2026-12-26
 
 **Schnellerer Aufbau, weniger Dauerlast.** An Werten, Texten und Diagrammen ändert sich nichts, vorhandene Konfigurationen laufen unverändert.

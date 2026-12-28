@@ -58,6 +58,8 @@
       const t = m && m.type, spaet = (x) => new Promise((ok) => setTimeout(() => ok(x), 5));
       if (l === "fehler" && (/^(recorder|history|todo|weather)\//.test(t) || t === "call_service")) return new Promise((_, nok) => setTimeout(() => nok(new Error("Abfrage gescheitert")), 5));
       if (t === "recorder/statistics_during_period") { window.__ws2.push(["stat", m.period, m.statistic_ids.length, m.start_time, m.end_time, m.statistic_ids.join(","), (m.types || []).join(","), JSON.stringify(m.units || "")]); return spaet(statistik(m, l)); }
+      if (t === "recorder/statistic_during_period") { const p = m.fixed_period, id = m.statistic_id, v = (statistik({ ...p, statistic_ids: [id], period: "hour" }, l)[id] || []).map((r) => r.mean).filter((x) => x != null);
+        window.__ws2.push(["mittel", "", 1, p.start_time, p.end_time, id]); return spaet({ mean: v.length ? v.reduce((a, x) => a + x, 0) / v.length : null }); }
       if (t === "history/history_during_period") { window.__ws2.push(["hist", "", m.entity_ids.length, m.start_time, m.end_time, m.entity_ids.join(",")]); return spaet(verlauf(m, l)); }
       if (t === "call_service" && m.domain === "pyscript") { const d = m.service_data, z = window.__zust[d.sensor_id], out = []; window.__ws2.push(["db", "", 1, d.start, d.end, d.sensor_id]);
         if (z && l !== "fehlt" && !WEG[l]) { const u0 = z.attributes.unit_of_measurement, f = um(u0, einheit(l, u0)); for (let x = Math.ceil(Date.parse(d.start) / 300e3) * 300e3, b = Math.min(Date.parse(d.end), Date.now()); x <= b; x += 300e3) out.push([x, l === "null" ? 0 : +(stand(d.sensor_id, z, x, l) * f).toPrecision(12)]); }
