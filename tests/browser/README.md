@@ -16,6 +16,7 @@ Voraussetzung: Node und Playwright mit Chromium (`npm i playwright && npx playwr
     ./zeitlauf.sh ../../energie-atlas.js zeit                                 # kurz: Zeitumstellung, Jahreswechsel, Schalttag, Mitternacht, Monatsende, fremde Zeitzonen
     node regeln.js ../../energie-atlas.js regeln.json && node regeln_auswerten.js regeln.json   # Rechenregeln in jedem Modul, ca. 2 min
     node review.cjs ../..                                                     # Prüfbericht zu 1.4.1: fünf Befunde und ihre Abnahme, ca. 20 s
+    node sammlung.cjs ../..                                                   # neue Testfälle aus der Testideen-Sammlung (seit 1.5.2), ca. 3 min
     node editor.js ../../energie-atlas.js editor.json                         # Bild-Editor: jedes Feld ändern und zurückstellen
     node aufraeumen.js ../../energie-atlas.js aufraeumen.json                 # nach dem Entfernen 35 min vorspulen: keine Abfrage mehr
     node leck.js ../../energie-atlas.js leck.json 30 "" 15                    # je Modul 30 Cards anlegen/entfernen: bleibt eine im Speicher?

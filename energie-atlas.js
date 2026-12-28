@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.5.1 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.5.2 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -61,7 +61,8 @@ class DotGaugeCard extends HTMLElement {
     this._run = true; this._t = performance.now(); this._vis = true;
     if (window.IntersectionObserver && !this._io) this._io = new IntersectionObserver((e) => { this._vis = e[e.length - 1].isIntersecting; if (this._vis) this._t = performance.now(); });
     if (this._io) this._io.observe(this);
-    const loop = (t) => { if (!this._run) return; if (this._vis && t - (this._lf || 0) >= 33) { this._lf = t; this._tick(t); } this._raf = requestAnimationFrame(loop); };
+    const ruhig = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)");   /* v1.5.2: dann stehen die Punkte, Wert und Ring laufen weiter */
+    const loop = (t) => { if (!this._run) return; if (this._vis && t - (this._lf || 0) >= 33 && !(this._pos && ruhig && ruhig.matches)) { this._lf = t; this._pos = true; this._tick(t); } this._raf = requestAnimationFrame(loop); };
     this._raf = requestAnimationFrame(loop);
   }
   disconnectedCallback() { this._run = false; cancelAnimationFrame(this._raf); if (this._io) this._io.disconnect(); }
@@ -554,6 +555,9 @@ const OVR_BODY = `{ background: rgba(var(--ea-krgb,255,255,255),var(--ea-kachel,
 const OVR_B_CSS = `.w, .glass { color: var(--ea-schrift) !important; } .w svg text:not([fill]), .glass svg text:not([fill]) { fill: var(--ea-schrift); } .title ha-icon { color: var(--ea-akzent,#000080) !important; }`;
 const _sheets = {};
 const RUHT_CSS = ":host(.ea-ruht) *, :host(.ea-ruht) *::before, :host(.ea-ruht) *::after { animation-play-state: paused !important; }";   // Module mit eigenem Schattenbaum; die uebrigen (Kacheln ...) stehen im CSS der Card
+/* v1.5.2: Wer im System „Bewegung reduzieren“ einstellt, bekommt stehende Bilder; die Werte laufen weiter. Vorher hielten sich nur Heizung und Allrounder daran */
+const STILL = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false }, stillAn = () => !!STILL.matches;
+const STILL_CSS = "@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .liq::before { display: none; } }";
 function adoptCss(sr, key, css) {
   if (!sr) return; const f = sr.__ea || (sr.__ea = {}); if (f[key]) return; f[key] = true;
   try { if (!_sheets[key]) { _sheets[key] = new CSSStyleSheet(); _sheets[key].replaceSync(css); } sr.adoptedStyleSheets = [...sr.adoptedStyleSheets, _sheets[key]]; }
@@ -1001,6 +1005,7 @@ const CSS = `
   .mod { grid-column: 1 / 3; min-width:0; }
   .mod.half { grid-column:auto; }
   /* v1.4.2: ruht auch in Modulen ohne eigenen Schattenbaum (blinkende Kachel) */
+  ${STILL_CSS}
   .mod.ea-ruht *, .mod.ea-ruht *::before, .mod.ea-ruht *::after { animation-play-state: paused !important; }
   @media (max-width: 560px) { .mod.half { grid-column: 1 / 3; } }
   .num { font-variant-numeric: tabular-nums; }
@@ -1094,6 +1099,10 @@ const CSS = `
   .bat .bs { grid-area:s; align-self:center; font-size:16px; font-weight:700; }
   .bat .bb { grid-area:b; align-self:center; height:4px; border-radius:2px; background:var(--ea-tr,rgba(0,0,0,0.12)); overflow:hidden; }
   .bat .bb i { display:block; height:100%; }
+  /* v1.5.2: mehrere Spalten auf dem Handy: Der Name bekommt die ganze Breite, das Symbol entfaellt (vorher blieben „Bat…“) */
+  .batw { container-type:inline-size; }
+  @container (max-width: 440px) { .sp2 .bat { grid-template-areas:"n n" "l s" "b b"; grid-template-columns:minmax(0,1fr) auto; padding:6px 10px; } .sp2 .bat ha-icon { display:none; } .sp2 .bat .bn { font-size:13px; } }
+  @container (max-width: 660px) { .sp3 .bat { grid-template-areas:"n n" "l s" "b b"; grid-template-columns:minmax(0,1fr) auto; padding:6px 10px; } .sp3 .bat ha-icon { display:none; } .sp3 .bat .bn { font-size:13px; } }
   .none { font-size:12px; opacity:.6; text-align:center; padding:8px; }
   .mxw { container-type:inline-size; } .mxw.eng { overflow-x:auto; } .eng table { table-layout:auto; } .eng th, .eng td.rl { white-space:normal; }
   .hu { display:none; font-size:10px; font-weight:400; }
@@ -1224,7 +1233,7 @@ const LEG = {
     if (o._legK !== k) {
       o._legK = k; o._legN = names.length;
       const a = new Set(); vor.forEach((x, i) => { if (x) a.add(i); });
-      if (LEG.an(c)) { try { const v = JSON.parse(localStorage.getItem(k) || "null"); if (Array.isArray(v)) { a.clear(); v.forEach((i) => { if (i >= 0 && i < names.length) a.add(i); }); } } catch (e) { /* kein Speicher: Vorgabe */ } }
+      if (LEG.an(c)) { try { const v = JSON.parse(localStorage.getItem(k) || "null"); if (Array.isArray(v)) { a.clear(); v.forEach((i) => { if (Number.isInteger(i) && i >= 0 && i < names.length) a.add(i); }); } } catch (e) { /* kein Speicher: Vorgabe */ } }
       if (a.size >= names.length) a.clear();
       o._leg = a;
     }
@@ -1468,10 +1477,11 @@ class GraphMod {
     /* gestapelte Werte je Achse (Lücke einer Serie = sie traegt nichts bei und wird dort nicht gezeichnet) */
     const base = ser.map(() => new Array(n).fill(null)), top = ser.map(() => new Array(n).fill(null));
     for (const a of ["l", "r"]) for (const kind of ["stack_area", "stack_bar"]) {
-      const acc = new Array(n).fill(0);
+      /* v1.5.2: Minuswerte stapeln fuer sich von der Nulllinie nach unten. Vorher zogen sie den Stapel zurueck und verdeckten die Reihe davor */
+      const acc = new Array(n).fill(0), neg = new Array(n).fill(0);
       ser.forEach((s, i) => {
         if (ax[i] !== a || sty[i] !== kind || !vis(i)) return;
-        D.series[i].v.forEach((v, k) => { if (v == null) return; base[i][k] = acc[k]; acc[k] += v; top[i][k] = acc[k]; });
+        D.series[i].v.forEach((v, k) => { if (v == null) return; const S = v < 0 ? neg : acc; base[i][k] = S[k]; S[k] += v; top[i][k] = S[k]; });
       });
     }
     const rng = {};
@@ -1632,8 +1642,9 @@ class MatrixMod {
 class BatteriesMod {
   constructor(c, el) {
     this.c = c; this.last = 0; this.sig = null;
-    el.innerHTML = `<div class="bats" style="grid-template-columns:repeat(${nf(c.columns, 1)},minmax(0,1fr))"></div>`;
-    this.box = el.firstChild;
+    const sp = nf(c.columns, 1);
+    el.innerHTML = `<div class="batw"><div class="bats${sp > 2 ? " sp3" : sp > 1 ? " sp2" : ""}" style="grid-template-columns:repeat(${sp},minmax(0,1fr))"></div></div>`;
+    this.box = el.firstChild.firstChild;
   }
   area(h, id) {
     const e = (h.entities || {})[id] || {};
@@ -1684,9 +1695,18 @@ class BatteriesMod {
 
 const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
 /* v0.18/0.19: gemeinsamer Unterbau fuer Modul-Pakete (statt eigener Kopien je Paket) */
+/* v1.5.2: Wer mit der Tastatur bedient, behaelt seine Stelle, wenn neue Werte das HTML ersetzen. Gemerkt wird der wievielte Knopf es war; hat sich ihre
+   Zahl oder ihr Zweck geaendert, bleibt es beim bisherigen Verhalten. Textfelder behandeln die Module selbst. */
+const FOKUS = "button, [tabindex]";
+const fokusMerken = (box) => {
+  const w = box.getRootNode && box.getRootNode(), a = w && w.activeElement; if (!a || a === box || !box.contains(a) || !a.matches(FOKUS)) return () => {};
+  const zweck = (e) => `${e.tagName}|${[...e.attributes].filter((x) => x.name.startsWith("data-") || x.name === "id").map((x) => x.name + "=" + x.value).join("|")}`;
+  const L = [...box.querySelectorAll(FOKUS)], i = L.indexOf(a), z = zweck(a);
+  return () => { const M = box.querySelectorAll(FOKUS); if (M.length === L.length && M[i] && zweck(M[i]) === z && !M[i].disabled) M[i].focus({ preventScroll: true }); };
+};
 /* HTML-Schutz: gleiches HTML wird nicht neu gesetzt; el.__same = uebersprungen (dann keine Listener erneut anhaengen) */
-const guardHTML = (el) => { if (!el || el.__eaG) return; el.__eaG = true; const d = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML"); if (!d || !d.set) return; let last = null;
-  Object.defineProperty(el, "innerHTML", { configurable: true, get() { return d.get.call(this); }, set(v) { v = String(v); this.__same = v === last && this.childNodes.length > 0; if (this.__same) return; last = v; d.set.call(this, v); } }); };
+const guardHTML = (el, nurFokus) => { if (!el || el.__eaG) return; el.__eaG = true; const d = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML"); if (!d || !d.set) return; let last = null;
+  Object.defineProperty(el, "innerHTML", { configurable: true, get() { return d.get.call(this); }, set(v) { v = String(v); this.__same = !nurFokus && v === last && this.childNodes.length > 0; if (this.__same) return; last = v; const fk = fokusMerken(this); d.set.call(this, v); fk(); } }); };
 /* Grundklasse: Paket setzt static baseCss (gemeinsames CSS), css (je Modul), defaults, throttle (ms, Standard 2000) und update(force);
    optional _click(ev), _draw() (nach _load), onDisconnect(), onSichtbar() (wieder im Bild). this._ds = Datenquelle aus dem Kartenkopf. */
 /* v1.3.4: Form der Felder an die Vorgabe angleichen: leere Liste im YAML ("series:"), leere Eintraege, ein einzelner Eintrag ohne "-",
@@ -1730,7 +1750,7 @@ class Geruest {
     this.el = el;
     this.shadowRoot = el.shadowRoot || el.attachShadow({ mode: "open" });
     this.shadowRoot.innerHTML = `<style>${css}${LEG.css}</style><div class="${klasse}">${innen}</div>`;
-    this._kasten = this.shadowRoot.querySelector(`.${klasse}`); if (!roh) guardHTML(this._kasten);
+    this._kasten = this.shadowRoot.querySelector(`.${klasse}`); guardHTML(this._kasten, roh);
     /* v1.2.0: Legenden-Klick vor dem Modul-Klick (der sonst z. B. Details oeffnet) */
     this.shadowRoot.addEventListener("click", (e) => { if (!LEG.klick(this, e, () => this._legNeu())) this._click(e); });
     if (!this._neueBreite || !window.ResizeObserver) return;
@@ -1966,7 +1986,7 @@ const dia = {
   /* Legende; L = [{ name, farbe, attr }] */
   legende: (L) => `<div class="legend">${L.map((x) => `<span${x.attr || ""}><i style="background:${x.farbe}"></i>${x.name}</span>`).join("")}</div>`,
 };
-REG.util = { stil, SCHRIFT, GLAS, FARBE, RUHE_W, dia, speicher, flussLinie, kreisDeckkraft, mehrInfo, klickZiel, breiteAbwarten, esc, nf, fmt, pct, rgbOf, resolveRange, rangeOpts, parseSeg, guardHTML, guardText, Geruest, GlassBase, DatenMod, has, leg: LEG, stufe, achse, formen, grenzen, farbe, zeitachse, zeitTip, tagRaster,
+REG.util = { stil, stillAn, SCHRIFT, GLAS, FARBE, RUHE_W, dia, speicher, flussLinie, kreisDeckkraft, mehrInfo, klickZiel, breiteAbwarten, esc, nf, fmt, pct, rgbOf, resolveRange, rangeOpts, parseSeg, guardHTML, guardText, Geruest, GlassBase, DatenMod, has, leg: LEG, stufe, achse, formen, grenzen, farbe, zeitachse, zeitTip, tagRaster,
   ZAHL, zahl, st, fehlt, num, unit, text, ztext, pw, kwh, m3, kmh, hpa, mbit, gb, fW, fKwh, F_W, F_KWH, F_M3, F_RATE, einheit, umrechnen, fmtN, vz, fmtW, fmtKwh, ts, hhmm, midnight, kalender, tagKurz, tagZeit, zz, schnitt, dauer, hm, uhr, WTAG, eur, decOf, MON, standBei, zuwachs, statistik, historie, sauber, rueckText, lueckText, hinweise, hinwZeile, vergiss, ohne, tage, staende, monatswerte, verbrauch, mittelwert, dbWerte, dbVerbrauch, dbHinweis, spannen, steigt, hinw, qIcon, anySet, isSet: has, socColor, feld };
 /* v1.3.4: Felder, die eine Entitaet erwarten, je Modul (REG.ent[type]). Ohne Vorgabewert liess sich das nicht erkennen: Der Editor zeigte ein
    Textfeld statt der Entitaets-Auswahl. "name:4" = Liste Heute / 7 Tage / 14 Tage / Monat. */
@@ -2079,9 +2099,11 @@ class EnergieAtlas extends HTMLElement {
     }
     this._build();
   }
-  connectedCallback() { if (this._gone && this._config) { this._gone = false; this._build(); return; } if (this._hass && this._pending) { this._pending = false; this.hass = this._hass; } }
+  /* v1.5.2: Tab oder App wieder vorn: sofort zeichnen, nicht erst mit der naechsten Meldung von Home Assistant */
+  _vorn() { if (!document.hidden && this._hass && this.isConnected) this.hass = this._hass; }
+  connectedCallback() { if (!this._vornH) { this._vornH = () => this._vorn(); document.addEventListener("visibilitychange", this._vornH); } if (this._gone && this._config) { this._gone = false; this._build(); return; } if (this._hass && this._pending) { this._pending = false; this.hass = this._hass; } }
   /* v1.1.1: Board verlassen = alle Module aufraeumen (Abos, Timer, Animationen, Observer); beim Zurueckkehren frisch aufbauen */
-  disconnectedCallback() { this._dispose(); this._gone = true; }
+  disconnectedCallback() { if (this._vornH) { document.removeEventListener("visibilitychange", this._vornH); this._vornH = null; } this._dispose(); this._gone = true; }
   _dispose() {
     for (const o of [this._io, ...(this._anz || [])]) if (o) o.disconnect();
     this._io = null; this._anz = [];
@@ -2118,6 +2140,7 @@ class EnergieAtlas extends HTMLElement {
       if (cardKd || farbKd || (me && me._kd)) adoptGlas(x.el.shadowRoot, x.t); if (txKd) adoptCss(x.el.shadowRoot, "text", OVR_B_CSS); }
     /* v1.4.1: Was nicht im Bild ist, bewegt sich nicht (Fluss-Punkte, Pumpen, Wellen kosten sonst in jedem Bild Rechenzeit) */
     if (this._io) { this._io.disconnect(); this._io = null; }
+    for (const x of this._mods) if (x.el.shadowRoot) adoptCss(x.el.shadowRoot, "still", STILL_CSS);
     if (window.IntersectionObserver && this._mods.length) {
       /* v1.4.2: CSS-Animationen laufen danach von selbst weiter, eine Zeichenschleife in JavaScript nicht: onSichtbar() startet sie wieder */
       this._io = new IntersectionObserver((L) => { for (const e of L) {
@@ -2848,7 +2871,7 @@ async function attrFenster(card, id, a, name, anzeige) {
         <div class="apl"><span>7 Tage · min ${fmt(lo)}</span><span>max ${fmt(hi)}</span></div>`;
     } else {
       g.innerHTML = pts.length > 1 ? `<div class="apl" style="display:block">Änderungen in 7 Tagen:</div>${pts.slice(-6).reverse().map((q) => `<div class="apr"><span>${tagZeit(q.t)}</span><b>${q.x === undefined ? "nicht verfügbar" : txt(q.x)}</b></div>`).join("")}`
-        : `<div class="apl" style="display:block">In den letzten 7 Tagen unverändert.</div>`;
+        : `<div class="apl" style="display:block">${pts.length && nx ? "In den letzten 7 Tagen unverändert." : "Kein Verlauf: Home Assistant hat dieses Attribut in den letzten 7 Tagen nicht aufgezeichnet."}</div>`;   /* v1.5.2: „unverändert“ nur, wenn es aufgezeichnet ist */
     }
   } catch (e) { g.innerHTML = `<div class="err">Verlauf nicht abrufbar: ${esc(e.message || e)}</div>`; }
 }
@@ -3410,6 +3433,7 @@ class Wr extends Base {
   onSichtbar() { if (this._fl && !this._gone) this._flowRun(); }
   _flowRun() {
     if (this._raf) return;
+    if (REG.util.stillAn()) { for (const f of this._fl || []) if (f.b) f.b.style.transform = "translateX(262%)"; return; }   /* v1.5.2: Laufstrich steht in der Mitte */
     let last = performance.now();
     const tick = (t) => {
       this._raf = null;
@@ -4920,6 +4944,8 @@ class WrOverview extends WrBase {
     const tpOwn = tp != null, pSet = rows.filter((r) => isSet(r.u.power)), pMiss = pSet.filter((r) => r.p == null).length;
     tp = tpOwn ? Math.max(0, tp * (c.total_invert ? -1 : 1)) : pSet.length && pMiss === pSet.length ? null : rows.reduce((a, r) => a + (r.p || 0), 0);
     const kwp = I.reduce((a, u) => a + (u.kwp || 0), 0);
+    /* v1.5.2: Auslastung nur aus Anlagen mit Nennleistung (vorher „240 %“, wenn bei einer die Nennleistung fehlte); eine eigene Gesamtleistung laesst sich nicht aufteilen */
+    const ohneK = pSet.filter((r) => !r.u.kwp), tK = !ohneK.length ? tp : tpOwn || tp == null ? null : rows.reduce((a, r) => a + (r.u.kwp ? r.p || 0 : 0), 0);
     const te = srcVals(this, h, c, c.total_energy || [], "total_quelle", "total_zaehler", rgs(c.ranges), notes, "Gesamt");
     const teOn = anySet(c.total_energy) || c.total_quelle === "extern";
     const med = median(rows.map((r) => r.spec));
@@ -4945,8 +4971,8 @@ class WrOverview extends WrBase {
         <div class="inner hero">
           <span class="kl">Leistung jetzt</span>
           <span class="big num">${fmtW(tp)}</span>
-          <div class="hb load2"><i style="width:${kwp && tp != null ? Math.min(100, (tp / (kwp * 1000)) * 100).toFixed(1) : 0}%;background:linear-gradient(90deg,#ffe08a,${C.solar},#e86a1c)"></i></div>
-          <span class="kl num">${fmtN(kwp && tp != null ? (tp / (kwp * 1000)) * 100 : null, 0)} % von ${fmtN(kwp, 1)} kW Nennleistung · ${alleWeg ? "–" : active} von ${I.length} aktiv${!tpOwn && pMiss && tp != null ? ` · <span style="color:#a11a1a">Teilsumme ohne ${pMiss}</span>` : ""}</span>
+          <div class="hb load2"><i style="width:${kwp && tK != null ? Math.min(100, (tK / (kwp * 1000)) * 100).toFixed(1) : 0}%;background:linear-gradient(90deg,#ffe08a,${C.solar},#e86a1c)"></i></div>
+          <span class="kl num">${fmtN(kwp && tK != null ? (tK / (kwp * 1000)) * 100 : null, 0)} % von ${fmtN(kwp, 1)} kW Nennleistung${ohneK.length ? ` <span title="${esc(`Nennleistung fehlt: ${ohneK.map((r) => r.u.name).join(", ")}`)}">(${ohneK.length} ohne Angabe)</span>` : ""} · ${alleWeg ? "–" : active} von ${I.length} aktiv${!tpOwn && pMiss && tp != null ? ` · <span style="color:#a11a1a">Teilsumme ohne ${pMiss}</span>` : ""}</span>
           ${teOn ? `<div class="g4" style="margin-top:10px">${(c.total_quelle === "extern" ? colL(rgs(c.ranges)) : COLS).map((l, i) => `<div class="inner box"><span class="kl">${l}</span><span class="kv num">${fmtKwh(te[i])}</span></div>`).join("")}</div>
           <span class="kl" style="margin-top:4px;text-align:center">kWh gesamt</span>` : ""}
         </div>
@@ -5043,22 +5069,22 @@ class WrCompare extends WrBase {
     }).join("")}</div>`).join("");
     /* Summe je Spalte: nur vorhandene Werte; Abdeckung = Anteil der Nennleistung mit Daten (ohne kWp: Anteil der Zeilen) */
     const sums = COLS.map((_, j) => {
-      let s = 0, n = 0, tot = 0, kA = 0, kH = 0; const miss = [];
+      let s = 0, n = 0, tot = 0, kA = 0, kH = 0, sK = 0; const miss = [];   /* v1.5.2: sK = Ertrag nur der Anlagen mit Nennleistung, sonst war kWh/kWp in der Summe zu hoch */
       I.forEach((u, i) => {
         if (!u || !(u.quelle === "extern" || isSet([].concat(u.energy || [])[j]))) return;
         tot++; kA += u.kwp || 0;
         const v = vals[i][j];
         if (v == null) { miss.push(u.name); return; }
-        s += v; n++; kH += u.kwp || 0;
+        s += v; n++; if (u.kwp) { kH += u.kwp; sK += v; }
       });
       const cov = !tot ? null : kA ? (kH / kA) * 100 : (n / tot) * 100;
-      return { s: n ? s : null, k: kH, cov, gap: miss.length > 0, tip: `ohne Daten: ${miss.join(", ")}` };
+      return { s: n ? s : null, k: kH, sK, cov, gap: miss.length > 0, tip: `ohne Daten: ${miss.join(", ")}` };
     });
     this.box.innerHTML = `<div class="title"><ha-icon icon="mdi:table-large"></ha-icon>Erträge im Vergleich</div>
       <div class="seg"><button data-m="spec" class="${mode === "spec" ? "on" : ""}">kWh/kWp</button><button data-m="abs" class="${mode === "abs" ? "on" : ""}">kWh</button></div>
       <div class="inner tbl">
         <div class="tr h"><span></span>${(anyX ? colL(rgs(c.ranges)) : COLS).map((l) => `<span>${l}</span>`).join("")}</div>${rows}
-        <div class="tr sum"><span class="n">Summe</span>${sums.map((x) => `<span class="cl${x.gap ? " gap" : ""}"${x.gap ? ` title="${esc(x.tip)}"` : ""}>${fmtKwh(x.s)}<small>${x.gap ? fmtN(x.cov, 0) + " % · " : ""}${fmtN(x.s != null && x.k ? x.s / x.k : null, 2)}/kWp</small></span>`).join("")}</div>
+        <div class="tr sum"><span class="n">Summe</span>${sums.map((x) => `<span class="cl${x.gap ? " gap" : ""}"${x.gap ? ` title="${esc(x.tip)}"` : ""}>${fmtKwh(x.s)}<small>${x.gap ? fmtN(x.cov, 0) + " % · " : ""}${fmtN(x.s != null && x.k ? x.sK / x.k : null, 2)}/kWp</small></span>`).join("")}</div>
       </div>
       <div class="sub">Farbe je Spalte: grün = bester, rot = schwächster Wert · Summe in kWh${sums.some((x) => x.gap) ? " · % = Anteil der Nennleistung mit Daten, Summe ohne fehlende WR" : ""}</div>`;
     if (!this.box.__same) this.shadowRoot.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => { this._mode = b.dataset.m; this._update(true); }));
@@ -5652,6 +5678,7 @@ class SigBattery extends SigBase {
     let g = dia.gitter(F, REG.util.achse(mn, mx + 1, u), Y, (v) => dia.k(v)) + dia.prozent(F, [0, 50, 100], YS, C.soc) + dia.zeiten(F, t0, bms, n, X, compact ? 6 : 3);
     // Leistung als Balken (laden blau nach oben, entladen orange nach unten)
     g += dia.balken(F, P, X, Y, 5, (v) => (v > 0 ? C.batt : C.dis)) + `<path d="${dia.linie(S, X, YS)}" fill="none" stroke="${C.soc}" stroke-width="2" stroke-dasharray="4 3"/>`;
+    REG.util.guardHTML(box);
     box.innerHTML = `${dia.bild(F, g)}
       ${dia.legende([["Laden", C.batt], ["Entladen", C.dis], ["SoC", C.soc]].map(([name, farbe], k) => ({ name, farbe, attr: L.attr(this, k) })))}
       <div class="sub">Letzte ${c.hours} h · 5-Min-Mittel</div>`;
@@ -5691,7 +5718,7 @@ class SigFlow extends SigBase {
       .filter(([, id]) => isSet(id) && kwh(h, id) == null).map(([n]) => n);
     const P = v(c.pv), D = v(c.discharge), G = v(c.import), L = v(c.load), Ch = v(c.charge), E = v(c.export);
     // vereinfachte Zuordnung: Netz + Akku decken zuerst die Last, PV fuellt den Rest
-    const g2l = Math.min(G, L), d2l = Math.min(D, L - g2l), p2l = Math.max(0, L - g2l - d2l);
+    const g2l = Math.min(G, L), d2l = Math.min(D, L - g2l), p2l = Math.max(0, Math.min(P, L - g2l - d2l)), offen = L - g2l - d2l - p2l;   /* v1.5.2: aus der Sonne nie mehr, als sie geliefert hat */
     const p2c = Math.min(Math.max(0, P - p2l), Ch), g2c = Math.max(0, Math.min(G - g2l, Ch - p2c));
     const p2e = Math.max(0, P - p2l - p2c), d2e = Math.max(0, D - d2l);
     const src = [["Solar", P, C.solar, c.pv], ["Akku entladen", D, C.dis, c.discharge], ["Netzbezug", G, C.import, c.import]];
@@ -5738,7 +5765,7 @@ class SigFlow extends SigBase {
         <div class="inner"><span class="kl">Autarkie (Sigen-Sicht)</span><span class="kv num" style="color:${C.export}">${fmtN(aut, 0)} %</span></div>
         <div class="inner"><span class="kl">Verbrauch aus PV direkt</span><span class="kv num" style="color:${C.solar}">${fmtN(pvShare, 0)} %</span></div>
       </div>
-      <div class="sub">Sigenergy-Tageszähler · Zuordnung vereinfacht: Netz und Akku decken zuerst den Verbrauch</div>`;
+      <div class="sub">Sigenergy-Tageszähler · Zuordnung vereinfacht: Netz und Akku decken zuerst den Verbrauch${!miss.length && offen > Math.max(0.1, L * 0.02) ? ` · ${fmtKwh(offen)} kWh Verbrauch ohne bekannte Quelle` : ""}</div>`;
   }
   getCardSize() { return 6; }
 }
@@ -6029,6 +6056,7 @@ class MstBase extends REG.util.GlassBase {
       g += s.bars ? dia.balken(F, s.data, X, Y, 3, (v) => (v > 0 ? C.batt : C.dis))
         : `<path d="${dia.linie(s.data, X, s.pct ? YS : Y)}" fill="none" stroke="${farb(s)}" stroke-width="${s.w || 2}" ${s.dash ? 'stroke-dasharray="4 3"' : ""} stroke-linejoin="round"/>`;
     });
+    REG.util.guardHTML(box);
     box.innerHTML = `${dia.bild(F, g)}
       ${dia.legende(alle.map((s, k) => ({ name: esc(s.name), farbe: s.bars ? `linear-gradient(90deg,${C.batt} 50%,${C.dis} 50%)` : farb(s), attr: L.attr(this, k) })))}${opt.sub ? `<div class="sub">${esc(opt.sub)}</div>` : ""}`;
     dia.zeiger(box, F, n, X, (i) => (series.every((s) => s.data[i] == null) ? "" : `<b>${REG.util.zeitTip(t0 + i * bms, (n - 1) * bms)}</b>` +
@@ -8017,7 +8045,11 @@ class WxForecast extends WxBase {
       const mins = d.getHours() * 60 + d.getMinutes(), rm = r.getHours() * 60 + r.getMinutes(), sm = s.getHours() * 60 + s.getMinutes();
       return mins < rm || mins >= sm;
     };
-    const FH = this._fh.filter((f) => f && f.temperature != null && isFinite(f.temperature));   /* Eintraege ohne Temperatur nicht zeichnen */
+    /* Eintraege ohne Temperatur nicht zeichnen. v1.5.2: vergangene auch nicht – liefert der Wetterdienst nichts Neues, stand sonst die Vorhersage von gestern
+       da wie eine frische. Ein Eintrag gilt bis zum naechsten (1, 3 oder 6 h) */
+    const FA = this._fh.filter((f) => f && f.temperature != null && isFinite(f.temperature)), jetzt = Date.now(), zt = (f) => Date.parse(f.datetime);
+    const FH = FA.filter((f, i) => { const z = zt(f), w = i + 1 < FA.length ? zt(FA[i + 1]) - z : i ? z - zt(FA[i - 1]) : 3600e3; return !(z + (w > 0 && w <= 864e5 ? w : 3600e3) <= jetzt); });
+    if (FA.length && !FH.length) { this.box.innerHTML = `<div class="err">Vorhersage veraltet: Der letzte Eintrag ist vom ${esc(new Date(zt(FA[FA.length - 1])).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }))} Uhr. ${esc(quelle(this._hass, c.weather))} liefert gerade nichts Neues.</div>`; return; }
     const nH = Math.max(0, Math.min(FH.length, compact ? Math.min(12, c.hours) : c.hours));
     if (!nH) { this.box.innerHTML = `<div class="err">Vorhersage: keine Daten</div>`; return; }
     const H = FH.slice(0, nH);
@@ -8050,10 +8082,10 @@ class WxForecast extends WxBase {
 
     let days = "";
     if (c.days > 0 && this._fd && this._fd.length) {
-      const D = this._fd.filter((f) => f && f.temperature != null && isFinite(f.temperature)).slice(0, c.days);
+      const D = this._fd.filter((f) => f && f.temperature != null && isFinite(f.temperature) && !(new Date(f.datetime).setHours(23, 59, 59, 999) < jetzt)).slice(0, c.days);
       const lo = Math.min(...D.map((f) => f.templow ?? f.temperature)), hi = Math.max(...D.map((f) => f.temperature));
       const today = new Date().toDateString(), tm = new Date(); tm.setDate(tm.getDate() + 1); const tom = tm.toDateString();
-      days = `<div class="inner days">` + D.map((f) => {
+      if (D.length) days = `<div class="inner days">` + D.map((f) => {
         const dt = new Date(f.datetime), tl = f.templow ?? null, th = f.temperature;
         const a = (((tl ?? th) - lo) / Math.max(1, hi - lo)) * 100, b = ((th - lo) / Math.max(1, hi - lo)) * 100;
         const nm = dt.toDateString() === today ? "Heute" : dt.toDateString() === tom ? "Morgen" : WTAG[dt.getDay()];
@@ -9042,6 +9074,7 @@ class NetWan extends NetBase {
     const area = (a, col, op) => { const d = dia.flaeche(a, X, Y, Y(0)); return d ? `<path d="${d}" fill="${col}" fill-opacity="${op}"/>` : ""; };
     g += area(Dm, C.down, 0.08) + area(D, C.down, 0.22) + `<path d="${dia.linie(D, X, Y)}" fill="none" stroke="${C.down}" stroke-width="1.8"/>`;
     g += area(U, C.up, 0.18) + `<path d="${dia.linie(U, X, Y)}" fill="none" stroke="${C.up}" stroke-width="1.6"/>`;
+    REG.util.guardHTML(box);
     box.innerHTML = `<div class="kl" style="text-align:center;margin-bottom:4px">Durchsatz ${c.hours} h · Mbit/s</div>
       ${dia.bild(F, g)}
       ${dia.legende([...(isSet(c.download) ? [{ name: `Download Ø ${fmtRs(schnitt(D0))} · Spitze ${fmtRs(Dm0.some((v) => v != null) ? Math.max(...Dm0.filter((v) => v != null)) : null)}`, farbe: C.down, attr: L.attr(this, li("Download")) }] : []), ...(isSet(c.upload) ? [{ name: `Upload Ø ${fmtRs(schnitt(U0))}`, farbe: C.up, attr: L.attr(this, li("Upload")) }] : [])])}`;

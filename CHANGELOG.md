@@ -2,6 +2,34 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.5.2] – 2026-12-28
+
+**Neue Testfälle, zehn Korrekturen.** Vorhandene Konfigurationen laufen unverändert. Mit vollständigen Daten sieht alles aus wie in 1.5.1.
+
+### Behoben
+- **Verlaufsgraph, gestapelt:** Minuswerte (z. B. ein Akku beim Entladen) lagen auf der Reihe davor und verdeckten sie, die Skala endete bei 0. Jetzt stapeln
+  sie für sich von der Nulllinie nach unten.
+- **Wechselrichter:** Fehlte bei einem die Nennleistung, war die Summe in kWh/kWp zu hoch, und die Übersicht zeigte Auslastungen wie „240 %“. Beides rechnet
+  jetzt nur mit Anlagen, deren Nennleistung eingetragen ist, und die Übersicht nennt, wie viele ohne Angabe sind.
+- **Wettervorhersage:** Lieferte der Wetterdienst nichts Neues, stand die Vorhersage von gestern da wie eine frische. Vergangene Stunden und Tage fallen jetzt weg.
+  Ist gar nichts mehr übrig, steht dort „Vorhersage veraltet“ mit dem letzten Zeitpunkt.
+- **Attribut-Kachel, Fenster beim Antippen:** „In den letzten 7 Tagen unverändert“ stand auch dann da, wenn Home Assistant das Attribut gar nicht aufzeichnet.
+- **Tagesbilanz (Sigenergy):** Passen die Zähler nicht zusammen, floss aus der Sonne mehr in den Verbrauch, als sie geliefert hatte. Der Rest steht jetzt als
+  „Verbrauch ohne bekannte Quelle“ darunter.
+- **Batterien in mehreren Spalten:** Auf dem Handy blieben vom Namen nur drei bis vier Buchstaben. Jetzt steht er über die ganze Breite der Kachel, dafür
+  entfällt dort das Symbol. Auf breiten Karten und mit einer Spalte ist alles wie vorher.
+- **Legende:** Eine unbrauchbare gespeicherte Auswahl im Browser wird ganz ignoriert.
+
+### Verbessert
+- **„Bewegung reduzieren“** (Einstellung von Handy oder Rechner) gilt für alle Module. Vorher liefen in 13 weiter Animationen. Die Werte aktualisieren sich weiter.
+- **Tastatur:** Der ausgewählte Knopf bleibt ausgewählt, wenn neue Werte eintreffen. Vorher sprang die Auswahl in acht Modulen an den Seitenanfang.
+- **Tab oder App wieder im Vordergrund:** Die Card zeichnet sofort neu und wartet nicht auf die nächste Meldung von Home Assistant.
+
+### Geprüft (28.12.2026)
+- Mitgelieferte Tests: 4.072 von 4.072 Einzelprüfungen, dazu die Abnahme im Browser (`review.cjs`) und die Rechenregeln in elf Lagen ohne Verstoß.
+- Neu `tests/browser/sammlung.cjs`: 24 Prüfungen im echten Browser, alle bestanden. An 1.5.1 scheitern zwölf davon.
+- Alt gegen neu mit heilen Daten, alle Module in zwei Breiten mit Bedienung, jedes Element mit allen berechneten Stilen: rund 165.000 Elemente, kein Unterschied.
+
 ## [1.5.1] – 2026-12-28
 
 **Langzeitspeicher: „Keine Ausfälle“ steht nur noch da, wenn es stimmt.** Zwei Befunde aus einer unabhängigen Nachprüfung der Integration, nachgestellt und an der
