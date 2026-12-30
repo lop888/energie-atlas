@@ -1,4 +1,4 @@
-# Prüfung im echten Browser (1.5.0, 28.12.2026)
+# Prüfung im echten Browser (1.5.3, 30.12.2026)
 
 Die Card läuft hier in Chromium – als JavaScript-Modul geladen wie in Home Assistant, mit einem nachgebildeten
 Home Assistant (`seite.js`: Zustände, Statistik in der Zeitzone von HA, Verlauf, Wettervorhersage, Abos, Dienste).
@@ -6,7 +6,8 @@ Anders als in jsdom gibt es Layout, eine Prüfung der Zeichenbefehle (SVG), eine
 eine Seite, die wirklich einfrieren kann. Keine Verbindung zu einem laufenden Home Assistant. Läuft nicht in
 `alle_tests.sh`.
 
-Voraussetzung: Node und Playwright mit Chromium (`npm i playwright && npx playwright install chromium`).
+Voraussetzung: Node und Playwright mit Chromium (`npm i playwright@1.63.0 && npx playwright install chromium`; mit dieser Fassung geprüft). Ohne eigenes
+Chromium: `EA_CHROME=1` nimmt das installierte Chrome (`regeln.js`, `aufraeumen.js`, `review.cjs`, `sammlung.cjs`).
 
     cd tests/browser
     node browser_pruefung.js ../../energie-atlas.js ergebnis.json voll        # alle Module, alle Daten (12.300 Läufe, ca. 40 min)

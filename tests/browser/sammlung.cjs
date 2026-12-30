@@ -6,7 +6,7 @@ const fs = require('node:fs'), path = require('node:path'), assert = require('no
 const root = path.resolve(process.argv[2] || '.');
 const bundle = fs.readFileSync(path.join(root, 'energie-atlas.js')), bsp = require(path.join(root, 'tests/browser/beispiele.json'));
 (async () => {
-  const br = await chromium.launch(process.env.EA_CHROME ? { channel: 'chrome' } : {}); let gut = 0, schlecht = 0;
+  const br = await chromium.launch(process.env.EA_CHROME ? { channel: 'chrome' } : {}); let gut = 0, schlecht = 0, offen = 0;
   const pruefe = async (id, fn, opt = {}) => {
     const p = await br.newPage({ viewport: { width: opt.w || 480, height: 900 }, timezoneId: 'Europe/Berlin', locale: 'de-DE', reducedMotion: opt.ruhig ? 'reduce' : 'no-preference' });
     const wurf = []; p.on('pageerror', (e) => wurf.push(e.message));
@@ -130,9 +130,9 @@ const bundle = fs.readFileSync(path.join(root, 'energie-atlas.js')), bsp = requi
     const r = await p.evaluate(async () => { const o = {}; for (const k of Object.keys(B.module)) { leer(); const e = neu([k]); await warte(120); const a = __aussehen(e).filter((x) => /^ragt hinaus/.test(x) && +/\[(\d+) px\]/.exec(x)[1] > 10); if (a.length) o[k] = a.slice(0, 2); } return o; });
     assert.deepEqual(r, {}); }, { w: 320 });
   const y = [...fs.readFileSync(path.join(root, 'README.md'), 'utf8').matchAll(/```yaml\n([\s\S]*?)```/g)].map((x) => x[1]); let cfg = null;
-  try { cfg = y.map((x) => JSON.parse(cp.execFileSync('python3', ['-c', 'import yaml,sys,json;print(json.dumps(yaml.safe_load(sys.stdin.read())))'], { input: x }))); } catch (e) { console.log('--   Beispiele aus der README: übersprungen (python3 mit PyYAML fehlt)'); }
+  try { cfg = y.map((x) => JSON.parse(cp.execFileSync('python3', ['-c', 'import yaml,sys,json;print(json.dumps(yaml.safe_load(sys.stdin.read())))'], { input: x }))); } catch (e) { offen++; console.log('--   Beispiele aus der README: übersprungen (python3 mit PyYAML fehlt)'); }
   if (cfg) await pruefe('Beispiele aus der README laufen', async (p) => {
     const r = await p.evaluate(async (cfg) => { for (const [i, u] of [['hausverbrauch', 'W'], ['akku_soc', '%'], ['pv_leistung', 'W']]) z('sensor.' + i, 55, u, { state_class: 'measurement' }); const e = document.createElement('energie-atlas'); e.setConfig(Object.assign({}, ...cfg)); e.hass = h; document.querySelector('main').appendChild(e); await warte(300); return [e._mods.length, __suche(e, '.err').length, txt(e)]; }, cfg);
     assert.equal(r[0], cfg[0].modules.length); assert.equal(r[1], 0); assert.match(r[2], /Hausverbrauch 55 W/); });
-  await br.close(); console.log(`${gut}/${gut + schlecht} bestanden`); process.exitCode = schlecht ? 1 : 0;
+  await br.close(); console.log(`${gut}/${gut + schlecht} bestanden${offen ? `, ${offen} übersprungen` : ''}`); process.exitCode = schlecht ? 1 : 0;
 })();

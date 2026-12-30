@@ -3,7 +3,7 @@
 const { chromium } = require("playwright"); const fs = require("fs"); const path = require("path");
 const [BUNDLE, AUS] = process.argv.slice(2);
 (async () => {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(process.env.EA_CHROME ? { channel: "chrome" } : {});
   const ctx = await browser.newContext({ timezoneId: "Europe/Berlin", locale: "de-DE", viewport: { width: 900, height: 900 } });
   const bundle = fs.readFileSync(BUNDLE);
   await ctx.route("http://atlas.test/**", (r) => new URL(r.request().url()).pathname === "/energie-atlas.js"

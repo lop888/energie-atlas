@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.5.2 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.5.3 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -3598,9 +3598,20 @@ const DAY = 86400000;
 const plus = (a, b) => (b == null ? a : (a || 0) + b);   // Summe, die ohne jeden Wert null bleibt
 const kwhD = (v) => (v != null && Math.abs(v) < 100 ? 1 : 0);
 
-const sameDay = (date, yearsBack) => { const d = new Date(date); d.setFullYear(d.getFullYear() - yearsBack); return d.getTime(); };
-function parseDate(s) { if (!s || typeof s !== "string") return null; const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
+/* v1.5.3: 31.02. oder Monat 13 ist kein Datum (JavaScript macht daraus still einen Tag im Folgemonat) */
+function parseDate(s) {
+  if (!s || typeof s !== "string") return null; const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return null;
+  const d = new Date(+m[1], +m[2] - 1, +m[3]);
+  return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null;
+}
 const addYears = (d, n) => new Date(d.getFullYear() + n, d.getMonth(), d.getDate());
+/* v1.5.3: gleicher Kalendertag und gleiche Uhrzeit im Vorjahr, am 29. Februar der 28. (minus 365 Tage lag im Schaltjahr einen Tag daneben) */
+const vorjahrMs = (t) => {
+  const d = new Date(t);
+  if (d.getMonth() === 1 && d.getDate() === 29) d.setDate(28);
+  return d.setFullYear(d.getFullYear() - 1);
+};
 const vortag = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
 const today0 = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
 const dtiny = (d) => tagKurz(d), dshort = (d) => tagKurz(d, true);
@@ -3611,7 +3622,7 @@ function abschlaege(start, ziel, intervall, betrag, tag) {
   if (intervall !== "monatlich" && !/quartal|viertel/i.test(intervall || "")) return NaN;   /* unbekannt/unavailable: keine geratene Summe */
   let n = 0, y = start.getFullYear(), m = start.getMonth();
   for (let i = 0; i < 240; i++) {
-    const f = new Date(y, m, tag);
+    const f = new Date(y, m, Math.min(tag, new Date(y, m + 1, 0).getDate()));   /* v1.5.3: faellig am 29.–31.: in kuerzeren Monaten am letzten Tag (wie bei den Finanzen) */
     if (f > ziel) break;
     if (f >= start && (intervall === "monatlich" || [2, 5, 8, 11].includes(m))) n++;
     if (++m > 11) { m = 0; y++; }
@@ -3707,7 +3718,7 @@ class JahrKpi extends JahrBase {
   _ab() { const n = Date.now(); return Math.min(n - 730 * DAY, new Date(new Date().getFullYear() - 1, 0, 1).getTime()); }
   part(s, compact) {
     const now = new Date(), t = now.getTime(), y = now.getFullYear();
-    const jan = (yy) => new Date(yy, 0, 1).getTime(), prevDay = sameDay(now, 1);
+    const jan = (yy) => new Date(yy, 0, 1).getTime(), prevDay = vorjahrMs(now);
     const r365b = zuwachs(s.bezug, t - 365 * DAY, t), r365bP = zuwachs(s.bezug, t - 730 * DAY, t - 365 * DAY);
     const r365e = zuwachs(s.einsp, t - 365 * DAY, t), r365eP = zuwachs(s.einsp, t - 730 * DAY, t - 365 * DAY);
     const ytdB = zuwachs(s.bezug, jan(y), t), ytdBP = zuwachs(s.bezug, jan(y - 1), prevDay);
@@ -3790,7 +3801,7 @@ class JahrMonate extends JahrBase {
 class JahrJahre extends JahrBase {
   part(s, compact) {
     const now = new Date(), y = now.getFullYear(), t = now.getTime();
-    const jan = (yy) => new Date(yy, 0, 1).getTime(), prevDay = sameDay(now, 1);
+    const jan = (yy) => new Date(yy, 0, 1).getTime(), prevDay = vorjahrMs(now);
     const rows = [y - 2, y - 1, y].map((yy) => { const end = Math.min(jan(yy + 1), t); return { yy, b: zuwachs(s.bezug, jan(yy), end), e: zuwachs(s.einsp, jan(yy), end), partial: yy === y }; });
     const maxB = Math.max(1, ...rows.map((r) => r.b || 0)), maxE = Math.max(1, ...rows.map((r) => r.e || 0));
     const pct = (cur, prev) => (cur == null || prev == null || prev <= 0 ? null : ((cur - prev) / prev) * 100);
@@ -3867,9 +3878,9 @@ class VBase extends Base {
   }
   _priceAt(d, start, wechsel, alt, neu) { return wechsel && wechsel > start && d < wechsel ? alt : neu; }
   _factor(pts, start, ziel, now) {
-    const tz = ziel.getTime() + DAY, tn = now;
+    const tz = new Date(ziel.getFullYear(), ziel.getMonth(), ziel.getDate() + 1).getTime(), tn = now;   /* v1.5.3: bis Mitternacht, nicht plus 24 h (Zeitumstellung) */
     if (tz <= tn) return { f: 1, how: "ist" };
-    const ps = addYears(start, -1).getTime(), prevNow = zuwachs(pts, ps, tn - 365 * DAY), prevZiel = zuwachs(pts, ps, tz - 365 * DAY);
+    const ps = vorjahrMs(start), prevNow = zuwachs(pts, ps, vorjahrMs(tn)), prevZiel = zuwachs(pts, ps, vorjahrMs(tz));
     if (prevNow != null && prevZiel != null && prevNow > 0.5 && prevZiel >= prevNow) return { f: prevZiel / prevNow, how: "vj", ant: prevNow / prevZiel };
     const dn = Math.max(1, (tn - start.getTime()) / DAY);
     return { f: (tz - start.getTime()) / DAY / dn, how: "linear" };
@@ -3898,11 +3909,17 @@ class VBase extends Base {
   }
   draw(compact) {
     const c = this._ctx();
-    if (!c) return `<div class="err">Abrechnungsbeginn (${esc(parseDate(this._st(this.H.b_start)) ? this.H.p_start : this.H.b_start)}) fehlt.</div>`;
+    if (!c) return `<div class="err">Abrechnungsbeginn (${esc(parseDate(this._st(this.H.b_start)) ? this.H.p_start : this.H.b_start)}) fehlt oder ist kein gültiges Datum.</div>`;
     const s = this._series();
     return this.part(s, c, compact) + this._rueck([["Bezug", s.b], ["Einspeisung", s.e]], this._ab(c));
   }
   _ab(c) { return addYears(c.bStart, -1); }
+  /* v1.5.3: Steht bei Preiswechsel oder Stichtag ein unmoegliches Datum, sagt es die Karte, die damit rechnet (sonst gaelte still der neue Preis fuer alle Monate) */
+  static get daten() { return []; }
+  _hinweise() {
+    const h = this.H, L = this.constructor.daten.map(([k, name]) => [name, this._st(h[k])]).filter(([, t]) => /^\d{4}-\d\d-\d\d/.test(t) && !parseDate(t));
+    return [...super._hinweise(), ...L.map(([name, t]) => `${name}: „${esc(t)}“ ist kein gültiges Datum und zählt nicht`)];
+  }
   _pctCell(cur, prev, lowerGood) {
     if (cur == null || prev == null || prev <= 0.05) return `<span class="neutral">–</span>`;
     const p = ((cur - prev) / prev) * 100, good = lowerGood ? p < 0 : p > 0, cls = Math.abs(p) < 1 ? "neutral" : good ? "good" : "bad";
@@ -3912,12 +3929,13 @@ class VBase extends Base {
   _cls(v) { return v == null || isNaN(v) ? "neutral" : v >= 0 ? "good" : "bad"; }
 }
 class VSaldo extends VBase {
+  static get daten() { return [["stichtag", "Stichtag"]]; }
   part(s, c, compact) {
     const fS = this._forecast(s, c, c.stichtag && c.stichtag > c.t0 ? c.stichtag : null), fE = this._forecast(s, c, c.bEnd);
     /* v1.3.5: wenig vom Vorjahr „verbraucht“ = grosser Hebel (3 % -> Faktor 33): Zahl als unsicher kennzeichnen */
     const howTxt = (o) => { const h = o && o.how; return `${h === "vj" ? "nach Vorjahresverlauf" : h === "linear" ? "linear (kein Vorjahr)" : ""}${unsicher(o) ? ` · <b class="bad">noch unsicher</b> (im Vorjahr fielen bis heute erst ${fmt(o.ant * 100, 0)} % an)` : ""}`; };
     const bKwh = kwh(this._hass, this.H.s_b_kwh), pKwh = kwh(this._hass, this.H.s_p_kwh);
-    const bPrev = zuwachs(s.b, addYears(c.bStart, -1).getTime(), c.now - 365 * DAY), pPrev = zuwachs(s.e, addYears(c.pStart, -1).getTime(), c.now - 365 * DAY);
+    const bPrev = zuwachs(s.b, vorjahrMs(c.bStart), vorjahrMs(c.now)), pPrev = zuwachs(s.e, vorjahrMs(c.pStart), vorjahrMs(c.now));
     const bSaldo = this._num(this.H.s_b_saldo), pSaldo = this._num(this.H.s_p_saldo), ges = bSaldo != null && pSaldo != null ? bSaldo + pSaldo : null;
     const fcRows = (key, field, lblPos, lblNeg) => {
       const rows = [];
@@ -3965,11 +3983,13 @@ class VSaldo extends VBase {
   }
 }
 class VMonate extends VBase {
+  static get daten() { return [["b_wechsel", "Preiswechsel Bezug"], ["p_wechsel", "Preiswechsel Einspeisung"]]; }
   part(s, c, compact) {
     const segs = [];
     let a = new Date(c.bStart);
-    while (a <= c.t0 && segs.length < 14) {
-      const next = new Date(a.getFullYear(), a.getMonth() + 1, 1), endExcl = new Date(Math.min(next.getTime(), addYears(c.bStart, 1).getTime()));
+    const ende = addYears(c.bStart, 1);   /* v1.5.3: danach ist Schluss (vorher wiederholte sich die letzte Zeile bis zur vierzehnten) */
+    while (a <= c.t0 && a < ende) {
+      const next = new Date(a.getFullYear(), a.getMonth() + 1, 1), endExcl = new Date(Math.min(next.getTime(), ende.getTime()));
       segs.push({ a, b: endExcl });
       a = endExcl;
     }
@@ -3977,7 +3997,7 @@ class VMonate extends VBase {
     const rows = segs.map((sg) => {
       const cur = sg.b.getTime() > nowT, t1 = cur ? nowT : sg.b.getTime(), tA = sg.a.getTime();
       const b = zuwachs(s.b, tA, t1), e = zuwachs(s.e, tA, t1);
-      const bP = zuwachs(s.b, addYears(sg.a, -1).getTime(), t1 - 365 * DAY), eP = zuwachs(s.e, addYears(sg.a, -1).getTime(), t1 - 365 * DAY);
+      const bP = zuwachs(s.b, vorjahrMs(sg.a), vorjahrMs(t1)), eP = zuwachs(s.e, vorjahrMs(sg.a), vorjahrMs(t1));
       /* v1.3.4: Preiswechsel mitten im Monat – Monat am Wechseltag teilen (vorher galt der alte Preis bis zum Monatsende) */
       const teile = (w) => { const x = w ? w.getTime() : 0; return x > tA && x < t1 ? [[tA, x], [x, t1]] : [[tA, t1]]; };
       const summe = (w, f) => teile(w).reduce((a, [x0, x1]) => { const y = a == null ? null : f(new Date(x0), x0, x1); return y == null ? null : a + y; }, 0);
@@ -4028,7 +4048,7 @@ class VJahre extends VBase {
     for (let i = n; i >= 0; i--) {
       const a = addYears(c.bStart, -i), bExcl = addYears(c.bStart, -i + 1), cur = i === 0, t1 = cur ? c.now : bExcl.getTime();
       const b = zuwachs(s.b, a.getTime(), t1), e = zuwachs(s.e, a.getTime(), t1);
-      const pa = addYears(a, -1).getTime(), pt1 = cur ? c.now - 365 * DAY : a.getTime();
+      const pa = vorjahrMs(a), pt1 = cur ? vorjahrMs(c.now) : a.getTime();
       years.push({ a, cur, b, e, bP: zuwachs(s.b, pa, pt1), eP: zuwachs(s.e, pa, pt1), h: histFor(a) });
     }
     const lbl = (y) => `${String(y.a.getFullYear()).slice(2)}/${String(y.a.getFullYear() + 1).slice(2)}`;

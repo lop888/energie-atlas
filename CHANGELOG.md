@@ -2,6 +2,37 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.5.3] – 2026-12-30
+
+**Vertragskarten: Schaltjahr, Monatsende, Vertragsende.** Fünf Befunde aus einer unabhängigen Prüfung, jeder zuerst am Original nachgestellt. Geändert ist nur das
+Strom-Paket (Vertrag und Strom Jahr), alles andere ist Zeile für Zeile wie in 1.5.2. Vorhandene Konfigurationen laufen unverändert.
+
+### Behoben
+- **Abschlag am 29., 30. oder 31.:** Die Hochrechnung schob ihn in kürzeren Monaten in den nächsten Monat. 50 € am 31. ergaben ab Januar bis Ende Februar 50 € statt
+  100 €. Jetzt zählt er am letzten Tag des Monats, wie schon bei den Finanzen.
+- **Vergleich mit dem Vorjahr, wenn ein 29. Februar dazwischenliegt:** Das Vorjahr reichte einen Tag zu weit, in allen drei Vertragskarten und in der Hochrechnung.
+  Februar 2024 gegen Februar 2023 zeigte bei gleichem Tagesverbrauch ±0 % statt +4 %. Jetzt endet es am selben Kalendertag zur selben Uhrzeit, am 29. Februar
+  am 28. „Strom Jahr“ verglich an diesem einen Tag mit dem 1. März und hält sich jetzt an dieselbe Regel.
+- **Hochrechnung bis zum Tag einer Zeitumstellung:** Sie endete im März um 1 Uhr des nächsten Tages und im Oktober schon um 23 Uhr. Jetzt endet sie um Mitternacht.
+- **Monate:** War das Abrechnungsjahr vorbei, wiederholte die Tabelle ihre letzte Zeile, bis es vierzehn waren. Jetzt endet sie mit dem Abrechnungsjahr.
+- **Unmögliche Daten:** Ein Abrechnungsbeginn am 31.04. oder in Monat 13 rutschte still in einen anderen Monat. Jetzt steht dort, dass es kein gültiges Datum ist.
+  Auch einen unmöglichen Preiswechsel oder Stichtag nennt die Karte, die damit rechnet.
+
+### Geprüft (30.12.2026)
+- Mitgelieferte Tests: 4.323 von 4.323 Einzelprüfungen (251 neu). An 1.5.2 scheitern von den neuen 174.
+- Im Browser: Abnahme (`review.cjs`), 24 von 24 Prüfungen in `sammlung.cjs`, Rechenregeln in elf Lagen ohne Verstoß, `aufraeumen.js` mit 86 Modulen ohne Befund.
+- Gegenrechnung: 3.600 zufällige Verträge (Beginn an jedem Tag, Abschläge am 1. bis 31., Schaltjahre, Umstellungstage) in fünf Zeitzonen gegen eine eigene
+  Kalenderrechnung, gut eine Million angezeigte Zahlen ohne Abweichung. 1.5.2 lag bei 400 Verträgen in 2.834 von 23.964 Zahlen daneben.
+- Alt gegen neu mit laufendem Vertrag: Strom- und Vertragskarten mit Bedienung, Zeitlauf, neun Störlagen und dunklem Design, rund 21.000 Elemente mit allen berechneten
+  Stilen. Einziger Unterschied ist der Text, wenn der Abrechnungsbeginn fehlt.
+- Statische Prüfung (ESLint) ohne Fehler.
+
+### Tests
+- Neu `tests/vertrag.cjs` (207 Prüfungen, unverändert aus dem Prüfbericht) und `tests/card_test20.js` (44). Der zweite deckt ab, was der erste nicht merkt: Sieben der
+  zwölf Korrekturen ließen sich ausbauen, ohne dass `vertrag.cjs` scheitert (Hochrechnung, Saldo, Jahre, Einspeisung, 29. Februar).
+- `tests/browser/sammlung.cjs` zählt übersprungene Prüfungen in der Schlusszeile mit. `EA_CHROME=1` (installiertes Chrome) gilt auch für `regeln.js` und `aufraeumen.js`.
+- `tests/browser/beispiele.json`: Der Abschlagstag der Einspeisung stand auf 49,35 und ist jetzt der 15.
+
 ## [1.5.2] – 2026-12-28
 
 **Neue Testfälle, zehn Korrekturen.** Vorhandene Konfigurationen laufen unverändert. Mit vollständigen Daten sieht alles aus wie in 1.5.1.

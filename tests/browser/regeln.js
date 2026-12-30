@@ -8,7 +8,7 @@ const UHR = process.env.UHR || "2026-12-23T15:47:00Z", BREITE = Number(process.e
 const LAGEN = (process.env.LAGE || "normal,ausfall,unbekannt,fehlt,einheiten,null,version,sprung,luecke,fehler,einzeln").split(",");
 const SEITE = `<!doctype html><html lang="de"><head><meta charset="utf-8"><style>html,body{margin:0;font-family:Arial,sans-serif} #buehne{width:${BREITE}px;padding:8px;box-sizing:border-box}</style></head><body><div id="buehne"></div>${dateien.map((f) => `<script type="module" src="/${f}"></script>`).join("")}</body></html>`;
 (async () => {
-  const br = await chromium.launch(), erg = {}, fehler = [], nur = process.env.NUR ? new RegExp(process.env.NUR) : null;
+  const br = await chromium.launch(process.env.EA_CHROME ? { channel: "chrome" } : {}), erg = {}, fehler = [], nur = process.env.NUR ? new RegExp(process.env.NUR) : null;
   const eine = async (l) => {
     const ctx = await br.newContext({ timezoneId: process.env.ZONE || "Europe/Berlin", locale: "de-DE", viewport: { width: process.env.HANDY ? BREITE : Math.max(1000, BREITE), height: 900 } }), page = await ctx.newPage(); let wo = "laden";
     page.on("pageerror", (e) => fehler.push(`${wo} [${l}]: ${e.message.slice(0, 200)}`)); page.on("console", (m) => { if (m.type() === "error" && !/ERR_|Failed to load/.test(m.text())) fehler.push(`${wo} [${l}]: ${m.text().slice(0, 200)}`); });
