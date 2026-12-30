@@ -2,6 +2,31 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.5.4] – 2026-12-30
+
+**Vertragskarten: abgelaufenes Abrechnungsjahr und Jahresbetrag.** Fehler, die beim Nachprüfen von 1.5.3 aufgefallen sind. Geändert ist wieder nur das Strom-Paket.
+Vorhandene Konfigurationen laufen unverändert.
+
+### Behoben
+- **Abrechnungsjahr vorbei, neuer Beginn noch nicht eingetragen:** Die Hochrechnung zum Vertragsende zählte Verbrauch, Einspeisung und Grundpreis der Tage danach mit und
+  wurde jeden Tag falscher. Jetzt bleibt sie auf dem Stand des letzten Vertragstags. Auch die Zeile dieses Jahres unter „Abrechnungsjahre im Vergleich“ endet dort,
+  und statt „Tag 388 von 365“ steht da, seit wann das Jahr vorbei ist. „Verbrauch seit …“ und die Beträge von heute kommen aus den Helfern und zählen weiter.
+- **Abschlag als Jahresbetrag** (Intervall „gesamte Vertragslaufzeit“): Der Hochrechnung fehlte ein Tag, aus 600 € im Jahr wurden zum Vertragsende 598,36 €. Jetzt ist es
+  am letzten Vertragstag genau der Jahresbetrag, auch im Schaltjahr.
+- **Zeitzonen mit Umstellung um Mitternacht** (z. B. Chile): Seit 1.5.3 fehlte dem Vorjahr eine Stunde, wenn es an einem Umstellungstag anfing oder endete.
+
+### Geprüft (30.12.2026)
+- Mitgelieferte Tests: 4.345 von 4.345 Einzelprüfungen (22 neu). An 1.5.3 scheitern von den neuen 15.
+- Im Browser: Abnahme (`review.cjs`), 24 von 24 Prüfungen in `sammlung.cjs`, Rechenregeln in elf Lagen ohne Verstoß, `aufraeumen.js` mit 86 Modulen ohne Befund.
+- Gegenrechnung: 3.600 zufällige Verträge, laufende und abgelaufene, in fünf Zeitzonen (darunter Chile) gegen eine eigene Kalenderrechnung: 1.297.560 angezeigte Zahlen,
+  keine Abweichung. 1.5.3 lag bei 400 meist abgelaufenen Verträgen in 2.219 von 34.455 Zahlen daneben.
+- 1.5.3 gegen 1.5.4 mit laufendem Vertrag: Strom- und Vertragskarten mit Bedienung, Zeitlauf, neun Störlagen und dunklem Design, rund 18.000 Elemente mit allen
+  berechneten Stilen, kein Unterschied.
+- Statische Prüfung (ESLint) ohne Fehler.
+
+### Tests
+- `tests/card_test20.js` um 22 Prüfungen erweitert (66): Vertragsende, Tage und Monate danach, Jahresbetrag, Handy-Ansicht der Jahrestabelle, Tag ohne Mitternacht.
+
 ## [1.5.3] – 2026-12-30
 
 **Vertragskarten: Schaltjahr, Monatsende, Vertragsende.** Fünf Befunde aus einer unabhängigen Prüfung, jeder zuerst am Original nachgestellt. Geändert ist nur das
@@ -22,7 +47,8 @@ Strom-Paket (Vertrag und Strom Jahr), alles andere ist Zeile für Zeile wie in 1
 - Mitgelieferte Tests: 4.323 von 4.323 Einzelprüfungen (251 neu). An 1.5.2 scheitern von den neuen 174.
 - Im Browser: Abnahme (`review.cjs`), 24 von 24 Prüfungen in `sammlung.cjs`, Rechenregeln in elf Lagen ohne Verstoß, `aufraeumen.js` mit 86 Modulen ohne Befund.
 - Gegenrechnung: 3.600 zufällige Verträge (Beginn an jedem Tag, Abschläge am 1. bis 31., Schaltjahre, Umstellungstage) in fünf Zeitzonen gegen eine eigene
-  Kalenderrechnung, gut eine Million angezeigte Zahlen ohne Abweichung. 1.5.2 lag bei 400 Verträgen in 2.834 von 23.964 Zahlen daneben.
+  Kalenderrechnung, gut eine Million angezeigte Zahlen. Drei lagen um eine Einheit daneben, alle in der Zeitzone Chile (behoben in 1.5.4; hier stand zuerst „ohne
+  Abweichung“). 1.5.2 lag bei 400 Verträgen in 2.834 von 23.964 Zahlen daneben.
 - Alt gegen neu mit laufendem Vertrag: Strom- und Vertragskarten mit Bedienung, Zeitlauf, neun Störlagen und dunklem Design, rund 21.000 Elemente mit allen berechneten
   Stilen. Einziger Unterschied ist der Text, wenn der Abrechnungsbeginn fehlt.
 - Statische Prüfung (ESLint) ohne Fehler.

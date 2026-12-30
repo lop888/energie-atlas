@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.5.3 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.5.4 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -3606,11 +3606,13 @@ function parseDate(s) {
   return d.getFullYear() === +m[1] && d.getMonth() === +m[2] - 1 && d.getDate() === +m[3] ? d : null;
 }
 const addYears = (d, n) => new Date(d.getFullYear() + n, d.getMonth(), d.getDate());
-/* v1.5.3: gleicher Kalendertag und gleiche Uhrzeit im Vorjahr, am 29. Februar der 28. (minus 365 Tage lag im Schaltjahr einen Tag daneben) */
+/* v1.5.3: gleicher Kalendertag und gleiche Uhrzeit im Vorjahr, am 29. Februar der 28. (minus 365 Tage lag im Schaltjahr einen Tag daneben).
+   v1.5.4: Ein Tagesbeginn bleibt ein Tagesbeginn. In Chile beginnt der Tag der Zeitumstellung erst um 1 Uhr, dem Vorjahr fehlte dann eine Stunde */
 const vorjahrMs = (t) => {
-  const d = new Date(t);
+  const d = new Date(t), beginn = +d === +new Date(d.getFullYear(), d.getMonth(), d.getDate());
   if (d.getMonth() === 1 && d.getDate() === 29) d.setDate(28);
-  return d.setFullYear(d.getFullYear() - 1);
+  d.setFullYear(d.getFullYear() - 1);
+  return beginn ? +new Date(d.getFullYear(), d.getMonth(), d.getDate()) : +d;
 };
 const vortag = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
 const today0 = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
@@ -3618,7 +3620,8 @@ const dtiny = (d) => tagKurz(d), dshort = (d) => tagKurz(d, true);
 function abschlaege(start, ziel, intervall, betrag, tag) {
   if (!start || !ziel || ziel < start || !(betrag > 0)) return 0;
   if (!(tag > 0)) return NaN;
-  if (intervall === "gesamte Vertragslaufzeit") return (betrag * Math.round((ziel - start) / DAY)) / 365;
+  /* v1.5.4: der Zieltag zaehlt mit; am letzten Vertragstag ist es genau der Jahresbetrag, auch im Schaltjahr (vorher 600 € -> 598,36 €) */
+  if (intervall === "gesamte Vertragslaufzeit") return (betrag * (Math.round((ziel - start) / DAY) + 1)) / Math.round((addYears(start, 1) - start) / DAY);
   if (intervall !== "monatlich" && !/quartal|viertel/i.test(intervall || "")) return NaN;   /* unbekannt/unavailable: keine geratene Summe */
   let n = 0, y = start.getFullYear(), m = start.getMonth();
   for (let i = 0; i < 240; i++) {
@@ -3879,7 +3882,8 @@ class VBase extends Base {
   _priceAt(d, start, wechsel, alt, neu) { return wechsel && wechsel > start && d < wechsel ? alt : neu; }
   _factor(pts, start, ziel, now) {
     const tz = new Date(ziel.getFullYear(), ziel.getMonth(), ziel.getDate() + 1).getTime(), tn = now;   /* v1.5.3: bis Mitternacht, nicht plus 24 h (Zeitumstellung) */
-    if (tz <= tn) return { f: 1, how: "ist" };
+    /* v1.5.4: Ziel schon vorbei, der neue Abrechnungsbeginn fehlt noch: Die Helfer zaehlen bis jetzt, minus = was nach dem Ziel dazukam */
+    if (tz <= tn) return { f: 1, minus: zuwachs(pts, Math.max(tz, start.getTime()), tn) ?? NaN, how: "ist" };
     const ps = vorjahrMs(start), prevNow = zuwachs(pts, ps, vorjahrMs(tn)), prevZiel = zuwachs(pts, ps, vorjahrMs(tz));
     if (prevNow != null && prevZiel != null && prevNow > 0.5 && prevZiel >= prevNow) return { f: prevZiel / prevNow, how: "vj", ant: prevNow / prevZiel };
     const dn = Math.max(1, (tn - start.getTime()) / DAY);
@@ -3892,8 +3896,8 @@ class VBase extends Base {
     const bAp = this._attr(this.H.s_b_kosten, "arbeitspreis_anteil"), bGp = this._attr(this.H.s_b_kosten, "grundpreis_anteil");
     let bez = null;
     if (bKwh != null && bKosten != null && c.ap != null && c.gp != null && this._num(this.H.b_ab) != null) {
-      const fb = this._factor(s.b, c.bStart, zEnd, c.now), kwhZ = bKwh * fb.f;
-      const restTage = Math.max(0, Math.round((zEnd.getTime() - c.t0.getTime()) / DAY) + 1);
+      const fb = this._factor(s.b, c.bStart, zEnd, c.now), kwhZ = bKwh * fb.f - (fb.minus ?? 0);
+      const restTage = Math.round((zEnd.getTime() - c.t0.getTime()) / DAY) + 1;   /* nach dem Ziel negativ: Grundpreis der Tage danach geht wieder ab */
       const kosten = (bAp != null && bGp != null ? bAp + bGp : bKosten) + ((kwhZ - bKwh) * c.ap) / 100 + (c.gp * restTage) / 365;
       const ab = abschlaege(c.bStart, zEnd, this._st(this.H.b_ab_int), this._num(this.H.b_ab, 0), this._opt(this.H.b_ab_tag, 1)) + this._opt(this.H.b_ab_korr, 0);
       bez = { kwh: kwhZ, kosten, ab, saldo: ab - kosten, how: fb.how, ant: fb.ant };
@@ -3901,7 +3905,7 @@ class VBase extends Base {
     const pKwh = kwh(this._hass, this.H.s_p_kwh), pVerg = this._num(this.H.s_p_verg);
     let pv = null;
     if (pKwh != null && pVerg != null && c.v != null && this._num(this.H.p_ab) != null) {
-      const fp = this._factor(s.e, c.pStart, zEnd, c.now), kwhZ = pKwh * fp.f, verg = pVerg + ((kwhZ - pKwh) * c.v) / 100;
+      const fp = this._factor(s.e, c.pStart, zEnd, c.now), kwhZ = pKwh * fp.f - (fp.minus ?? 0), verg = pVerg + ((kwhZ - pKwh) * c.v) / 100;
       const ab = abschlaege(c.pStart, zEnd, this._st(this.H.p_ab_int), this._num(this.H.p_ab, 0), this._opt(this.H.p_ab_tag, 1)) + this._opt(this.H.p_ab_korr, 0);
       pv = { kwh: kwhZ, verg, ab, saldo: verg - ab, how: fp.how, ant: fp.ant };
     }
@@ -3933,7 +3937,7 @@ class VSaldo extends VBase {
   part(s, c, compact) {
     const fS = this._forecast(s, c, c.stichtag && c.stichtag > c.t0 ? c.stichtag : null), fE = this._forecast(s, c, c.bEnd);
     /* v1.3.5: wenig vom Vorjahr „verbraucht“ = grosser Hebel (3 % -> Faktor 33): Zahl als unsicher kennzeichnen */
-    const howTxt = (o) => { const h = o && o.how; return `${h === "vj" ? "nach Vorjahresverlauf" : h === "linear" ? "linear (kein Vorjahr)" : ""}${unsicher(o) ? ` · <b class="bad">noch unsicher</b> (im Vorjahr fielen bis heute erst ${fmt(o.ant * 100, 0)} % an)` : ""}`; };
+    const howTxt = (o) => { const h = o && o.how; return `${h === "vj" ? "nach Vorjahresverlauf" : h === "linear" ? "linear (kein Vorjahr)" : h === "ist" ? "bis zum Vertragsende" : ""}${unsicher(o) ? ` · <b class="bad">noch unsicher</b> (im Vorjahr fielen bis heute erst ${fmt(o.ant * 100, 0)} % an)` : ""}`; };
     const bKwh = kwh(this._hass, this.H.s_b_kwh), pKwh = kwh(this._hass, this.H.s_p_kwh);
     const bPrev = zuwachs(s.b, vorjahrMs(c.bStart), vorjahrMs(c.now)), pPrev = zuwachs(s.e, vorjahrMs(c.pStart), vorjahrMs(c.now));
     const bSaldo = this._num(this.H.s_b_saldo), pSaldo = this._num(this.H.s_p_saldo), ges = bSaldo != null && pSaldo != null ? bSaldo + pSaldo : null;
@@ -3944,7 +3948,7 @@ class VSaldo extends VBase {
       return rows.map(([l, v]) => `<div class="row"><span class="lbl">${l}</span><span class="v ${this._cls(v)}">${this._signed(v, 0)} <span class="note">${v == null || isNaN(v) ? "nicht berechenbar" : v >= 0 ? lblPos : lblNeg}</span></span></div>`).join("");
     };
     const bAp = this._attr(this.H.s_b_kosten, "arbeitspreis_anteil"), bGp = this._attr(this.H.s_b_kosten, "grundpreis_anteil");
-    const days = Math.round((c.t0 - c.bStart) / DAY), total = Math.round((c.bEnd - c.bStart) / DAY) + 1, pct = Math.min(100, Math.max(0, (days / total) * 100));
+    const days = Math.round((c.t0 - c.bStart) / DAY), total = Math.round((c.bEnd - c.bStart) / DAY) + 1, vorbei = days >= total, pct = Math.min(100, Math.max(0, (days / total) * 100));
     const row = (l, v, e) => `<div class="row"${e ? ` data-e="${esc(e)}" style="cursor:pointer"` : ""}><span class="lbl">${l}</span><span class="v">${v}</span></div>`;
     const tB = `<div class="tile">
       <h4><ha-icon icon="mdi:transmission-tower-import"></ha-icon>Bezug 180 · Stromvertrag</h4>
@@ -3972,7 +3976,7 @@ class VSaldo extends VBase {
       <h4><ha-icon icon="mdi:scale-balance"></ha-icon>Gesamt · Bezug + PV</h4>
       <div class="row" style="flex-wrap:wrap"><span class="lbl">Abrechnungsjahr</span><span class="v" style="margin-left:auto">${dshort(c.bStart)} – ${dshort(c.bEnd)}</span></div>
       <div class="bar"><div style="width:${pct.toFixed(1)}%"></div></div>
-      <div class="row"><span class="note">Tag ${days + 1} von ${total}</span><span class="note">noch ${Math.max(0, total - days - 1)} Tage</span></div>
+      <div class="row">${vorbei ? `<span class="note bad">vorbei seit ${dtiny(addYears(c.bStart, 1))}</span><span class="note">neuen Beginn eintragen</span>` : `<span class="note">Tag ${days + 1} von ${total}</span><span class="note">noch ${total - days - 1} Tage</span>`}</div>
       <div class="row"><span class="lbl">Netto (Vergütung − Kosten)</span><span class="v ${this._cls(net)}">${this._signed(net)}</span></div>
       <div class="hero row"><span class="lbl">Saldo heute</span><span class="big ${this._cls(ges)}">${this._signed(ges)}</span></div>
       <div class="fc"><div class="note">bei Zwischenabrechnung${unsicher(fE && fE.pv) || unsicher(fE && fE.bez) ? ` · <b class="bad">noch unsicher</b>` : ""}</div>${gRow(`zum ${dtiny(c.stichtag)}`, fS)}${gRow(`zum ${dtiny(c.bEnd)} (Jahr)`, fE)}</div>
@@ -4044,18 +4048,18 @@ class VJahre extends VBase {
     const n = Math.max(1, Math.min(6, parseInt(this._config.jahre, 10) || 3));
     const hist = Array.isArray(this._config.historie) ? this._config.historie : [];
     const histFor = (start) => hist.find((h) => { const v = parseDate(String((h && h.von) || "")); return v && Math.abs(v - start) < 3 * DAY; });
-    const fE = this._forecast(s, c, c.bEnd), years = [];
+    const fE = this._forecast(s, c, c.bEnd), vorbei = c.now >= addYears(c.bStart, 1).getTime(), stand = (vorbei && fE && fE.bez) || {}, years = [];   /* v1.5.4: vorbei = Abrechnungsjahr zu Ende, seine Zeile endet dort */
     for (let i = n; i >= 0; i--) {
-      const a = addYears(c.bStart, -i), bExcl = addYears(c.bStart, -i + 1), cur = i === 0, t1 = cur ? c.now : bExcl.getTime();
+      const a = addYears(c.bStart, -i), bExcl = addYears(c.bStart, -i + 1), cur = i === 0, t1 = Math.min(c.now, bExcl.getTime());
       const b = zuwachs(s.b, a.getTime(), t1), e = zuwachs(s.e, a.getTime(), t1);
-      const pa = vorjahrMs(a), pt1 = cur ? vorjahrMs(c.now) : a.getTime();
+      const pa = vorjahrMs(a), pt1 = cur ? vorjahrMs(t1) : a.getTime();
       years.push({ a, cur, b, e, bP: zuwachs(s.b, pa, pt1), eP: zuwachs(s.e, pa, pt1), h: histFor(a) });
     }
     const lbl = (y) => `${String(y.a.getFullYear()).slice(2)}/${String(y.a.getFullYear() + 1).slice(2)}`;
-    const kostenCell = (y) => (y.cur ? eur(this._num(this.H.s_b_kosten), 0) + ' <span class="note">bisher</span>' : y.h && y.h.kosten != null ? eur(+y.h.kosten, 0) : "–");
-    const abCell = (y) => (y.cur ? eur(this._num(this.H.s_b_ab), 0) + ' <span class="note">bisher</span>' : y.h && y.h.abschlaege != null ? eur(+y.h.abschlaege, 0) : "–");
+    const kostenCell = (y) => (y.cur ? (vorbei ? eur(stand.kosten, 0) : eur(this._num(this.H.s_b_kosten), 0) + ' <span class="note">bisher</span>') : y.h && y.h.kosten != null ? eur(+y.h.kosten, 0) : "–");
+    const abCell = (y) => (y.cur ? (vorbei ? eur(stand.ab, 0) : eur(this._num(this.H.s_b_ab), 0) + ' <span class="note">bisher</span>') : y.h && y.h.abschlaege != null ? eur(+y.h.abschlaege, 0) : "–");
     const ergCell = (y) => {
-      if (y.cur) return fE && fE.bez ? `<b class="${this._cls(fE.bez.saldo)}">${this._signed(fE.bez.saldo, 0)}</b> <span class="note">Prognose</span>` : "–";
+      if (y.cur) return fE && fE.bez ? `<b class="${this._cls(fE.bez.saldo)}">${this._signed(fE.bez.saldo, 0)}</b> <span class="note">${vorbei ? "vorl." : "Prognose"}</span>` : "–";
       if (!y.h || y.h.saldo == null) return "–";
       return `<b class="${this._cls(+y.h.saldo)}">${this._signed(+y.h.saldo, 0)}</b>${y.h.vorlaeufig ? ' <span class="note">vorl.</span>' : ""}`;
     };
@@ -4063,7 +4067,7 @@ class VJahre extends VBase {
     const pvLine = fE && fE.pv ? `PV ${lbl(years[years.length - 1])}: Versorger zahlt zum ${dtiny(c.bEnd)} voraussichtlich noch ${eur(fE.pv.saldo, 0)}${unsicher(fE.pv) ? " (noch unsicher)" : ""}` : "";
     if (compact) {
       const body = years.map((y) => `<tr class="${y.cur ? "cur" : ""}">
-        <td><b>${lbl(y)}</b>${y.cur ? '<span class="d neutral">bis heute</span>' : ""}</td>
+        <td><b>${lbl(y)}</b>${y.cur && !vorbei ? '<span class="d neutral">bis heute</span>' : ""}</td>
         <td>${fmt(y.b, 0)}<span class="d">${this._pctCell(y.b, y.bP, true)}</span></td>
         <td>${fmt(y.e, 0)}<span class="d">${this._pctCell(y.e, y.eP, false)}</span></td>
         <td>${ergCell(y)}</td></tr>`).join("");
