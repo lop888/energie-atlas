@@ -2,6 +2,72 @@
 
 Alle nennenswerten Änderungen an Energie-Atlas. Versionen folgen [SemVer](https://semver.org/lang/de/).
 
+## [1.6.0] – 2026-12-31
+
+**Schnellerer Aufbau.** Was schon einmal geladen war, bleibt im Browser; aus Home Assistant kommt nur noch, was seither dazugekommen ist. Hat Home Assistant eine Ansicht
+aufgebaut, stehen die Werte dadurch meist in ein bis zwei Zehntelsekunden da, vorher dauerte es bis zu zwei Sekunden. Vorhandene Konfigurationen laufen unverändert, die
+Karten zeigen dieselben Werte; wo sich eine Zahl ändert, steht es unten.
+
+### Neu
+- **Vorrat im Browser:** Vergangene Stunden, Tage und Monate ändern sich nicht mehr. Statistik und Verlauf bleiben deshalb im Speicher und in der Datenbank des Browsers
+  (IndexedDB, je Gerät, höchstens 16 MB), gefragt wird nur nach dem Ende jeder Reihe. Bisher wurde nach fünf Minuten wieder alles geladen, auch Tageswerte über vier Jahre.
+- **Gegenprobe:** Jede Abfrage überlappt mit dem Gespeicherten. Passt es nicht zusammen (Korrektur, Import, andere Datenbank), wird der Sensor sofort ganz neu geladen.
+  Eine Korrektur weiter zurück ist am Ende der Reihe nicht zu sehen. Dafür lädt die Card einmal am Tag und nach dem Neuladen der Seite im Hintergrund alles, was gerade zu
+  sehen ist, und vergleicht; weicht etwas ab, zeichnet sie neu.
+- **Vorausladen:** Beim Öffnen der Seite geht die Abfrage schon hinaus, während Home Assistant die Cards noch aufbaut. Danach kommen im Leerlauf die Reihen der Ansichten
+  dazu, die in den letzten drei Tagen offen waren, viele Sensoren je Abfrage, höchstens einmal je fünf Minuten und nicht im Datensparmodus.
+
+### Geändert
+- **Kacheln, Gauges und Tabellen mit Zeitraum:** Der Wert steht da, sobald er geladen ist. Vorher blieb bis zu zwei Sekunden lang „…“ stehen.
+- **Zeiträume:** Die feinen Ränder (heute in Stunden, laufende Stunde in fünf Minuten) werden gleichzeitig mit dem Rest gefragt, nicht erst nach dessen Antwort.
+- **Werte vom DB-Server** (`quelle: extern`): Stände vergangener Tage bleiben im Browser, gefragt wird meist nur noch der letzte Stand. Ist der Stand am Beginn des Zeitraums
+  schon da, steht der Wert sofort auf der Card, gerechnet mit dem jetzigen Stand aus Home Assistant; die Antwort des Servers kommt danach. Beim ersten Besuch nach Mitternacht
+  fehlt der Stand für „heute“ noch, dann wartet die Card auf den Server. Laufende Zeiträume zählen bis jetzt statt bis zum letzten 5-Minuten-Wert.
+- **Speicherpark:** Die Prognose erscheint mit dem Verlauf, nicht erst mit der nächsten Meldung von Home Assistant.
+
+### Behoben
+- **„Unbekanntes Modul“ beim Öffnen der Seite:** Home Assistant baut die Cards, sobald es den Kern gibt, die Modul-Pakete melden sich einen Moment später an. Bis zur nächsten
+  Zustandsänderung stand so lange der rote Fehler da. Jetzt steht dort „Lade…“, und die Card zeichnet, sobald ihr Paket da ist.
+- **Wechselrichter + Zähler:** Der Trend vergleicht die letzten 24 Stunden mit dem Schnitt der letzten vollen Tage. In diesem Schnitt steckte auch der angebrochene heutige
+  Tag. Bei zehn Tagen fiel der Trend dadurch kurz nach Mitternacht um rund zehn Prozentpunkte zu hoch aus, am Abend kaum noch.
+
+### Gemessen
+Echtes Home Assistant 2026.12 mit drei Jahren Statistik auf demselben Rechner wie der Browser (kein Netzwerk dazwischen), 29 Ansichten mit 200 Modulen, letzter Besuch vor acht
+Stunden, alt und neu im Wechsel, Median aus vier Durchgängen:
+
+| | 1.5.4 | 1.6.0 |
+|---|---|---|
+| Ansicht wechseln, bis alles dasteht: langsamste Ansicht | 2,04 s | 0,11 s |
+| Wartezeit aller Module zusammen, nachdem die Card da ist | 24,8 s | 2,1 s |
+| die 17 Module, die über 0,3 s brauchten (Median) | 0,96 s | 0,05 s |
+| alle Module zusammen bei viermal langsamerem Prozessor (Handy, ein Durchgang) | 32,2 s | 8,5 s |
+
+Module, die schon vorher nach 0,03 bis 0,16 s fertig waren, brauchen jetzt 0,02 bis 0,05 s; das ist fast nur noch Zeichnen. Beim allerersten Besuch ist nichts gespeichert,
+dann dauert es höchstens so lange wie bisher. Beim Öffnen der Seite kommt die Zeit dazu, die Home Assistant selbst braucht.
+
+Nachgemessen in einer echten Anlage im Heimnetz mit externem DB-Server (28 Ansichten, letzter Besuch auf acht Stunden gestellt). Das Browserfenster lag dabei im
+Hintergrund, die Zahlen sind deshalb grob. Gezählt ist ab dem Moment, in dem Home Assistant die Ansicht aufgebaut hat: Die drei Ansichten, die mit 1.5.4 gut zwei Sekunden
+brauchten, sind nach 0,05 bis 0,2 s fertig, alle zusammen nach 3,3 bis 3,6 s statt 8,6 s. Wo schon vorher nach 0,1 bis 0,3 s alles dastand, ist kaum ein Unterschied.
+
+### Geprüft (31.12.2026)
+- Mitgelieferte Tests: 4.423 von 4.423 Einzelprüfungen (78 neu).
+- Vorrat gegen die direkte Antwort eines echten Home Assistant: 882 zufällige Abfragen in drei Zeitzonen mit 296.000 Statistikzeilen und 259 Abfragen mit 965.000 Rohwerten,
+  auch nach Pausen und während neue Werte kommen, keine Abweichung. Nachträglich verschobene Summen werden sofort bemerkt, ein einzelner geänderter Tag beim Nachprüfen.
+- In einer echten Anlage: 29 Ansichten zweimal durchgeblättert, kein Fehler. Alles Gespeicherte (174 Statistikreihen mit 31.780 Zeilen, 11 Verläufe mit 6.699 Rohwerten)
+  gegen die direkte Antwort von Home Assistant verglichen: gleich. Dabei fiel ein Sensor ohne einen einzigen gültigen Wert auf, der jedes Mal ganz neu geladen wurde; das ist
+  behoben.
+- 1.5.4 gegen 1.6.0 am selben Home Assistant bei stehender Uhr: 96 Beispielkarten und 203 Module aus echten Boards, beim ersten Besuch und acht Stunden später, gleicher Inhalt.
+- Im Browser mit nachgebildetem Home Assistant: große Matrix mit 12.274 Läufen ohne Fehler, Hänger oder Absturz, Rechenregeln in elf Lagen ohne Verstoß, Abnahme (`review.cjs`),
+  24 von 24 Prüfungen in `sammlung.cjs`, `aufraeumen.js` mit 86 Modulen ohne Befund. Strenger Vergleich (`streng.js`) mit Bedienung und 32 Minuten Zeitlauf, 254.000 Elemente:
+  Unterschiede nur bei den Werten vom DB-Server (siehe oben) und bei Punkten, die mit der Uhrzeit wandern.
+- Statische Prüfung (ESLint) ohne Fehler.
+
+### Tests
+- Neu `tests/card_test21.js` (78 Prüfungen). Von 35 Neuerungen, einzeln wieder ausgebaut, bemerkt er jede.
+- `card_test12.js` und `card_test20.js` leeren zwischen ihren Fällen den Vorrat, `card_test13.js` erwartet, dass Stände vergangener Tage vom DB-Server bleiben, `card_test14.js`
+  rechnet Zählerstände fest statt je Abfrage. `sammlung.cjs` wartet vor dem Fall mit unbekannten Modulen die vier Sekunden ab, in denen die Card auf ihre Pakete wartet.
+- `tests/browser/regeln_seite.js`: Die nachgebildeten Zähler laufen weiter, wenn die Uhr vorgestellt wird, und Tage und Monate wachsen stündlich wie bei Home Assistant.
+
 ## [1.5.4] – 2026-12-30
 
 **Vertragskarten: abgelaufenes Abrechnungsjahr und Jahresbetrag.** Fehler, die beim Nachprüfen von 1.5.3 aufgefallen sind. Geändert ist wieder nur das Strom-Paket.

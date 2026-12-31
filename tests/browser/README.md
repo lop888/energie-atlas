@@ -1,4 +1,4 @@
-# Prüfung im echten Browser (1.5.3, 30.12.2026)
+# Prüfung im echten Browser (1.6.0, 31.12.2026)
 
 Die Card läuft hier in Chromium – als JavaScript-Modul geladen wie in Home Assistant, mit einem nachgebildeten
 Home Assistant (`seite.js`: Zustände, Statistik in der Zeitzone von HA, Verlauf, Wettervorhersage, Abos, Dienste).

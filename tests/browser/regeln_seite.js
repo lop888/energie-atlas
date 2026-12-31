@@ -8,7 +8,8 @@
   const zaehler = (z) => /^total/.test((z.attributes || {}).state_class || "");
   const rate = (id) => 0.2 + hash(id + "r") * 1.6;                                           // je Stunde, in der Einheit des Normalfalls
   const einheit = (l, u) => (l === "einheiten" && TAUSCH[u] ? TAUSCH[u] : u);
-  const stand = (id, z, t, l) => { const v = parseFloat(z.state), jetzt = Date.now(); return v - (rate(id) * (jetzt - t)) / 3600e3 + (l === "sprung" && t < window.__sprung ? 5000 : 0); };
+  /* v1.6.0: Der Zähler läuft weiter, wenn die Uhr vorgestellt wird; seine Vergangenheit steht fest. Vorher galt der Zustand aus beispiele.json immer für „jetzt“, damit verschob sich alles Frühere */
+  let bezug = 0; const stand = (id, z, t, l) => { const v = parseFloat(z.state); bezug = bezug || Date.now(); return v - (rate(id) * (bezug - t)) / 3600e3 + (l === "sprung" && t < window.__sprung ? 5000 : 0); };
   const WEG = { ausfall: "unavailable", unbekannt: "unknown" };
   function staaten(l, weg) {
     const o = {}, basis = window.__mk({ tz: Intl.DateTimeFormat().resolvedOptions().timeZone }).states; o["sun.sun"] = basis["sun.sun"];
@@ -16,7 +17,7 @@
     if (l === "fehlt") delete o["sun.sun"];
     if (l !== "fehlt") for (const [id, z] of Object.entries(window.__zust)) {
       if (weg === id) { o[id] = { entity_id: id, state: "unavailable", attributes: { friendly_name: z.attributes.friendly_name, unit_of_measurement: z.attributes.unit_of_measurement, state_class: z.attributes.state_class, device_class: z.attributes.device_class }, last_changed: new Date(Date.now() - 7 * 60e3).toISOString(), last_updated: new Date(Date.now() - 60e3).toISOString() }; continue; }
-      const a = { ...z.attributes }; let s = z.state; const num = /^-?\d+(\.\d+)?$/.test(s), dom = id.split(".")[0];
+      const a = { ...z.attributes }; let s = zaehler(z) && /^-?\d+(\.\d+)?$/.test(z.state) ? String(+stand(id, z, Date.now(), "").toPrecision(12)) : z.state; const num = /^-?\d+(\.\d+)?$/.test(s), dom = id.split(".")[0];
       if (WEG[l]) { s = WEG[l]; for (const k of Object.keys(a)) if (!["friendly_name", "unit_of_measurement", "device_class", "state_class", "options", "min", "max", "step", "mode"].includes(k)) delete a[k]; }
       else if (l === "einheiten" && num && a.unit_of_measurement) { const u = einheit(l, a.unit_of_measurement); if (u !== a.unit_of_measurement) { s = String(+(parseFloat(s) * um(a.unit_of_measurement, u)).toPrecision(12)); a.unit_of_measurement = u; } }
       else if (l === "null" && num && (dom === "sensor" || dom === "number" || dom === "counter")) s = "0";
@@ -34,7 +35,7 @@
       for (const [a, b] of window.__raster(t0, t1, m.period || "hour", tz)) {
         if (m.period === "5minute" && a < Date.now() - 10 * 864e5) continue;
         if (l === "luecke" && a >= window.__luecke[0] && a < window.__luecke[1]) continue;
-        const e = Math.min(b, Date.now()); if (e <= a) break; if (b > Date.now() && (m.period === "5minute" || m.period === "hour")) break;
+        const e = Math.min(b, m.period === "5minute" || m.period === "hour" ? Date.now() : Math.floor((Date.now() - 1e4) / 3600e3) * 3600e3); if (e <= a) break; if (b > Date.now() && (m.period === "5minute" || m.period === "hour")) break;   // Tage und Monate wachsen bei Home Assistant stündlich, Stunden und 5 Minuten gibt es erst, wenn sie um sind
         const r = { start: a, end: b };
         if (zl) { const v = l === "null" ? 0 : stand(id, z, e, l) - stand(id, z, a, l); r.change = v * f; r.state = stand(id, z, e, l) * f; r.sum = (rate(id) * (e - T0) / 3600e3 - (l === "sprung" && e >= window.__sprung ? 5000 : 0)) * f; }
         else { const v = l === "null" ? 0 : parseFloat(z.state) * (1 + 0.3 * Math.sin(a / 9e6 + hash(id) * 6)); r.mean = v * f; r.min = v * 0.9 * f; r.max = v * 1.1 * f; }

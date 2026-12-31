@@ -1,4 +1,4 @@
-/* Energie-Atlas v1.5.4 – Baukasten-Card für Home Assistant (Glas-Design)
+/* Energie-Atlas v1.6.0 – Baukasten-Card für Home Assistant (Glas-Design)
  * Gesamtpaket: Basis-Card + Themen-Module (Energie, Strom, Solar, Wechselrichter, Speicher, Zähler, Heizung, Klima,
  * Wetter, Aquarium, Netzwerk, Backups, Finanzen, Allrounder, Langzeitspeicher) + dot-gauge-card.
  * Alle Entitäten sind leer vorbelegt und werden im visuellen Editor gewählt.
@@ -394,29 +394,37 @@ const kalender = (t, h) => {
    statistik(h, { ids, von, bis, raster, typen, einheiten, frisch }) -> { id: [Zeilen] }, Zeiten in ms.
    Was im selben Moment fuer denselben Zeitraum gebraucht wird, geht als EINE Abfrage an Home Assistant; dieselbe Abfrage wird erst
    wiederholt, wenn es neue 5-min-Werte gibt (Zurueckblaettern auf ein Board laedt sonst alles neu). frisch = immer neu fragen.
-   Die Zeilen gehoeren allen: nicht veraendern. */
+   v1.6.0: Was erst bei "bis" anfaengt, gehoert nicht dazu. HA schickt bei Tagen und Monaten auch den, der dort beginnt: Im Zehn-Tage-Schnitt
+   der Zaehler (energie-wr) steckte so der angebrochene heutige Tag. Die Zeilen gehoeren allen: nicht veraendern. */
 const SQ = { warte: new Map(), da: new Map(), fach: 0 }, M5 = 300e3;
-const sqFach = (jetzt) => { const f = Math.floor((jetzt - 20e3) / M5); if (SQ.fach !== f) { SQ.fach = f; SQ.da.clear(); } };   // HA schreibt neue 5-min-Werte einige Sekunden nach dem Wechsel
+/* v1.6.0: Vorrat im Browser (Paket energie-atlas-vorrat). Kommt es als eigene Ressource, kann es einen Moment nach dem Kern da sein; ohne das Paket wird immer alles gefragt */
+let vwP = null; const vorrat = () => REG.vorrat || (vwP || (vwP = new Promise((ok) => { REG.vorratDa = ok; setTimeout(ok, 1000); }))).then(() => REG.vorrat);
+const mitVorrat = (f) => { const V = vorrat(); return V && V.then ? V.then(f) : Promise.resolve(f(V)); };
+const sqFach = (jetzt) => { const f = Math.floor((jetzt - 20e3) / M5); if (SQ.fach !== f) { SQ.fach = f; SQ.da.clear(); if (REG.vorrat) REG.vorrat.aufraeumen(); } };   // HA schreibt neue 5-min-Werte einige Sekunden nach dem Wechsel
+/* Abfrage an Home Assistant: (Sensor, Beginn, Ende) -> Zeilen; was im selben Moment gebraucht wird, in einem Zug */
+const statFrage = (h, per, typen, einh, frisch) => (id, a, b) => {
+  const wk = JSON.stringify([a, b, per, typen, einh || 0, !!frisch]); let g = SQ.warte.get(wk);
+  if (!g || g.ids.size >= 40) {
+    const n = (g = { ids: new Set() }); SQ.warte.set(wk, n);
+    n.p = new Promise((ok) => { n.los = ok; setTimeout(ok, 5); }).then(() => { if (SQ.warte.get(wk) === n) SQ.warte.delete(wk);
+      return h.callWS({ type: "recorder/statistics_during_period", start_time: new Date(a).toISOString(), end_time: new Date(b).toISOString(), statistic_ids: [...n.ids], period: per, types: typen, ...(einh ? { units: einh } : {}) }); });
+  }
+  g.ids.add(id);
+  return g.p.then((r) => { const z = r && Array.isArray(r[id]) ? r[id].filter(Boolean) : []; for (const x of z) { x.start = ts(x.start); x.end = ts(x.end); } return z; });
+};
 const statistik = (h, o) => {
   const ids = [...new Set([].concat(o.ids || []).filter((x) => typeof x === "string" && x.trim()))], jetzt = Date.now();
   const von = +new Date(o.von), bis = o.bis == null ? jetzt : +new Date(o.bis), per = o.raster || "hour", fein = per === "hour" || per === "5minute";
   if (!ids.length || !(bis > von)) return Promise.resolve({});
-  const a = Math.floor(von / M5) * M5, b = bis > jetzt - 60e3 ? Math.ceil((jetzt + 1) / M5) * M5 : bis, typen = [...(o.typen || ["change", "sum"])].sort();
-  const key = JSON.stringify([a, b, per, typen, o.einheiten || 0]); sqFach(jetzt);
+  const lauf = bis > jetzt - 60e3, a = Math.floor(von / M5) * M5, b = lauf ? Math.ceil((jetzt + 1) / M5) * M5 : bis, typen = [...(o.typen || ["change", "sum"])].sort();
+  const key = JSON.stringify([a, b, per, typen, o.einheiten || 0]), frag = statFrage(h, per, typen, o.einheiten, o.frisch); sqFach(jetzt);
   const hole = (id) => {
     const k = id + key, c = SQ.da.get(k); if (c && !o.frisch) return c;
-    const wk = key + (o.frisch ? "!" : ""); let g = SQ.warte.get(wk);
-    if (!g || g.ids.size >= 40) {
-      const n = (g = { ids: new Set() }); SQ.warte.set(wk, n);
-      n.p = new Promise((ok) => setTimeout(ok, 20)).then(() => { if (SQ.warte.get(wk) === n) SQ.warte.delete(wk);
-        return h.callWS({ type: "recorder/statistics_during_period", start_time: new Date(a).toISOString(), end_time: new Date(b).toISOString(), statistic_ids: [...n.ids], period: per, types: typen, ...(o.einheiten ? { units: o.einheiten } : {}) }); });
-    }
-    g.ids.add(id);
-    const p = g.p.then((r) => { const z = r && Array.isArray(r[id]) ? r[id].filter(Boolean) : []; for (const x of z) { x.start = ts(x.start); x.end = ts(x.end); } return z; });
+    const p = mitVorrat((V) => (V ? V.reihe(h, { id, a, b, per, typen, einh: o.einheiten, lauf, frisch: o.frisch }, frag) : frag(id, a, b)));
     SQ.da.set(k, p); p.catch(() => { if (SQ.da.get(k) === p) SQ.da.delete(k); });
     return p;
   };
-  return Promise.all(ids.map(hole)).then((L) => { const out = {}; ids.forEach((id, i) => { const z = fein ? L[i].filter((r) => r.start >= von && r.start < bis) : L[i]; if (z.length) out[id] = z; }); return out; });
+  return Promise.all(ids.map(hole)).then((L) => { const out = {}; ids.forEach((id, i) => { const z = L[i].filter((r) => r.start < bis && (!fein || r.start >= von)); if (z.length) out[id] = z; }); return out; });
 };
 /* v1.4.2: Mittelwert eines Zeitraums nach der Zeit, zu der es Daten gibt. Tages- und Monatszeilen verraten nicht, wie viele Stunden ihnen fehlen: Ein
    Sensor, den es erst ab dem 15. gibt, liefert einen ganzen Monat, der nach Zeilenlaenge gewichtet doppelt zaehlt. HA kennt die Stunden und
@@ -425,17 +433,23 @@ const mittelHA = (h, id, von, bis) => {
   const a = +new Date(von), b = +new Date(bis), k = `Ø|${id}|${a}|${b}`; if (!id || !(b > a)) return Promise.resolve(null);
   sqFach(Date.now()); let p = SQ.da.get(k);
   if (!p) {
-    const n = (p = Promise.resolve().then(() => h.callWS({ type: "recorder/statistic_during_period", fixed_period: { start_time: new Date(a).toISOString(), end_time: new Date(b).toISOString() }, statistic_id: id, types: ["mean"] })).then((r) => zahl(r && r.mean)));
+    const frag = () => h.callWS({ type: "recorder/statistic_during_period", fixed_period: { start_time: new Date(a).toISOString(), end_time: new Date(b).toISOString() }, statistic_id: id, types: ["mean"] }).then((r) => zahl(r && r.mean));
+    const n = (p = mitVorrat((V) => (V && b < Date.now() - 2 * 36e5 ? V.fest(JSON.stringify(["M", id, a, b, unit(h, id)]), id, async () => { const m = await frag(); return m == null ? [] : [{ m }]; }).then((L) => (L[0] ? L[0].m : null)) : frag())));
     SQ.da.set(k, n); n.catch(() => { if (SQ.da.get(k) === n) SQ.da.delete(k); });
   }
   return p.catch(() => null);
 };
+const verlaufFrage = (h) => async (ids, a, b) => {
+  const r = (await h.callWS({ type: "history/history_during_period", start_time: new Date(a).toISOString(), end_time: new Date(b).toISOString(), entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false })) || {}, out = {};
+  for (const id of ids) out[id] = (Array.isArray(r[id]) ? r[id] : []).filter(Boolean).map((p) => { const s = p.lu != null ? p.lu : p.lc; return { t: s != null ? s * 1000 : Date.parse(p.last_updated || p.last_changed), v: zahl(p.s != null ? p.s : p.state) }; }).filter((p) => !isNaN(p.t)).sort((x, y) => x.t - y.t);
+  return out;
+};
 /* Rohwerte aus dem Verlauf als Zahlen: { id: [{ t, v }] }; v = null ab einem Ausfall (Luecke). fak(id) = Umrechnung, z. B. auf W */
 const historie = async (h, ids, von, bis, fak) => {
   ids = [...new Set((ids || []).filter(Boolean))]; const out = {}; if (!ids.length) return out;
-  const r = (await h.callWS({ type: "history/history_during_period", start_time: new Date(von).toISOString(), end_time: new Date(bis || Date.now()).toISOString(), entity_ids: ids, minimal_response: true, no_attributes: true, significant_changes_only: false })) || {};
-  for (const id of ids) { const f = fak ? fak(id) : 1;
-    out[id] = (Array.isArray(r[id]) ? r[id] : []).filter(Boolean).map((p) => { const v = zahl(p.s != null ? p.s : p.state), s = p.lu != null ? p.lu : p.lc; return { t: s != null ? s * 1000 : Date.parse(p.last_updated || p.last_changed), v: v == null ? null : v * f }; }).filter((p) => !isNaN(p.t)).sort((a, b) => a.t - b.t); }
+  const jetzt = Date.now(), t0 = +new Date(von), t1 = bis ? +new Date(bis) : jetzt;
+  const r = await mitVorrat((V) => (V && t1 > jetzt - 60e3 && t1 - t0 > 2 * 36e5 ? V.verlauf(ids, t0, t1, verlaufFrage(h)) : verlaufFrage(h)(ids, t0, t1)));
+  for (const id of ids) { const f = fak ? fak(id) : 1; out[id] = f === 1 ? r[id] : r[id].map((p) => ({ t: p.t, v: p.v == null ? null : p.v * f })); }
   return out;
 };
 /* --- Zaehler: Ruecksprung ---
@@ -773,7 +787,13 @@ async function zrZeilen(h, id, t0, t1, ab, types, einheiten) {
     }
     await Promise.all([schritt(a, rows[0].start, li + 1), schritt(rows[rows.length - 1].end, b, li + 1)]);   /* v1.4.0: beide Raender zugleich */
   };
-  await schritt(t0, t1, Math.max(0, ZR_PER.indexOf(ab)));
+  const L0 = Math.max(0, ZR_PER.indexOf(ab)), haupt = schritt(t0, t1, L0);
+  /* v1.6.0: Die Raender (heute in Stunden, laufende Stunde in 5 min) gehen gleich mit hinaus. Vorher wartete jedes feinere Raster auf die Antwort des groeberen */
+  { const vorab = (a, b, li) => { if (li > L0 && b - a >= ZR_MIN[ZR_PER[li]]) statistik(h, { ids: [id], von: a, bis: b, raster: ZR_PER[li], typen: types, einheiten }).catch(() => 0); };
+    const d = new Date(t1), e = new Date(t0), h1 = Math.floor(t1 / 36e5) * 36e5, h0 = Math.ceil(t0 / 36e5) * 36e5, d1 = +new Date(d.getFullYear(), d.getMonth(), d.getDate()), d0 = +new Date(e.getFullYear(), e.getMonth(), e.getDate() + (e.getHours() || e.getMinutes() || e.getSeconds() || e.getMilliseconds() ? 1 : 0));
+    if (t1 > Date.now() - 60e3) { if (d1 >= t0) vorab(d1, t1, 2); if (h1 >= t0) vorab(h1, t1, 3); }
+    if (d0 < t1) vorab(t0, d0, 2); if (h0 < t1 && Date.now() - t0 < 9 * 864e5) vorab(t0, h0, 3); }
+  await haupt;
   out.sort((x, y) => x.start - y.start); innen.sort((x, y) => x[0] - y[0]);
   /* Luecken unter 5 min (laufendes 5-min-Raster, Sekundenrest) sind keine fehlende Genauigkeit */
   return { rows: out, raender: luecken.filter(([a, b]) => b - a >= 3600e3), luecke: luecken.reduce((s, [a, b]) => s + (b - a >= 300e3 ? b - a : 0), 0),
@@ -829,7 +849,7 @@ const STAT = {
       const rest = R.t1 + 60e3 - Date.now(); e.ttl = R.live ? 5 * 60e3 : rest > 0 ? rest : 3600e3;
     } catch (err) { e.v = null; e.hin = `Statistik nicht abrufbar: ${err.message || err}`; e.ttl = 60e3; e.err = true; } finally {
       e.at = Date.now(); e.loading = false;
-      for (const m of e.subs) { if (m._gone) e.subs.delete(m); else { nachholenAus(m); nachholen(m, 0); } }
+      for (const m of e.subs) { if (m._gone) e.subs.delete(m); else sofort(m); }
     }
   },
   /* Hinweis zu einem Wert (leer = vollstaendig) */
@@ -856,58 +876,13 @@ const verbrauch = async (h, id, t0, t1, { frei, einheiten } = {}) => {
   }
   return { v: zrWert(rows, "change"), luecke, hin: hin.filter(Boolean).join(" · ") };
 };
-/* --- Externer DB-Server (Kartenkopf "Datenquelle"): Werte eines Sensors ueber den eingetragenen Dienst, [[ms, Wert], …] --- */
-const DB_F = ["host", "port", "db", "tabelle", "profil"];
-const dbRuf = async (h, DS, id, a, b, bucket) => {
-  DS = DS || {}; const sv = String(DS.dienst || "").split("."), extra = {}; let tm;
-  if (sv.length < 2) throw new Error("im Kartenkopf ist unter „Datenquelle“ kein Dienst eingetragen");
-  for (const k of DB_F) if (DS[k] !== "" && DS[k] != null) extra[k] = DS[k];
-  try {
-    const r = await Promise.race([h.callWS({ type: "call_service", domain: sv[0], service: sv.slice(1).join("."), service_data: { sensor_id: id, start: new Date(a).toISOString(), end: new Date(b).toISOString(), bucket: bucket || "5 minutes", ...extra }, return_response: true }),
-      new Promise((_, nok) => { tm = setTimeout(() => nok(new Error("Zeitüberschreitung")), Math.max(1, Number(DS.timeout) || 8) * 1000); })]);
-    const d = ((r && r.response) || {}).data;
-    return (Array.isArray(d) ? d : []).filter((p) => p && p[1] != null && !isNaN(Number(p[1]))).map((p) => [isNaN(Number(p[0])) ? Date.parse(p[0]) : Number(p[0]), Number(p[1])]);
-  } finally { clearTimeout(tm); }
-};
-/* v1.3.5: gleiche Abfragen teilen sich alle Module. Fenster in der Vergangenheit (Stand am Zeitraumbeginn) liegen auf einem 6-h-Raster und
-   gelten 1 h, laufende und leere Antworten 5 min, Fehler gar nicht. */
-const DB_C = new Map();
-const dbWerte = (h, DS, id, a, b) => {
-  const jetzt = Date.now(), fest = b < jetzt - M5, G = fest ? 6 * 3600e3 : M5, A = Math.floor(a / G) * G, B = Math.ceil(b / G) * G;
-  const key = JSON.stringify([(DS || {}).dienst, DB_F.map((k) => (DS || {})[k]), id, A, B]);
-  let x = DB_C.get(key);
-  if (!x || jetzt - x.at > (fest && !x.leer ? 60 : 5) * 60e3) {
-    for (const [k, v] of DB_C) if (jetzt - v.at > 3600e3) DB_C.delete(k);
-    const n = { at: jetzt, leer: false }; n.p = dbRuf(h, DS, id, A, B).then((z) => { n.leer = !z.length; return z; });
-    n.p.catch(() => { if (DB_C.get(key) === n) DB_C.delete(key); }); DB_C.set(key, n); x = n;
-  }
-  return x.p.then((z) => z.filter((p) => p[0] >= a - M5 && p[0] <= b));
-};
-/* Verbrauch je Zeitraum in kWh aus Zaehlerstaenden des DB-Servers; antwortet er nicht oder kennt er den Zaehler nicht, aus der HA-Statistik
-   (sid = andere Statistik fuer diesen Fall). spannen = Liste aus resolveRange. -> { st: ok|leer|fehler|nozaehler, v: [kWh|null], hin } */
-const dbVerbrauch = async (h, DS, id, spannen, sid) => {
-  if (!id) return { st: "nozaehler", v: null, hin: "" };
-  const jetzt = Date.now(), TAG = 864e5, fk = fKwh(h, id), hin = new Set();
-  const ha = async (sp) => { try { const r = await verbrauch(h, sid || id, sp.t0, sp.t1, { einheiten: { energy: "kWh" } }); if (r.hin) hin.add(r.hin); return r.v; } catch (e) { return null; } };
-  const alleHa = async () => { const v = await Promise.all(spannen.map((sp) => (sp ? ha(sp) : null))); return v.some((x) => x != null) ? v : null; };
-  let st = "ok", v, grund = "";
-  try {
-    const pe = await dbWerte(h, DS, id, jetzt - 2 * TAG, jetzt);   /* die Datenbank schreibt nur bei Aenderung: letzter bekannter Stand */
-    if (!pe.length) { st = "leer"; v = await alleHa(); }
-    else v = await Promise.all(spannen.map(async (sp) => {
-      if (!sp) return null;
-      const bis = sp.live ? pe : (await dbWerte(h, DS, id, sp.t1 - 2 * TAG, sp.t1 + 60e3)).filter((p) => p[0] <= sp.t1); if (!bis.length) return null;
-      let z = pe, vor = z.filter((p) => p[0] <= sp.t0);   /* v1.3.5: "heute" steckt schon in der Abfrage des letzten Stands */
-      if (!vor.length) { z = await dbWerte(h, DS, id, sp.t0 - 2 * TAG, sp.t0 + 3600e3); vor = z.filter((p) => p[0] <= sp.t0); }
-      const p0 = vor.length ? vor[vor.length - 1] : z[0]; if (!p0) return null;   /* kein Stand um den Zeitraumbeginn: Luecke */
-      const d = (bis[bis.length - 1][1] - p0[1]) * fk;
-      return d < 0 ? ha(sp) : d;   /* Zaehler zurueckgesprungen: Verbrauch ohne den Ruecksprung aus der HA-Statistik (Regel 5) */
-    }));
-  } catch (e) { st = "fehler"; grund = e.message || String(e); v = await alleHa(); }
-  return { st, v, grund, hin: [...hin].join(" · ") };
-};
+/* --- Externer DB-Server (Kartenkopf "Datenquelle"): Die Abfragen stehen im Paket energie-atlas-vorrat --- */
+const vomServer = (was) => async (...x) => { const V = await vorrat(); if (!V) throw new Error("Paket energie-atlas-vorrat ist nicht geladen"); return V[was](...x); };
+const dbRuf = vomServer("dbRuf"), dbWerte = vomServer("dbWerte"), dbVerbrauch = vomServer("dbVerbrauch");
 /* alle Zwischenspeicher leeren: Tests, oder nach einer Korrektur in den Entwicklerwerkzeugen sofort neu fragen */
-const vergiss = () => { SQ.da.clear(); DB_C.clear(); STAT.c = {}; };
+const vergiss = (nurHier) => { SQ.da.clear(); STAT.c = {}; const V = REG.vorrat; if (!V) return Promise.resolve(); V.vergiss(); return nurHier ? Promise.resolve() : V.leeren(); };
+/* v1.6.0: Beim Nachpruefen fand sich eine Korrektur: Cards, die den Sensor zeigen, neu aufbauen – nicht, waehrend jemand darin tippt */
+const neuZeichnen = (ids, karten) => { vergiss(true); for (const k of karten) { const x = JSON.stringify([k._config, (k._mods || []).map((y) => y.m._config)]); if (!k.shadowRoot.activeElement && [...ids].some((id) => x.includes(`"${id}"`))) k._build(); } };
 const spannen = (ranges) => (Array.isArray(ranges) ? ranges : [ranges]).map((r) => (typeof r === "string" && r ? resolveRange(r) : null));
 /* Quellenhinweise zu einem externen Wert (fuer qIcon) */
 const dbHinweis = (name, r) => (!r ? [{ k: "load", t: `${name}: lade vom DB-Server…` }] : [r.st === "ok" ? { k: "db", ok: true, t: `${name}: DB-Server` } : r.st === "nozaehler" ? { k: "warn", w: true, t: `${name}: kein Zählerstand eingetragen · intern` }
@@ -919,6 +894,8 @@ function nachholen(m, ms) {
   if (m._nachT || m._gone) return;
   m._nachT = setTimeout(() => { m._nachT = null; const h = m._h || m.h; if (!m._gone && h) m.hass = h; }, Math.max(50, ms) + 20);
 }
+/* v1.6.0: Ein geladener Zeitraumwert erscheint sofort. Vorher galt auch dafuer die Drosselung des Moduls: Kacheln zeigten bis zu 2 s lang "…", obwohl der Wert schon da war */
+const sofort = (m) => { if (m._sofT || m._gone) return; nachholenAus(m); m._sofT = setTimeout(() => { m._sofT = null; m.last = m._lt = 0; const h = m._h || m.h; if (!m._gone && h) m.hass = h; }, 10); };
 const nachholenAus = (m) => { clearTimeout(m._nachT); m._nachT = null; };
 
 /* ---------- Kachel-Werte (wie srv-panel) ---------- */
@@ -1787,6 +1764,8 @@ class GlassBase extends Geruest {
     else if (!this._trail) this._trail = setTimeout(() => { this._trail = null; if (this.el.isConnected && !this._gone) this._update(false); }, thr - age + 20);
   }
   _draw() {}
+  /* v1.6.0: einmal neu zeichnen, auch wenn im selben Moment mehrere Antworten kommen */
+  _gleich() { if (!this._glT) this._glT = setTimeout(() => { this._glT = null; if (this._hass && this.el.isConnected) this._update(true); }, 0); }
   /* v1.2.0: nach Legenden-Klick neu zeichnen (Module mit eigenem Zeichenweg ueberschreiben das) */
   _legNeu() { this._dirty = true; this._sig = null; if (this.box) this.box.__same = false; this._update(true); }
   /* v1.3.4: Daten aelter als ms? Nach einem Fehler schon nach 60 s (vorher blieb die Fehlermeldung das ganze Intervall stehen, 5–30 min) */
@@ -1818,7 +1797,7 @@ class GlassBase extends Geruest {
     if (this._loading) return;
     this._loading = true;
     try { await fn(); this._err = null; } catch (e) { this._err = e.message || String(e); }
-    finally { this._at = Date.now(); this._loading = false; if (!this._gone) this._draw(); }
+    finally { this._at = Date.now(); this._loading = false; if (!this._gone && !breiteAbwarten(this, () => this._update(true))) this._draw(); }   /* v1.6.0: Aus dem Vorrat sind die Daten vor der Breite da – trotzdem nur einmal zeichnen */
   }
 }
 /* v1.5.0: Module mit einer festen Statistik-Abfrage (Zaehlerstaende je Tag, Leistung, Energie je Tag). Das Modul nennt _frage(frisch) -> Daten und
@@ -1845,7 +1824,13 @@ class DatenMod extends GlassBase {
     if (this._err) box.insertAdjacentHTML("beforeend", `<div class="sub bad ea-stale">Aktualisierung fehlgeschlagen – zeige Stand ${hhmm(this._fetched)}, neuer Versuch in 1 min</div>`);
   }
 }
-REG.resolveRange = resolveRange; REG.extCall = dbWerte;
+REG.resolveRange = resolveRange; REG.extCall = dbWerte; REG.neuZeichnen = neuZeichnen;
+/* v1.6.0: Die Datenbank des Vorrats wird schon hier geoeffnet und gelesen, zuerst die Reihen dieser Ansicht: So ist meist alles da, bevor die Cards stehen */
+const lies = (d, nur) => new Promise((ok, nok) => { const R = d.transaction("reihen").objectStore("reihen"), Q = nur ? R.index("p") : R, k = Q.getAllKeys(nur), w = Q.getAll(nur); w.onsuccess = () => ok(k.result.map((x, i) => [x, w.result[i]])); k.onerror = w.onerror = nok; });
+REG.ablage = new Promise((ok, nok) => { const r = indexedDB.open("energie-atlas", 1); r.onupgradeneeded = () => r.result.createObjectStore("reihen").createIndex("p", "p", { multiEntry: true }); r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = nok; setTimeout(nok, 1500); })
+  .then((d) => { const p = location.pathname; return { d, hier: lies(d, IDBKeyRange.bound(p, p + "/\uffff")), alles: lies(d) }; }).catch(() => null); if (REG.ablageDa) REG.ablageDa(REG.ablage);
+REG.abfragen = { statistik: statFrage, verlauf: verlaufFrage, raus: () => { for (const g of SQ.warte.values()) g.los(); } }; if (REG.vorrat) REG.vorrat.bereit();
+
 /* v0.20: has(v) = Feld gesetzt (nicht leer) -> Pakete blenden Elemente mit leerem optionalem Feld aus; REG.req[type] = Pflichtfelder fuer den Editor */
 const has = (v) => v != null && v !== "" && !(Array.isArray(v) && !v.length);
 /* v1.3.3: Achsenraster gegen Ausreisser absichern. Ein einzelner unsinniger Messwert (z. B. 4.294.967.295 W von einem
@@ -2001,7 +1986,7 @@ REG.melde = (type, K, ed, extra = {}) => {
   const fields = ed.fields || Object.entries(K.defaults || {}).map(([k, v]) =>
     typeof v === "string" ? f(k, k, entFeld(type, k) || /^[a-z_]+\.[a-z0-9_]+$/.test(v) ? ENT : TXT) : typeof v === "number" ? f(k, k, ANY) : typeof v === "boolean" ? f(k, k, BOOL) : f(k, `${k} (YAML)`, OBJ));
   REG.modules[type] = K; REG.editors[type] = { blank: () => ({ type }), ...rest, fields: [...fields, ...Object.entries(listen || {}).map(([k, t]) => f(k, t, OBJ))] };
-  REG.ver = (REG.ver || 0) + 1;
+  REG.ver = (REG.ver || 0) + 1; if (REG.angemeldet) REG.angemeldet();
 };
 REG.reg = REG.reg || REG.melde;
 const entFeld = (type, k) => { const l = REG.ent[type] || []; return l.includes(k) ? 1 : l.includes(`${k}:4`) ? 4 : 0; };
@@ -2027,6 +2012,10 @@ REG.util.mond = (d = Date.now()) => {
 /* v1.3.4: leere Listeneintraege ("- " im YAML) uebergehen statt "Modulfehler"; Spalten behalten ihren Platz */
 const leerWeg = (m) => { const o = { ...m }, ob = (x) => x && typeof x === "object"; for (const k of ["tiles", "gauges", "series", "rows"]) if (Array.isArray(o[k])) o[k] = o[k].filter(ob); if (Array.isArray(o.columns)) o.columns = o.columns.map((x) => (ob(x) ? x : {})); return o; };
 const MODS = { tiles: TilesMod, gauges: GaugesMod, graph: GraphMod, matrix: MatrixMod, batteries: BatteriesMod };
+/* v1.6.0: Beim Laden der Seite baut Home Assistant die Cards, sobald es den Kern gibt – die Pakete melden sich erst danach an. Vorher stand bis zur naechsten
+   Zustandsaenderung „Unbekanntes Modul“ da. Jetzt wartet die Card (4 s lang „Lade…“ statt Fehler) und zeichnet, sobald ihr Paket da ist. */
+const WARTEN = new Set(), SEIT = Date.now(); let wNeu = false;
+REG.angemeldet = () => { if (!WARTEN.size || wNeu) return; wNeu = true; Promise.resolve().then(() => { wNeu = false; for (const k of [...WARTEN]) if (k._gone) WARTEN.delete(k); else if (k._unknown.some((x) => REG.modules[x])) k._build(); }); };
 
 /* ===================== Titel und Fusszeile eines Themen-Moduls ersetzen oder ausblenden =====================
    v1.5.0: war ein eigenes Paket, das sich nachtraeglich in die Karte einhaengte. Ein Beobachter haelt die Aenderung ueber jedes Neuzeichnen. */
@@ -2101,17 +2090,17 @@ class EnergieAtlas extends HTMLElement {
   }
   /* v1.5.2: Tab oder App wieder vorn: sofort zeichnen, nicht erst mit der naechsten Meldung von Home Assistant */
   _vorn() { if (!document.hidden && this._hass && this.isConnected) this.hass = this._hass; }
-  connectedCallback() { if (!this._vornH) { this._vornH = () => this._vorn(); document.addEventListener("visibilitychange", this._vornH); } if (this._gone && this._config) { this._gone = false; this._build(); return; } if (this._hass && this._pending) { this._pending = false; this.hass = this._hass; } }
+  connectedCallback() { if (REG.vorrat) REG.vorrat.karte(this, true); if (!this._vornH) { this._vornH = () => this._vorn(); document.addEventListener("visibilitychange", this._vornH); } if (this._gone && this._config) { this._gone = false; this._build(); return; } if (this._hass && this._pending) { this._pending = false; this.hass = this._hass; } }
   /* v1.1.1: Board verlassen = alle Module aufraeumen (Abos, Timer, Animationen, Observer); beim Zurueckkehren frisch aufbauen */
-  disconnectedCallback() { if (this._vornH) { document.removeEventListener("visibilitychange", this._vornH); this._vornH = null; } this._dispose(); this._gone = true; }
+  disconnectedCallback() { if (REG.vorrat) REG.vorrat.karte(this, false); if (this._vornH) { document.removeEventListener("visibilitychange", this._vornH); this._vornH = null; } this._dispose(); this._gone = true; }
   _dispose() {
     for (const o of [this._io, ...(this._anz || [])]) if (o) o.disconnect();
-    this._io = null; this._anz = [];
+    this._io = null; this._anz = []; clearTimeout(this._uT); WARTEN.delete(this);
     for (const x of this._mods || []) {
       const m = x.m;
       try { if (m.onDisconnect) m.onDisconnect(); } catch (e) { /* egal */ }
       try { if (m._ro) m._ro.disconnect(); } catch (e) { /* egal */ }
-      for (const t of ["_trail", "_nachT", "_bT", "_tm"]) clearTimeout(m[t]);   /* v1.5.0: vorher hielt ein wartender Timer die entfernte Card bis zu 60 s im Speicher */
+      for (const t of ["_trail", "_nachT", "_bT", "_tm", "_sofT", "_glT"]) clearTimeout(m[t]);   /* v1.5.0: vorher hielt ein wartender Timer die entfernte Card bis zu 60 s im Speicher */
       m._gone = true;
     }
     this._mods = [];
@@ -2132,9 +2121,10 @@ class EnergieAtlas extends HTMLElement {
       el.className = `mod${m && m.half ? " half" : ""}`;
       el._kd = glasVars(el, m, ["kachel_deckkraft", "kachel_rand_deckkraft"]);
       box.appendChild(el);
-      if (!K) { this._unknown.push(m && m.type); el.innerHTML = `<div class="err">Unbekanntes Modul: ${esc(m && m.type)}</div>`; continue; }
+      if (!K) { this._unknown.push(m && m.type); el.innerHTML = m && m.type && Date.now() - SEIT < 4000 ? `<div class="ld">Lade…</div>` : `<div class="err">Unbekanntes Modul: ${esc(m && m.type)}</div>`; continue; }
       try { this._mods.push({ m: new K(MODS[m && m.type] ? leerWeg(m) : m, el, ctx), el, t: m && m.type, c: m }); } catch (e) { el.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
     }
+    clearTimeout(this._uT); if (this._unknown.length) { WARTEN.add(this); const rest = SEIT + 4000 - Date.now(); if (rest > 0) this._uT = setTimeout(() => { if (!this._gone && this._unknown.length) this._build(); }, rest + 20); } else WARTEN.delete(this);
     const txKd = !!(rgbOf(c.textfarbe) || rgbOf(c.akzent_farbe));
     for (const x of this._mods) { const me = x.el.classList.contains("mod") ? x.el : x.el.parentElement; if (!x.el.shadowRoot) continue;
       if (cardKd || farbKd || (me && me._kd)) adoptGlas(x.el.shadowRoot, x.t); if (txKd) adoptCss(x.el.shadowRoot, "text", OVR_B_CSS); }
@@ -2178,6 +2168,244 @@ if (!customElements.get("energie-atlas")) {
   window.customCards = window.customCards || [];
   window.customCards.push({ type: "energie-atlas", name: "Energie-Atlas", description: "Baukasten im Glas-Design: Kacheln, Gauges, Graphen und Tabellen frei kombinierbar" });
 }
+})();
+
+/* ===== energie-atlas-vorrat ===== */
+/* energie-atlas-vorrat – Teil von Energie-Atlas (v1.6.0): Was schon einmal geladen wurde, muss nicht noch einmal geladen werden
+ * Vergangene Stunden, Tage und Monate aendern sich nicht mehr. Jede Reihe (Sensor, Raster, Werte, Einheit) bleibt deshalb im Speicher und in der Datenbank
+ * des Browsers (IndexedDB "energie-atlas"), gefragt wird nur noch nach dem Ende. Das beginnt ein Stueck frueher als noetig: Dort muss beides uebereinstimmen
+ * (Gegenprobe). Tut es das nicht – Korrektur, Import, andere Datenbank –, wird die Reihe ganz neu geladen. Einmal am Tag und nach dem Neuladen der Seite
+ * holt die Card jede angezeigte Reihe im Hintergrund ganz und vergleicht (nachpruefen); weicht etwas ab, zeichnet sie neu.
+ * Vorausladen: Beim Oeffnen der Seite geht die Frage nach dem Ende schon hinaus, waehrend Home Assistant die Cards noch baut; danach werden im Leerlauf die
+ * Reihen der anderen zuletzt benutzten Ansichten nachgezogen, viele Sensoren je Abfrage.
+ * Ohne IndexedDB (privates Fenster) gilt der Vorrat bis zum Neuladen. Der Kern nutzt ihn ueber REG.vorrat; fehlt das Paket, fragt er wie frueher.
+ * Hier stehen auch die Abfragen an den externen DB-Server (Kartenkopf "Datenquelle"), bis 1.5.4 im Kern.
+ * Eine Reihe: a Beginn, c Ende der Abfrage, g endgueltig bis, f abgefragt um, v zuletzt ganz geladen, m0/m1 aeltester gebrauchter Beginn (Tag davor/heute,
+ * mt = dieser Tag), k Spalten, z Werte (NaN = null), t zuletzt gebraucht, p Ansichten, n Bauart */
+(() => {
+const REG = (window.energieAtlas = window.energieAtlas || { modules: {}, editors: {} });
+if (REG.vorrat) return;
+const M1 = 6e4, M5 = 5 * M1, STD = 36e5, TAG = 24 * STD, RUHE = 2 * STD, BAU = 1;   /* RUHE: juengere Zeilen kann HA noch nachtragen (Neustart) */
+/* ---------- Speicher und Browser-Datenbank ---------- */
+const da = new Map(), neu = new Set(), weg = new Set(), GROSS = 16 * 1048576, ABLAGE = REG.ablage || new Promise((ok) => { REG.ablageDa = ok; }); let aus = false, sT = 0;   /* ABLAGE vom Kern (kann auch nach diesem Paket kommen), aus: keine Browser-Datenbank */
+const db = () => ABLAGE.then((A) => A && A.d);
+const PFAD = () => { try { return location.pathname; } catch (e) { return ""; } };
+const gut = (x) => !!x && x.n === BAU && x.z instanceof Float64Array && Array.isArray(x.k) && x.f <= Date.now() + M1;
+/* Gelesen hat sie der Kern gleich beim Laden der Seite; zuerst (nach wenigen ms) kommen die Reihen dieser Ansicht */
+const rein = (L) => { for (const [k, x] of L) if (!gut(x)) weg.add(k); else if (!da.has(k)) da.set(k, x); };
+let erst = ABLAGE.then((A) => { if (!A) { aus = true; return null; } A.d.onversionchange = () => { aus = true; A.d.close(); }; return A.hier.then(rein); }).catch(() => { aus = true; });
+let lesen = erst.then(() => ABLAGE).then((A) => A && A.alles.then(rein)).catch(() => { aus = true; }).then(() => { lesen = erst = null; });
+/* Reihe oder null; solange noch gelesen wird als Promise, nach 400 ms geht es ohne sie weiter */
+const abwarten = (P) => new Promise((ok) => { const tm = setTimeout(ok, 400); P.then(() => { clearTimeout(tm); ok(); }); });
+const hole = (k) => da.get(k) || (lesen ? abwarten(erst).then(() => da.get(k) || (lesen ? abwarten(lesen).then(() => da.get(k) || null) : null)) : null);
+/* gespeichert wird Neues nach 3 s, Fortgeschriebenes hoechstens stuendlich – und wenn die Seite in den Hintergrund geht. Was 30 Tage niemand brauchte, fliegt raus */
+const speichern = () => {
+  clearTimeout(sT); sT = 0; const jetzt = Date.now(); for (const [k, x] of da) if (x.t < jetzt - 30 * TAG) { da.delete(k); weg.add(k); }
+  const L = [...neu], W = [...weg]; neu.clear(); weg.clear(); if (!(L.length + W.length) || aus) return;
+  db().then((d) => { if (!d) return; const tr = d.transaction("reihen", "readwrite"), R = tr.objectStore("reihen"); tr.onabort = () => { aus = true; };   /* kein Platz: ohne weiter */
+    for (const k of W) if (!da.has(k)) R.delete(k); for (const k of L) { const x = da.get(k); if (x) { x.s = jetzt; R.put(x, k); } } }).catch(() => {});
+};
+const lege = (k, x) => { x.n = BAU; x.t = x.t || Date.now(); da.set(k, x); if (aus) return x; neu.add(k); if (!sT && !(x.s && Date.now() - x.s < STD)) sT = setTimeout(speichern, 3000); return x; };
+const loesche = (k) => { da.delete(k); neu.delete(k); if (aus) return; weg.add(k); if (!sT) sT = setTimeout(speichern, 3000); };
+/* Gegenprobe gescheitert: Dann gilt auch anderes zu diesem Sensor nicht mehr (andere Raster, alte Monate, Mittelwerte); der Verlauf prueft sich selbst */
+const verwerfen = (id, k) => { const q = JSON.stringify(id); for (const x of [...da.keys()]) if (x !== k && x.includes(q) && /^\["[SM]"/.test(x)) loesche(x); };
+/* von einem Modul gebraucht: Zeit und Ansicht merken */
+const gebraucht = (k, x) => { x.t = Date.now(); const p = PFAD(), P0 = x.p || []; if (P0[0] !== p) x.p = [p, ...P0.filter((y) => y !== p)].slice(0, 8); if (!aus && (!P0.includes(p) || !(x.t - x.s < TAG))) neu.add(k); return x; };
+if (window.document) { document.addEventListener("visibilitychange", () => { if (document.hidden) speichern(); }); window.addEventListener("pagehide", speichern); }
+/* bei jedem neuen 5-min-Wert: zu viel im Speicher? dann das am laengsten nicht Gebrauchte raus */
+const aufraeumen = () => { let n = 0; for (const x of da.values()) n += x.z.byteLength; if (n < GROSS) return; speichern(); for (const [k, x] of [...da].sort((p, q) => p[1].t - q[1].t)) { if (n < GROSS * 0.7) break; n -= x.z.byteLength; loesche(k); } };
+const leeren = () => { DB_C.clear(); da.clear(); neu.clear(); weg.clear(); P.clear(); if (aus) return Promise.resolve(); return db().then((d) => d && new Promise((ok) => { const tr = d.transaction("reihen", "readwrite"); tr.objectStore("reihen").clear(); tr.oncomplete = tr.onerror = tr.onabort = () => ok(); })); };
+/* ---------- Zeilen <-> Zahlenfeld ---------- */
+/* HA schickt zu einem Zaehler mal mit, mal ohne mean/min/max: null – je nachdem, welche Sensoren in derselben Abfrage stehen. Leere Spalten bleiben deshalb weg */
+const packen = (rows) => { const k = []; for (const r of rows) for (const f in r) if ((r[f] != null || f === "v") && !k.includes(f)) k.push(f); const b = k.length, z = new Float64Array(rows.length * b);
+  for (let i = 0; i < rows.length; i++) for (let j = 0; j < b; j++) { const v = rows[i][k[j]]; z[i * b + j] = v == null ? NaN : v; } return { k, z }; };
+const zeilen = (B, nimm) => { const { k, z } = B, b = k.length, s = k.indexOf("start"), e = k.indexOf("end"), L = [];
+  for (let i = 0; b && i < z.length; i += b) if (!nimm || nimm(z[i + s], z[i + e])) { const r = {}; for (let j = 0; j < b; j++) { const v = z[i + j]; r[k[j]] = v !== v ? null : v; } L.push(r); } return L; };
+const fast = (x, y) => x === y || (x != null && y != null && Math.abs(x - y) <= 1e-9 * Math.max(1, Math.abs(x)));
+const gleich = (A, B) => A.length === B.length && A.every((r, i) => { const q = B[i]; for (const f in r) if (!fast(r[f] ?? null, q[f] ?? null)) return false; for (const f in q) if (q[f] != null && r[f] == null) return false; return true; });
+const bedarf = (B, a, jetzt) => { if (Math.floor(B.mt / TAG) !== Math.floor(jetzt / TAG)) { B.m0 = B.m1 ?? a; B.m1 = a; B.mt = jetzt; } else if (a < B.m1) B.m1 = a; };
+const abWann = (B) => Math.min(B.m0 ?? B.m1, B.m1);
+/* ---------- Nachpruefen: 15 s nach dem Zeichnen, nur mit sichtbarer Card ---------- */
+const P = new Map(), KARTEN = new Set(); let pT = 0;
+const SEIT = (() => { try { const n = performance.getEntriesByType("navigation")[0]; return n && n.type === "reload" ? performance.timeOrigin : 0; } catch (e) { return 0; } })();   /* "Neu laden" heisst: bitte alles pruefen */
+const pruefen = (k, B, fn) => { if (P.has(k) || (Date.now() - B.v < 20 * STD && B.v >= SEIT)) return; P.set(k, fn); if (!pT) pT = setTimeout(nachpruefen, 15e3); };
+const nachpruefen = async () => {
+  const L = [...P], falsch = new Set(); P.clear(); clearTimeout(pT); pT = 0;
+  for (let i = 0; i < L.length && KARTEN.size && !document.hidden; i += 6) { await Promise.all(L.slice(i, i + 6).map(async ([k, f]) => { const id = await f().catch(() => null); if (id) { falsch.add(id); verwerfen(id, k); } })); if (i + 6 < L.length) await new Promise((ok) => setTimeout(ok, 250)); }
+  if (falsch.size && REG.neuZeichnen) REG.neuZeichnen(falsch, KARTEN);
+  return falsch;
+};
+/* ---------- Statistik ---------- */
+/* je Raster: so weit greift die Abfrage des Endes vor "endgueltig" zurueck (mindestens eine ganze Zeile zur Gegenprobe), und das Raster ihres Beginns, damit
+   gleichzeitig geladene Reihen zusammen abgefragt werden. Den Beginn auf den Tages- bzw. Monatsanfang zieht HA selbst. */
+const WEIT = { "5minute": [STD, STD], hour: [STD, STD], day: [25 * STD, 6 * STD], month: [745 * STD, TAG] };
+/* Seit f kann nichts dazugekommen sein: 5-min-Werte schreibt HA alle 5 Minuten; Stunden, Tage und Monate aendern sich erst mit der naechsten vollen Stunde */
+const nichtsNeues = (per, f, jetzt) => Math.floor((f - 2e4) / M5) === Math.floor((jetzt - 2e4) / M5) || (per !== "5minute" && f % STD > 6 * M1 && Math.floor(f / STD) === Math.floor(jetzt / STD));
+/* bis wann eine Reihe endgueltig ist: hoechstens bis zu ihrer letzten Zeile. Was dahinter fehlt, kann noch kommen (Neustart von HA, falsch gehende Uhr am Tablet) */
+const sicher = (L, a, ende) => Math.min(ende, Date.now() - RUHE, L.length ? L[L.length - 1].end : a);
+const mitternacht = (t, tz) => { try { return /^(00|24):00$/.test(new Intl.DateTimeFormat("en-GB", { timeZone: tz || undefined, hour: "2-digit", minute: "2-digit" }).format(t)); } catch (e) { return false; } };
+const schluessel = (h, id, per, typen, einh) => { const s = h.states && h.states[id]; return JSON.stringify(["S", id, per, typen, einh || 0, (s && s.attributes && s.attributes.unit_of_measurement) || "", (h.config && h.config.time_zone) || ""]); };
+const unterwegs = new Map();   /* Enden, nach denen gerade gefragt wird */
+/* Ende einer Reihe nachladen (bis b): -> { B: Reihe danach, alles: Zeilen } oder null = passt nicht zusammen */
+const anhaengen = async (k, B, id, b, ende, abruf) => {
+  const W = WEIT[B.per], jetzt = Date.now(), s = Math.floor((B.g - W[0]) / W[1]) * W[1], G = Math.min(B.g, ende), r = await abruf(id, s, b);
+  if (!gleich(zeilen(B, (x, e) => e > s && e <= G), r.filter((x) => x.end <= G))) return null;
+  const von = Math.max(B.a, abWann(B)), alles = [...zeilen(B, (x, e) => e <= s && e > von), ...r], X = da.get(k) || B;
+  return { alles, B: ende < X.c ? X : lege(k, { ...X, a: von, c: ende, g: sicher(alles, von, ende), f: jetzt, ...packen(alles) }) };
+};
+/* Zeilen einer Reihe von a bis b. lauf = b heisst "bis jetzt", frisch = nichts aus dem Vorrat, still = Vorausladen; abruf(id, a, b) fragt HA. */
+const reihe = async (h, { id, a, b, per, typen, einh, lauf, frisch, still }, abruf) => {
+  const W = WEIT[per], fein = per === "hour" || per === "5minute"; if (!W) return abruf(id, a, b);
+  const k = schluessel(h, id, per, typen, einh), kf = `${k}|${a}|${b}`, tz = (h.config && h.config.time_zone) || "", klein = fein && b - a < 3 * STD;   /* klein: kurze Stuecke lohnen eine eigene Reihe nicht */
+  const nimm = fein ? (s) => s >= a && s < b : (s, e) => e > a && s <= b;   /* so waehlt HA die Zeilen: Stunden nach ihrem Beginn, Tage und Monate ganz */
+  if (!frisch) {
+    let B = await hole(k); if (B && unterwegs.has(k)) { await unterwegs.get(k); B = da.get(k); }
+    const jetzt = Date.now(), ende = lauf ? jetzt : b;
+    if (B && B.a <= a) {
+      const s = Math.floor((B.g - W[0]) / W[1]) * W[1]; if (!still) { bedarf(B, a, jetzt); gebraucht(k, B); pruefen(k, B, () => vergleichen(k, id, abruf)); }
+      if (ende <= s || (nichtsNeues(per, B.f, jetzt) && ende <= (B.c === B.f ? jetzt : B.c))) return still ? [] : zeilen(B, nimm);
+      if (s > a && !klein) {
+        const p = anhaengen(k, B, id, b, ende, abruf); if (lauf) { const w = p.catch(() => {}).then(() => { if (unterwegs.get(k) === w) unterwegs.delete(k); }); unterwegs.set(k, w); }
+        const E = await p; if (E) return still ? [] : E.alles.filter((x) => nimm(x.start, x.end)); verwerfen(id, k); if (still) loesche(k);
+      }
+      if (still) return [];   /* Zeitraum kuerzer als die Pause: Das laedt die Card selbst */
+    }
+    if (!lauf && !klein) { const F = await hole(kf); if (F) { gebraucht(kf, F); pruefen(kf, F, async () => { const r = await abruf(id, a, b), ok = gleich(zeilen(F), r); lege(kf, { ...F, v: Date.now(), ...packen(r) }); return ok ? null : id; }); return zeilen(F); } }
+  }
+  const jetzt = Date.now(), ende = lauf ? jetzt : b, r = await abruf(id, a, b), g = sicher(r, a, ende); if (klein) return r;
+  const B = da.get(k), N = { per, a, c: ende, g, f: jetzt, v: jetzt, m0: a, m1: a, mt: jetzt, t: jetzt, p: B && B.p, s: B && B.s }, setze = (x, L) => gebraucht(k, lege(k, { ...x, ...packen(L) }));
+  if (!B || (lauf && (frisch || a <= B.a))) { if (lauf || b >= jetzt - 2 * TAG) { setze(N, r); return r; } }
+  else if (a <= B.c && ende >= B.a) {   /* ueberlappt: verbinden, wenn das gemeinsame Stueck gleich ist */
+    const G = Math.min(B.g, g), v0 = Math.max(a, B.a), alt = zeilen(B), teil = (L) => L.filter((x) => x.start >= v0 && x.end <= G);
+    if (gleich(teil(alt), teil(r))) { const M = new Map(alt.map((x) => [x.start, x])); for (const x of r) M.set(x.start, x); setze({ ...B, ...(ende >= B.c ? { c: ende, g, f: jetzt } : {}), a: Math.min(a, B.a), m1: Math.min(a, B.m1) }, [...M.values()].sort((x, y) => x.start - y.start)); }
+    else { verwerfen(id, k); if (lauf) setze(N, r); else loesche(k); }
+    return r;
+  } else if (lauf) { setze(N, r); return r; }
+  /* alter Zeitraum fuer sich, z. B. ein Monat im Vorjahr */
+  if (b + (fein ? 0 : W[0]) <= jetzt - RUHE && mitternacht(a, tz) && mitternacht(b, tz)) gebraucht(kf, lege(kf, { ...N, ...packen(r) }));
+  return r;
+};
+/* Nachpruefen einer laufenden Reihe: ganz laden, vergleichen; der Beginn rueckt dabei auf das nach, was noch gebraucht wird */
+const vergleichen = async (k, id, abruf) => {
+  const X = da.get(k); if (!X) return null; const von = Math.floor(abWann(X) / (6 * STD)) * 6 * STD, t = Date.now(), r = await abruf(id, von, Math.ceil((t + 1) / M5) * M5);
+  const Y = da.get(k) || X, G = Math.min(Y.g, t - RUHE), ab = Math.max(von, Y.a, X.per === "5minute" && r.length ? r[0].start : 0), ok = gleich(zeilen(Y, (s, e) => e > ab && e <= G), r.filter((x) => x.end > ab && x.end <= G));
+  if (ok && Y.c > t) { Y.v = t; lege(k, Y); } else lege(k, { ...Y, a: von, c: t, g: sicher(r, von, t), f: t, v: t, ...packen(r) });   /* 5-min-Werte loescht HA nach 10 Tagen: kein Fehler */
+  return ok ? null : id;
+};
+/* ---------- Verlauf (Rohwerte): { id: [{ t, v }] }; abruf(ids, a, b) fragt HA. Die erste Zeile ist der Stand am Beginn. ---------- */
+const KV = (id) => JSON.stringify(["V", id]);
+const abZeit = (L, t) => { let i = -1; while (i + 1 < L.length && L[i + 1].t <= t) i++; return i < 0 ? L : [{ ...L[i], t }, ...L.slice(i + 1)]; };
+/* Enden nachziehen; -> Sensoren, bei denen es nicht zusammenpasst */
+const verlaufEnde = async (ids, abruf) => {
+  const jetzt = Date.now(), je = new Map(), falsch = [];
+  for (const id of ids) { const B = da.get(KV(id)); if (jetzt - B.f < M1) continue; const s = Math.floor((B.g - 10 * M1) / M1) * M1; je.set(s, [...(je.get(s) || []), id]); }
+  await Promise.all([...je].map(async ([s, L]) => { const r = await abruf(L, s, jetzt);
+    for (const id of L) {
+      const B = da.get(KV(id)); if (!B) { falsch.push(id); continue; }   /* inzwischen verworfen: ganz laden */
+      const P0 = zeilen(B), vor = P0.filter((p) => p.t <= s), z = r[id] || [], w = vor[vor.length - 1], z0 = z[0] && z[0].t <= s ? z[0] : null, nach = z.filter((p) => p.t > s);
+      if (!!w !== !!z0 || (w && !fast(w.v, z0.v)) || !gleich(P0.filter((p) => p.t > s && p.t <= B.g), nach.filter((p) => p.t <= B.g))) { falsch.push(id); continue; }
+      const von = Math.max(B.a, abWann(B)); lege(KV(id), { ...B, a: von, c: jetzt, g: jetzt - 2 * M1, f: jetzt, ...packen(abZeit([...vor, ...nach], von)) });
+    } }));
+  return falsch;
+};
+const verlaufPruefen = async (k, id, abruf) => {
+  const X = da.get(k); if (!X) return null; const t = Date.now(), von = abWann(X), z = (await abruf([id], von, t))[id] || [], Y = da.get(k) || X, bis = (L) => abZeit(L, von).filter((p) => p.t <= Y.g), ab = z.length ? z[0].t : von;
+  const ok = gleich(bis(zeilen(Y)).filter((p) => p.t > ab), bis(z).filter((p) => p.t > ab)); lege(k, { ...Y, a: von, c: t, g: t - 2 * M1, f: t, v: t, ...packen(z) }); return ok ? null : id;
+};
+const verlauf = async (ids, a, b, abruf) => {
+  await Promise.all(ids.map((id) => hole(KV(id)))); const jetzt = Date.now(), out = {}, hat = ids.filter((id) => { const B = da.get(KV(id)); return B && B.a <= a && B.g - 10 * M1 > a; }), ganz = ids.filter((id) => !hat.includes(id));
+  for (const id of hat) { const k = KV(id), B = da.get(k); bedarf(B, a, jetzt); gebraucht(k, B); pruefen(k, B, () => verlaufPruefen(k, id, abruf)); }
+  const voll = async (L) => { if (!L.length) return; const r = await abruf(L, a, b); for (const id of L) { out[id] = r[id] || []; gebraucht(KV(id), lege(KV(id), { a, c: jetzt, g: jetzt - 2 * M1, f: jetzt, v: jetzt, m0: a, m1: a, mt: jetzt, ...packen(out[id]) })); } };
+  await Promise.all([voll(ganz), verlaufEnde(hat, abruf).then((F) => { for (const id of hat) if (!F.includes(id)) out[id] = abZeit(zeilen(da.get(KV(id))), a); return voll(F); })]);
+  return out;
+};
+/* ---------- einzelne Zahlen und Listen zu einem abgeschlossenen Zeitraum: holen() -> Zeilen; leere Antworten werden nicht behalten ---------- */
+const fest = async (k, id, holen) => {
+  const x = await hole(k); if (x) { gebraucht(k, x); pruefen(k, x, async () => { const r = await holen(), ok = gleich(zeilen(x), r); if (r.length) lege(k, { ...x, v: Date.now(), ...packen(r) }); else loesche(k); return ok ? null : id; }); return zeilen(x); }
+  const r = await holen(); if (r.length) merke(k, r); return r;
+};
+const merke = (k, rows) => { const jetzt = Date.now(); gebraucht(k, lege(k, { ...(da.get(k) || {}), a: 0, c: jetzt, g: jetzt, f: jetzt, v: jetzt, ...packen(rows) })); };
+const letzte = async (k) => { const x = await hole(k); return x ? { f: x.f, z: zeilen(x) } : null; };   /* nachsehen, ohne zu fragen: { f, z: Zeilen } oder null */
+/* ---------- Externer DB-Server (Kartenkopf "Datenquelle"): Werte eines Sensors ueber den eingetragenen Dienst, [[ms, Wert], …] ---------- */
+const DB_F = ["host", "port", "db", "tabelle", "profil"], DB_C = new Map(), dbKey = (DS, id) => JSON.stringify([(DS || {}).dienst, DB_F.map((k) => (DS || {})[k]), id]);
+const dbRuf = async (h, DS, id, a, b, bucket) => {
+  DS = DS || {}; const sv = String(DS.dienst || "").split("."), extra = {}; let tm;
+  if (sv.length < 2) throw new Error("im Kartenkopf ist unter „Datenquelle“ kein Dienst eingetragen");
+  for (const k of DB_F) if (DS[k] !== "" && DS[k] != null) extra[k] = DS[k];
+  try {
+    const r = await Promise.race([h.callWS({ type: "call_service", domain: sv[0], service: sv.slice(1).join("."), service_data: { sensor_id: id, start: new Date(a).toISOString(), end: new Date(b).toISOString(), bucket: bucket || "5 minutes", ...extra }, return_response: true }),
+      new Promise((_, nok) => { tm = setTimeout(() => nok(new Error("Zeitüberschreitung")), Math.max(1, Number(DS.timeout) || 8) * 1000); })]);
+    const d = ((r && r.response) || {}).data;
+    return (Array.isArray(d) ? d : []).filter((p) => p && p[1] != null && !isNaN(Number(p[1]))).map((p) => [isNaN(Number(p[0])) ? Date.parse(p[0]) : Number(p[0]), Number(p[1])]);
+  } finally { clearTimeout(tm); }
+};
+/* v1.3.5: gleiche Abfragen teilen sich alle Module; laufende und leere Antworten gelten 5 min, Fehler gar nicht. v1.6.0: Fenster zu vergangenen Tagen (Stand am
+   Zeitraumbeginn) liegen auf einem Tagesraster und bleiben im Vorrat (vorher 6 h Raster, 1 h gueltig); die Antwort zu "jetzt" bleibt als letzter bekannter Verlauf */
+const fenster = (DS, id, a, b) => { const jetzt = Date.now(), fest = Math.ceil(b / TAG) * TAG < jetzt - M5 ? TAG : b < jetzt - M5 ? 6 * STD : 0, G = fest || M5, A = Math.floor(a / G) * G, B = Math.ceil(b / G) * G; return { fest, A, B, key: JSON.stringify([dbKey(DS, id), A, B]) }; };
+const dbWerte = (h, DS, id, a, b) => {
+  const jetzt = Date.now(), { fest: F, A, B, key } = fenster(DS, id, a, b); let x = DB_C.get(key);
+  if (!x || jetzt - x.at > (F && !x.leer ? 60 : 5) * M1) {
+    for (const [k, v] of DB_C) if (jetzt - v.at > STD) DB_C.delete(k);
+    const n = { at: jetzt, leer: false }, frag = async () => (await dbRuf(h, DS, id, A, B)).map(([t, w]) => ({ t, w }));
+    n.p = (F === TAG ? fest("D" + key, id, frag) : frag().then((z) => { if (!F && z.length) merke("L" + dbKey(DS, id), z); return z; })).then((z) => { n.leer = !z.length; return z.map((q) => [q.t, q.w]); });
+    n.p.catch(() => { if (DB_C.get(key) === n) DB_C.delete(key); }); DB_C.set(key, n); x = n;
+  }
+  return x.p.then((z) => z.filter((p) => p[0] >= a - M5 && p[0] <= b));
+};
+/* Was ohne den Server zu sagen ist: Stand am Beginn aus dem Vorrat, jetziger Stand aus Home Assistant; null = geht nicht ganz */
+const dbVorab = async (h, DS, id, spannen) => {
+  const U = REG.util, w = U.num(h, id), fk = U.fKwh(h, id); if (w == null || !spannen.every((sp) => !sp || sp.live)) return null;
+  const L = await letzte("L" + dbKey(DS, id)), v = await Promise.all(spannen.map(async (sp) => {
+    if (!sp) return null;
+    let z = L && L.f > sp.t0 + STD && L.z.length && L.z[0].t <= sp.t0 ? L.z : null;
+    if (!z) { const F = fenster(DS, id, sp.t0 - 2 * TAG, sp.t0 + STD), x = F.fest === TAG ? await letzte("D" + F.key) : null; z = x && x.z; }
+    const vor = (z || []).filter((p) => p.t <= sp.t0), d = vor.length ? (w - vor[vor.length - 1].w) * fk : -1; return d < 0 ? undefined : d;
+  }));
+  return v.includes(undefined) || (L && L.z.length && w < L.z[L.z.length - 1].w) ? null : { st: "ok", v, hin: "" };
+};
+/* Verbrauch je Zeitraum in kWh aus Zaehlerstaenden des DB-Servers; antwortet er nicht oder kennt er den Zaehler nicht, aus der HA-Statistik
+   (sid = andere Statistik fuer diesen Fall). spannen = Liste aus resolveRange. -> { st: ok|leer|fehler|nozaehler, v: [kWh|null], hin }
+   vorab(r) = Antwort aus dem Vorrat, bevor der Server geantwortet hat */
+const dbVerbrauch = async (h, DS, id, spannen, sid, vorab) => {
+  if (!id) return { st: "nozaehler", v: null, hin: "" };
+  let fertig = false; if (vorab) dbVorab(h, DS, id, spannen).then((r) => { if (r && !fertig) vorab(r); }).catch(() => {});
+  const U = REG.util, jetzt = Date.now(), fk = U.fKwh(h, id), hin = new Set();
+  const ha = async (sp) => { try { const r = await U.verbrauch(h, sid || id, sp.t0, sp.t1, { einheiten: { energy: "kWh" } }); if (r.hin) hin.add(r.hin); return r.v; } catch (e) { return null; } };
+  const alleHa = async () => { const v = await Promise.all(spannen.map((sp) => (sp ? ha(sp) : null))); return v.some((x) => x != null) ? v : null; };
+  let st = "ok", v, grund = "";
+  try {
+    const pe = await dbWerte(h, DS, id, jetzt - 2 * TAG, jetzt);   /* die Datenbank schreibt nur bei Aenderung: letzter bekannter Stand */
+    if (!pe.length) { st = "leer"; v = await alleHa(); }
+    else v = await Promise.all(spannen.map(async (sp) => {
+      if (!sp) return null;
+      const bis = sp.live ? pe : (await dbWerte(h, DS, id, sp.t1 - 2 * TAG, sp.t1 + M1)).filter((p) => p[0] <= sp.t1); if (!bis.length) return null;
+      let z = pe, vor = z.filter((p) => p[0] <= sp.t0);   /* v1.3.5: "heute" steckt schon in der Abfrage des letzten Stands */
+      if (!vor.length) { z = await dbWerte(h, DS, id, sp.t0 - 2 * TAG, sp.t0 + STD); vor = z.filter((p) => p[0] <= sp.t0); }
+      const p0 = vor.length ? vor[vor.length - 1] : z[0]; if (!p0) return null;   /* kein Stand um den Zeitraumbeginn: Luecke */
+      const d = (Math.max(bis[bis.length - 1][1], (sp.live ? U.num(h, id) : null) ?? -Infinity) - p0[1]) * fk;   /* v1.6.0: bis zum jetzigen Stand; der letzte des Servers ist bis zu 5 min alt */
+      return d < 0 ? ha(sp) : d;   /* Zaehler zurueckgesprungen: Verbrauch ohne den Ruecksprung aus der HA-Statistik (Regel 5) */
+    }));
+  } catch (e) { st = "fehler"; grund = e.message || String(e); v = await alleHa(); }
+  fertig = true; return { st, v, grund, hin: [...hin].join(" · ") };
+};
+/* ---------- Vorausladen ---------- */
+const sparsam = () => { const c = navigator.connection; return !!c && (c.saveData || /2g|3g/.test(c.effectiveType || "")); };
+let vT = 0, vFach = 0, los = null;   /* die Abfragen des Kerns: { statistik, verlauf, raus } */
+const nachziehen = async (nimm) => {
+  const e = document.querySelector("home-assistant"), h = e && e.hass; if (!h || !h.callWS || !los || document.hidden) return; const jetzt = Date.now(), b = Math.ceil((jetzt + 1) / M5) * M5, V = [], A = [];
+  for (const [k, x] of da) {
+    if (!nimm(x) || k[0] !== "[" || k.includes("]|") || x.c !== x.f) continue; const [art, id, per, typen, einh] = JSON.parse(k); if (!h.states[id]) continue;
+    if (art === "V") V.push(id); else if (art === "S" && schluessel(h, id, per, typen, einh) === k) A.push(reihe(h, { id, a: x.a, b, per, typen, einh, lauf: true, still: true }, los.statistik(h, per, typen, einh || undefined)));
+  }
+  if (V.length) A.push(verlaufEnde(V, los.verlauf(h))); for (let i = 0; i < 5; i++) await null; los.raus();   /* nicht erst nach dem Aufbau der Cards absenden */
+  await Promise.all(A.map((p) => p.catch(() => {})));
+};
+/* Seite neu: sofort die Reihen dieser Ansicht, danach im Leerlauf die der letzten drei Tage; beim Blaettern hoechstens einmal je 5 Minuten */
+const vorausladen = async () => { vT = 0; const f = Math.floor((Date.now() - 2e4) / M5); if (f === vFach || document.hidden || sparsam()) return; vFach = f; const ab = Date.now() - 3 * TAG; await nachziehen((x) => x.t > ab); };
+const bereit = async () => { if (los || !window.document || !REG.abfragen) return; los = REG.abfragen; if (erst) await erst; const p = PFAD(); await nachziehen((x) => (x.p || []).some((y) => y === p || y.startsWith(p + "/"))); };
+const karte = (el, an) => { if (!an) { KARTEN.delete(el); return; } KARTEN.add(el); if (!vT) vT = setTimeout(vorausladen, 1500); };
+REG.vorrat = { reihe, verlauf, fest, dbRuf, dbWerte, dbVerbrauch, aufraeumen, leeren, vergiss: () => DB_C.clear(), nachpruefen, speichern, bereit, karte, inhalt: () => da };
+if (REG.vorratDa) REG.vorratDa(); bereit();
 })();
 
 /* ===== energie-atlas-editor ===== */
@@ -3219,7 +3447,8 @@ class Kwh extends Base {
   async _fetchExt() {
     this._xLoading = true;
     const c = this._config, sp = spannen(c.ranges || []);
-    try { this._ext = await Promise.all((c.rows || []).map((r) => (r && r.quelle === "extern" ? dbVerbrauch(this._hass, this._ds, r.zaehler, sp) : null))); }
+    const erst = !this._ext, vorab = (i) => (x) => { if (erst) { this._ext = this._ext || []; this._ext[i] = x; this._gleich(); } };
+    try { this._ext = await Promise.all((c.rows || []).map((r, i) => (r && r.quelle === "extern" ? dbVerbrauch(this._hass, this._ds, r.zaehler, sp, null, vorab(i)) : null))); }
     finally { this._xAt = Date.now(); this._xLoading = false; if (this._hass && this.el.isConnected) this._update(true); }
   }
   update() {
@@ -4535,7 +4764,7 @@ class SlcStorage extends SlcBase {
       for (const id of ids) out[id] = res[id].filter((x) => x.v == null || (x.v >= 0 && x.v <= 100));
       this._hist = out; this._hErr = null;
     } catch (e) { this._hErr = e.message || String(e); }
-    finally { this._hAt = Date.now(); this._hl = false; }
+    finally { this._hAt = Date.now(); this._hl = false; this._gleich(); }
   }
   _eta(b, socNow, sm) {
     const mx = b.soc_max, mn = b.soc_min;
@@ -4913,8 +5142,8 @@ class WrBase extends REG.util.GlassBase {
     const e = this._xc[k] || (this._xc[k] = {});
     if (!e.loading && (!e.at || Date.now() - e.at > 5 * 60e3)) {
       e.loading = true;
-      dbVerbrauch(this._hass, this._ds, zaehler, spannen(ranges || []), sid).then((r) => { e.r = r; }).catch(() => { e.r = { st: "fehler", v: null }; })
-        .finally(() => { e.at = Date.now(); e.loading = false; if (this._hass && this.el.isConnected) this._update(true); });
+      dbVerbrauch(this._hass, this._ds, zaehler, spannen(ranges || []), sid, (r) => { if (!e.r) { e.r = r; this._gleich(); } }).then((r) => { e.r = r; }).catch(() => { e.r = { st: "fehler", v: null }; })
+        .finally(() => { e.at = Date.now(); e.loading = false; this._gleich(); });
     }
     return e.r;
   }

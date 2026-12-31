@@ -19,6 +19,7 @@ const FELDER = ["b_start", "p_start", "stichtag", "b_ap", "b_ap_alt", "b_gp", "b
 const HELFER = Object.fromEntries(FELDER.map((k) => [k, `x.${k}`]));
 /* zeichnet eine Karte zum Zeitpunkt t; o = Vertrag; mehr = { "2023-03-01": 101 } Tage mit anderem Verbrauch; bis = Ende der Statistik */
 async function karte(typ, t, o, mehr = {}, bis = "2099-01-01") {
+  if (w.energieAtlas.util.vergiss) await w.energieAtlas.util.vergiss();   /* v1.6.0: jede Karte hat hier eine andere Vergangenheit; ohne gemeldete Breite wird nach 150 ms gezeichnet */
   jetzt = T(t); const rows = []; let s = 1000;
   for (let d = new Date(2021, 0, 1); d < jetzt;) { const e = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1), k = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
     s += (mehr[k] ?? 1) * Math.min(1, (jetzt - d) / (e - d)); rows.push({ start: +d, end: +e, sum: s, state: s }); d = e; }
@@ -27,7 +28,7 @@ async function karte(typ, t, o, mehr = {}, bis = "2099-01-01") {
   for (const k of FELDER) if (wert[k] != null) states[`x.${k}`] = { state: String(wert[k]), attributes: /kwh$/.test(k) ? { unit_of_measurement: "kWh" } : (k === "s_b_kosten" && o.anteile) || {} };
   const el = w.document.createElement("energie-atlas"); el.setConfig({ modules: [{ type: typ, bezug: "sensor.b", einspeisung: "sensor.e", jahre: 1, helfer: HELFER }] });
   el.hass = { states, config: { time_zone: "Europe/Berlin" }, connection: {}, callWS: async (m) => (m.type === "recorder/statistics_during_period" ? Object.fromEntries(m.statistic_ids.map((id) => [id, rows.filter((r) => r.start >= Date.parse(m.start_time) && r.end <= T(bis))])) : {}) };
-  w.document.body.appendChild(el); await warte(25); const m = el.shadowRoot.querySelector(".mod"), r = m.shadowRoot || m;
+  w.document.body.appendChild(el); await warte(180); const m = el.shadowRoot.querySelector(".mod"), r = m.shadowRoot || m;
   const lies = (x) => (x.nodeType === 3 ? x.nodeValue : x.nodeName === "STYLE" ? "" : [...x.childNodes].map(lies).join(" ")), eng = (x) => lies(x).replace(/\s+/g, " ").trim();
   const aus = { text: eng(r), kacheln: [...r.querySelectorAll(".tile")].map(eng), zeilen: [...r.querySelectorAll("tr")].map((z) => [...z.children].map(eng)), hinweise: [...r.querySelectorAll(".ea-stale")].map(eng) }; el.remove(); return aus;
 }

@@ -52,7 +52,8 @@ const stat = (f, l) => async (m) => (/statistics_during/.test(m.type) ? reihe(m,
   { const T = R.util.tagRaster; if (!T) ok("Umstellungstag: Raster hat 276 / 300 Felder", false, "fehlt"); else { const f = T(new w.Date(2027, 2, 28).getTime()), h = T(new w.Date(2026, 9, 25).getTime()), n = T(new w.Date(2026, 11, 22).getTime()); ok("Umstellungstag: Raster hat 276 / 300 Felder", f.n === 276 && h.n === 300 && n.n === 288 && n.std(12) === 144 && f.std(12) === 132 && h.std(12) === 156, [f.n, h.n, n.n, f.std(12), h.std(12)].join(" ")); } }
 
   /* ---- Fehlerpausen ---- */
-  const zaehl = async (mod, S, min, schritt = 5e3) => { let n = 0; const h = hass(S, async () => { n++; throw new Error("kaputt"); }); const el = await karte(mod, h); for (let t = 0; t < min * 60e3; t += schritt) await weiter(el, h, schritt); el.remove(); return n; };
+  const zaehl = async (mod, S, min, schritt = 5e3) => { let n = 0; if (R.util.vergiss) await R.util.vergiss();   /* v1.6.0: sonst haette ein Sensor schon Werte im Vorrat und wuerde einzeln gefragt */
+    const h = hass(S, async () => { n++; throw new Error("kaputt"); }); const el = await karte(mod, h); for (let t = 0; t < min * 60e3; t += schritt) await weiter(el, h, schritt); el.remove(); return n; };
   { const n = await zaehl({ type: "mst-venus", soc: "sensor.a", power: "sensor.b" }, S2, 4); ok("mst-venus: nach einem Fehler neuer Versuch nach 1 min statt 5 min", n >= 3 && n <= 5, n + " Versuche in 4 min"); }
   { const n = await zaehl({ type: "kosten-ueberblick", entity: "sensor.a" }, S2, 4); ok("kosten-ueberblick: dauerhafter Fehler fragt höchstens 1× je Minute", n >= 3 && n <= 5, n + " Versuche in 4 min"); }
   { const n = await zaehl({ type: "fin-kpi", entity: "todo.x" }, { "todo.x": z(1, "") }, 4); ok("fin-kpi: dauerhafter Fehler fragt höchstens 1× je Minute", n >= 3 && n <= 5, n + " Versuche in 4 min"); }
