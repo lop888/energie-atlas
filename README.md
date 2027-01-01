@@ -1,4 +1,11 @@
-# Energie-Atlas
+<h1>
+  <a href="https://lop888.github.io/energie-atlas/">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/lop888/energie-atlas/main/images/titel-dunkel.svg">
+      <img src="https://raw.githubusercontent.com/lop888/energie-atlas/main/images/titel-hell.svg" width="100%" alt="Energie-Atlas – Eine Karte, frei kombinierbare Module">
+    </picture>
+  </a>
+</h1>
 
 Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin frei kombinierbare Module – von Kacheln, Gauges, Graph und Tabelle bis zu rund 80 fertigen Themen-Modulen für Energie, Solar, Heizung, Wetter und mehr. Standardmäßig im Glas-Design, über Farbe, Deckkraft und Milchglas aber an jedes Dashboard anpassbar. Alles lässt sich im visuellen Editor einstellen, YAML ist optional.
 
