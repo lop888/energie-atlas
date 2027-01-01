@@ -7,7 +7,7 @@
   </a>
 </h1>
 
-Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin frei kombinierbare Module – von Kacheln, Gauges, Graph und Tabelle bis zu rund 80 fertigen Themen-Modulen für Energie, Solar, Heizung, Wetter und mehr. Standardmäßig im Glas-Design, über Farbe, Deckkraft und Milchglas aber an jedes Dashboard anpassbar. Alles lässt sich im visuellen Editor einstellen, YAML ist optional.
+Eine Baukasten-Card für Home Assistant: **ein** Rahmen, darin 86 frei kombinierbare Module – von Kacheln, Gauges, Graph und Tabelle bis zu 81 fertigen Themen-Modulen für Energie, Solar, Heizung, Wetter und mehr. Standardmäßig im Glas-Design, über Farbe, Deckkraft und Milchglas aber an jedes Dashboard anpassbar. Alles lässt sich im visuellen Editor einstellen, YAML ist optional.
 
 *A modular glass-style dashboard card for Home Assistant (UI in German).*
 
@@ -98,20 +98,20 @@ milch: 0
 
 ## Themen-Module
 
-Neben den Basis-Modulen bringt die Datei rund 80 fertige Themen-Module mit. Im Editor stehen sie in Gruppen unter „Modul hinzufügen“; alle Entitäten sind leer vorbelegt und werden dort ausgewählt.
+Neben den 5 Basis-Modulen (Kacheln, Gauges, Graph, Tabelle, Batterien) bringt die Datei 81 fertige Themen-Module mit, zusammen 86. Im Editor stehen sie in Gruppen unter „Modul hinzufügen“; alle Entitäten sind leer vorbelegt und werden dort ausgewählt.
 
-| Gruppe | Beispiele |
-|---|---|
-| Strom & Energie | Energiefluss, Tages-/Wochen-/Monats-kWh, Jahresübersicht, Vertrag & Abschlag |
-| Solar & Speicher | PV-Übersicht, Wechselrichter-Vergleich, Strings, Speicher (u. a. Sigenergy, Marstek Venus/B2500) |
-| Wasser & Gas | Zählerstände, Hochrechnung, Quartale, Ablesung eintragen |
-| Zähler & Kosten | Verbrauchs-Heatmap (Jahre × Monate), Kostenüberblick je Monat mit Vergleich zum Vorjahres- oder Vormonat |
-| Heizung & Klima | Anlagen-Schema (Therme, Speicher, Heizkreis, Trinkwasser), Heizkurve mit Wärmepumpen-Check, Haus-Querschnitt mit allen Räumen, Lüftungsempfehlung |
-| Wetter | Aktuell, Wind, Luftdruck-Tendenz, Regen, Helligkeit, Gezeiten |
-| Server & Netzwerk | Internet, Netzwerk-Topologie, Switch-Ports, Router/Mesh, Backup-Laufwerke |
-| Aquarium, Finanzen | Temperatur/Heizung/Pumpe; Rechnungen & Fälligkeiten (Speicher: eine To-do-Liste) |
-| Allrounder | Sankey-Fluss, Fluss-Raster, Fläche gestapelt, Baum/Verteilung, Heiz-/Kühlkreis, Kacheln mit Gauges |
-| Langzeitspeicher | Regeln der Integration [Langzeitspeicher](https://github.com/lop888/langzeitspeicher) anzeigen und bearbeiten (was wird gespeichert, Lücken, Attribute, „warum wird X (nicht) gespeichert?“), Profile, Ausfall-Liste mit Rangliste und Ausnahmen, Index-Gedächtnis (letzte Änderungen an Einheit/Klasse/IDs) |
+| Gruppe | Module | Beispiele |
+|---|--:|---|
+| Strom & Energie | 12 | Energiefluss, Tages-/Wochen-/Monats-kWh, Jahresübersicht, Vertrag & Abschlag |
+| Solar & Speicher | 20 | PV-Übersicht, Wechselrichter-Vergleich, Strings, Speicher (u. a. Sigenergy, Marstek Venus/B2500) |
+| Wasser & Gas | 4 | Zählerstände, Hochrechnung, Quartale, Ablesung eintragen |
+| Zähler & Kosten | 2 | Verbrauchs-Heatmap (Jahre × Monate), Kostenüberblick je Monat mit Vergleich zum Vorjahres- oder Vormonat |
+| Heizung & Klima | 5 | Anlagen-Schema (Therme, Speicher, Heizkreis, Trinkwasser), Heizkurve mit Wärmepumpen-Check, Haus-Querschnitt mit allen Räumen, Lüftungsempfehlung |
+| Wetter | 8 | Aktuell, Wind, Luftdruck-Tendenz, Regen, Helligkeit, Gezeiten |
+| Server & Netzwerk | 5 | Internet, Netzwerk-Topologie, Switch-Ports, Router/Mesh, Backup-Laufwerke |
+| Aquarium, Finanzen | 11 | Temperatur/Heizung/Pumpe; Rechnungen & Fälligkeiten (Speicher: eine To-do-Liste) |
+| Allrounder | 6 | Sankey-Fluss, Fluss-Raster, Fläche gestapelt, Baum/Verteilung, Heiz-/Kühlkreis, Kacheln mit Gauges |
+| Langzeitspeicher | 8 | Regeln der Integration [Langzeitspeicher](https://github.com/lop888/langzeitspeicher) anzeigen und bearbeiten (was wird gespeichert, Lücken, Attribute, „warum wird X (nicht) gespeichert?“), Profile, Ausfall-Liste mit Rangliste und Ausnahmen, Index-Gedächtnis (letzte Änderungen an Einheit/Klasse/IDs) |
 
 Manche Themen-Module sind auf bestimmte Integrationen zugeschnitten (z. B. Sigenergy, Marstek, FRITZ!, Ecowitt, BSH-Gezeiten, Vitodens-Therme) und zeigen ohne passende Entitäten nur „–“. Heizungs-Schema, Netzwerk-Topologie und Finanzen sind als Vorlage gedacht. Die Langzeitspeicher-Module brauchen die Integration [Langzeitspeicher](https://github.com/lop888/langzeitspeicher) (PostgreSQL/TimescaleDB als LTSS-Ersatz); sie finden deren Sensoren selbst.
 
